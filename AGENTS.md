@@ -1,0 +1,9 @@
+# Catalyst
+
+One Cloudflare Worker named `catalyst`. The React shell is Workers Static Assets from the same Worker. Hono answers `/api`, `/v1`, `/u`, and `/health`.
+
+Setup, the local cron, and deploy: [docs/DEPLOY.md](docs/DEPLOY.md). Channel kinds: [docs/CHANNELS.md](docs/CHANNELS.md).
+
+Functions in `src/worker/pipeline/` take `now` (UTC milliseconds) from the caller. They do not read the clock.
+
+Limits live in `src/worker/limits.ts`. Resource names live in `wrangler.jsonc`. Do not import StoryOwl, Dash, or `kwiktwik/thecurious`.

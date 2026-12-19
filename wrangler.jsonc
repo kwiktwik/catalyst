@@ -1,0 +1,65 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "catalyst",
+  "main": "src/worker/index.ts",
+  "account_id": "b4f92716ab45066c514452627b536354",
+  "compatibility_date": "2026-12-19",
+  "compatibility_flags": ["nodejs_compat"],
+  "upload_source_maps": true,
+  "assets": {
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/v1/*", "/u/*", "/health"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "catalyst",
+      "database_id": "209bbb85-61fd-4f30-8eb9-415dbeff0260",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "queues": {
+    "producers": [
+      { "binding": "EVENTS", "queue": "catalyst-events" },
+      { "binding": "SENDS", "queue": "catalyst-sends" }
+    ],
+    "consumers": [
+      {
+        "queue": "catalyst-events",
+        "max_batch_size": 50,
+        "max_batch_timeout": 1,
+        "max_retries": 5,
+        "dead_letter_queue": "catalyst-dlq"
+      },
+      {
+        "queue": "catalyst-sends",
+        "max_batch_size": 10,
+        "max_batch_timeout": 1,
+        "max_retries": 5,
+        "dead_letter_queue": "catalyst-dlq"
+      }
+    ]
+  },
+  "triggers": { "crons": ["* * * * *", "0 3 * * *"] },
+  "ratelimits": [
+    {
+      "name": "AUTH_LIMITER",
+      "namespace_id": "1001",
+      "simple": { "limit": 10, "period": 60 }
+    },
+    {
+      "name": "INGEST_LIMITER",
+      "namespace_id": "1002",
+      "simple": { "limit": 1000, "period": 60 }
+    }
+  ],
+  "secrets": { "required": ["ENCRYPTION_KEY"] },
+  "vars": {
+    "ALLOW_SIGNUP": "true",
+    // Filled with the workers.dev host when the Worker is deployed.
+    "PUBLIC_URL": "https://catalyst.kwiktwik-ai.workers.dev",
+    "EVENT_RETENTION_DAYS": "90",
+    "DELIVERY_RETENTION_DAYS": "180"
+  },
+  "observability": { "enabled": true }
+}

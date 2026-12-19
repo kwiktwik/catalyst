@@ -1,0 +1,17 @@
+declare namespace Cloudflare {
+  interface Env {
+    DB: D1Database
+    EVENTS: Queue
+    SENDS: Queue
+    AUTH_LIMITER: RateLimit
+    INGEST_LIMITER: RateLimit
+    ALLOW_SIGNUP: string
+    PUBLIC_URL: string
+    EVENT_RETENTION_DAYS: string
+    DELIVERY_RETENTION_DAYS: string
+    ENCRYPTION_KEY: string
+  }
+}
+
+/** Worker bindings. This is the Env wrangler types would generate from wrangler.jsonc. */
+export type Bindings = Cloudflare.Env

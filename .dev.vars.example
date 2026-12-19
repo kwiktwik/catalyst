@@ -1,0 +1,3 @@
+# Local only. This is not the production ENCRYPTION_KEY.
+# 32 bytes, base64. Copy this file to .dev.vars before pnpm dev.
+ENCRYPTION_KEY=MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=

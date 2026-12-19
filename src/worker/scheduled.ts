@@ -1,0 +1,18 @@
+import type { Bindings } from './env'
+import { recordCronTick } from './pipeline/heartbeat'
+import { pingMessage } from './pipeline/ping'
+
+const nightlyCron = '0 3 * * *'
+
+export async function handleScheduled(
+  controller: ScheduledController,
+  env: Bindings,
+): Promise<void> {
+  if (controller.cron === nightlyCron) return
+
+  const now = Date.now()
+  await recordCronTick(env, now)
+  const ping = pingMessage.parse({ type: 'ping' })
+  await env.EVENTS.send(ping)
+  await env.SENDS.send(ping)
+}
