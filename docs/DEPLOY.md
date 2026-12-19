@@ -1,24 +1,21 @@
 # Deploy Catalyst
 
-One Cloudflare account on the Workers Paid plan, then the commands below, in this order. After the API token exists, nothing in this document uses the Cloudflare dashboard.
+One Cloudflare account on the Workers Paid plan, then the commands below, in this order. After the Wrangler login exists, nothing in this document uses the Cloudflare dashboard.
 
-## 1. API token
+## 1. Credentials
 
-Create an API token for the account with:
+Production commands use the Wrangler login, the same way as the other workers. `pnpm cf:bootstrap`, `pnpm db:migrate:remote`, `pnpm run deploy`, and `pnpm run rollback` drop `CLOUDFLARE_API_TOKEN` unless `GITHUB_ACTIONS` is set (`wranglerEnv` in `scripts/cf.mjs`; `pnpm test` covers it). On the jugnu server that variable is the preprod token, which can edit only `thecurio-preprod`. Dropping it lets Wrangler use the login for hello.kwiktwik@gmail.com.
+
+A person on a new machine runs `pnpm exec wrangler login` once. Do not export the preprod token.
+
+GitHub Actions has no login. The deploy job keeps `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` from the repository secrets. That token needs:
 
 - Account, Workers Scripts: Edit
 - Account, D1: Edit
 - Account, Queues: Edit
 - Account, Account Settings: Read
 
-```sh
-export CLOUDFLARE_API_TOKEN=...
-export CLOUDFLARE_ACCOUNT_ID=...   # the account id, not the token
-```
-
-A person on their own machine can run `pnpm exec wrangler login` instead of the token. The commands below are the same either way. GitHub Actions uses the two environment variables above, from the repository secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. It does not use a Wrangler login.
-
-The scripts pass the token through. They fill `CLOUDFLARE_ACCOUNT_ID` from `wrangler.jsonc` when the variable is empty. They read the Worker name, the D1 name, and the queue names from `wrangler.jsonc`.
+The scripts fill `CLOUDFLARE_ACCOUNT_ID` from `wrangler.jsonc` when the variable is empty. They read the Worker name, the D1 name, and the queue names from `wrangler.jsonc`.
 
 ## 2. A new machine, local
 
@@ -64,12 +61,14 @@ The production `/health` body is `{ ok, sha, d1, cron_age_seconds, queue_events_
 
 ## 4. GitHub Actions
 
-A pull request runs `pnpm check` and `pnpm build`. A push to `main` runs `pnpm db:migrate:remote` and `pnpm run deploy`. Both jobs need Node 22 and pnpm. The deploy job needs the two secrets from section 1. The production `ENCRYPTION_KEY` is not a GitHub secret: bootstrap stores it on the Worker (or the first deploy sends the file from section 3) before the first push to `main`.
+A pull request runs `pnpm check` (type checks, Biome, and `pnpm test`) and `pnpm build`. A push to `main` runs `pnpm db:migrate:remote` and `pnpm run deploy`. Both jobs need Node 22 and pnpm. The deploy job needs the two secrets from section 1. The production `ENCRYPTION_KEY` is not a GitHub secret: bootstrap stores it on the Worker (or the first deploy sends the file from section 3) before the first push to `main`.
 
 ## 5. Roll back
 
 ```sh
-pnpm exec wrangler rollback
+pnpm run rollback
 ```
 
-That restores the previous Worker version. It does not roll back a D1 migration. Write a forward migration instead of editing one that has already been applied.
+That restores the previous Worker version, with the same login as deploy. Pass a version id to pick another one (`pnpm run rollback <version-id>`). It does not roll back a D1 migration. Write a forward migration instead of editing one that has already been applied.
+
+Do not run `pnpm exec wrangler rollback` on jugnu: it keeps the preprod token.

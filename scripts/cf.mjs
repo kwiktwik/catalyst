@@ -111,18 +111,33 @@ export function fail(message) {
 }
 
 /**
- * Run Wrangler. The Cloudflare API token already in the environment is kept.
+ * The environment Wrangler runs with.
  * Account id comes from the environment, or from wrangler.jsonc when that is empty.
+ * Production calls drop CLOUDFLARE_API_TOKEN and use the Wrangler login, same as the
+ * other workers. Jugnu injects the preprod token into every agent run; leaving it set
+ * hides that login. GitHub Actions keeps the repository secret because the runner has
+ * no login.
+ * @param {NodeJS.ProcessEnv} base
+ * @param {{ account_id?: string }} config
+ */
+export function wranglerEnv(base, config) {
+  const env = { ...base }
+  if (!env.CI) env.CI = '1'
+  if (!env.GITHUB_ACTIONS) delete env.CLOUDFLARE_API_TOKEN
+  if (!env.CLOUDFLARE_ACCOUNT_ID && config.account_id) {
+    env.CLOUDFLARE_ACCOUNT_ID = config.account_id
+  }
+  return env
+}
+
+/**
+ * Run Wrangler with `wranglerEnv`.
  * @param {string[]} args
  * @param {{ input?: string, config?: { account_id?: string } }} [options]
  */
 export function runWrangler(args, options = {}) {
   const config = options.config ?? readConfig()
-  const env = { ...process.env }
-  if (!env.CI) env.CI = '1'
-  if (!env.CLOUDFLARE_ACCOUNT_ID && config.account_id) {
-    env.CLOUDFLARE_ACCOUNT_ID = config.account_id
-  }
+  const env = wranglerEnv(process.env, config)
   const result = spawnSync('pnpm', ['exec', 'wrangler', ...args], {
     cwd: root,
     env,
