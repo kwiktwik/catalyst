@@ -57,7 +57,7 @@
   "vars": {
     "ALLOW_SIGNUP": "true",
     // Filled with the workers.dev host when the Worker is deployed.
-    "PUBLIC_URL": "",
+    "PUBLIC_URL": "https://catalyst.kwiktwik-ai.workers.dev",
     "EVENT_RETENTION_DAYS": "90",
     "DELIVERY_RETENTION_DAYS": "180"
   },
