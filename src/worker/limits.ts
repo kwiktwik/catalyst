@@ -1,0 +1,27 @@
+/** Every limit from the plan, in one place. Later issues import these instead of writing the numbers again. */
+export const limits = {
+  requestBodyBytes: 32 * 1024,
+  queueMessageBytes: 128 * 1024,
+  eventName: { min: 1, max: 100 },
+  userId: { min: 1, max: 200 },
+  eventId: { min: 1, max: 200 },
+  activeWriteKeysPerProduct: 5,
+  channelsPerProduct: 20,
+  rulesPerProduct: 100,
+  conditionsPerRule: 10,
+  waitSeconds: { min: 0, max: 30 * 24 * 60 * 60 },
+  eventAgeThatMayStartRuleMs: 24 * 60 * 60 * 1000,
+  sendTimeoutMs: 10_000,
+  retryDelaysMs: [
+    60_000,
+    5 * 60_000,
+    30 * 60_000,
+    2 * 60 * 60_000,
+    6 * 60 * 60_000,
+  ],
+  leaseQueuedMs: 10 * 60_000,
+  leaseSendingMs: 2 * 60_000,
+  dueRowsPerTick: 1000,
+  eventRetentionDays: 90,
+  deliveryRetentionDays: 180,
+} as const
