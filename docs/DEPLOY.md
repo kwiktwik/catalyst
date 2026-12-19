@@ -4,7 +4,7 @@ One Cloudflare account on the Workers Paid plan, then the commands below, in thi
 
 ## 1. Credentials
 
-Production commands use the Wrangler login, the same way as the other workers. `pnpm cf:bootstrap`, `pnpm db:migrate:remote`, and `pnpm run deploy` drop `CLOUDFLARE_API_TOKEN` unless `GITHUB_ACTIONS` is set. On the jugnu server that variable is the preprod token, which can edit only `thecurio-preprod`. Dropping it lets Wrangler use the login for hello.kwiktwik@gmail.com.
+Production commands use the Wrangler login, the same way as the other workers. `pnpm cf:bootstrap`, `pnpm db:migrate:remote`, `pnpm run deploy`, and `pnpm run rollback` drop `CLOUDFLARE_API_TOKEN` unless `GITHUB_ACTIONS` is set (`wranglerEnv` in `scripts/cf.mjs`; `pnpm test` covers it). On the jugnu server that variable is the preprod token, which can edit only `thecurio-preprod`. Dropping it lets Wrangler use the login for hello.kwiktwik@gmail.com.
 
 A person on a new machine runs `pnpm exec wrangler login` once. Do not export the preprod token.
 
@@ -61,12 +61,14 @@ The production `/health` body is `{ ok, sha, d1, cron_age_seconds, queue_events_
 
 ## 4. GitHub Actions
 
-A pull request runs `pnpm check` and `pnpm build`. A push to `main` runs `pnpm db:migrate:remote` and `pnpm run deploy`. Both jobs need Node 22 and pnpm. The deploy job needs the two secrets from section 1. The production `ENCRYPTION_KEY` is not a GitHub secret: bootstrap stores it on the Worker (or the first deploy sends the file from section 3) before the first push to `main`.
+A pull request runs `pnpm check` (type checks, Biome, and `pnpm test`) and `pnpm build`. A push to `main` runs `pnpm db:migrate:remote` and `pnpm run deploy`. Both jobs need Node 22 and pnpm. The deploy job needs the two secrets from section 1. The production `ENCRYPTION_KEY` is not a GitHub secret: bootstrap stores it on the Worker (or the first deploy sends the file from section 3) before the first push to `main`.
 
 ## 5. Roll back
 
 ```sh
-pnpm exec wrangler rollback
+pnpm run rollback
 ```
 
-That restores the previous Worker version. It does not roll back a D1 migration. Write a forward migration instead of editing one that has already been applied.
+That restores the previous Worker version, with the same login as deploy. Pass a version id to pick another one (`pnpm run rollback <version-id>`). It does not roll back a D1 migration. Write a forward migration instead of editing one that has already been applied.
+
+Do not run `pnpm exec wrangler rollback` on jugnu: it keeps the preprod token.

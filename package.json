@@ -9,12 +9,14 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "check": "tsc -p tsconfig.app.json && tsc -p tsconfig.worker.json && tsc -p tsconfig.node.json && biome check .",
+    "test": "node --test scripts/*.test.mjs",
+    "check": "tsc -p tsconfig.app.json && tsc -p tsconfig.worker.json && tsc -p tsconfig.node.json && biome check . && pnpm test",
     "db:generate": "drizzle-kit generate",
     "db:migrate:local": "node scripts/d1-migrate.mjs --local",
     "db:migrate:remote": "node scripts/d1-migrate.mjs --remote",
     "cf:bootstrap": "node scripts/bootstrap.mjs",
     "deploy": "node scripts/deploy.mjs",
+    "rollback": "node scripts/rollback.mjs",
     "preview": "vite preview"
   },
   "dependencies": {
