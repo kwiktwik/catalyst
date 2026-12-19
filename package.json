@@ -9,8 +9,9 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "test": "node --test scripts/*.test.mjs",
-    "check": "tsc -p tsconfig.app.json && tsc -p tsconfig.worker.json && tsc -p tsconfig.node.json && biome check . && pnpm test",
+    "check": "tsc -p tsconfig.app.json && tsc -p tsconfig.worker.json && tsc -p tsconfig.node.json && tsc -p tsconfig.test.json && biome check . && node --test scripts/*.test.mjs",
+    "test": "vitest run",
+    "test:e2e": "playwright test",
     "db:generate": "drizzle-kit generate",
     "db:migrate:local": "node scripts/d1-migrate.mjs --local",
     "db:migrate:remote": "node scripts/d1-migrate.mjs --remote",
@@ -31,7 +32,9 @@
   "devDependencies": {
     "@biomejs/biome": "^2.6.11",
     "@cloudflare/vite-plugin": "^1.72.3",
+    "@cloudflare/vitest-plugin": "1.13.0",
     "@cloudflare/workers-types": "^5.20261217.1",
+    "@playwright/test": "1.66.1",
     "@tailwindcss/vite": "^4.3.5",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
@@ -41,6 +44,7 @@
     "tailwindcss": "^4.3.5",
     "typescript": "^7.1.2",
     "vite": "^8.4.4",
+    "vitest": "4.1.12",
     "wrangler": "^4.176.0"
   }
 }
