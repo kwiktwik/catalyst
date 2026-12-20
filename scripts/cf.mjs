@@ -115,15 +115,15 @@ export function fail(message) {
  * Account id comes from the environment, or from wrangler.jsonc when that is empty.
  * Production calls drop CLOUDFLARE_API_TOKEN and use the Wrangler login, same as the
  * other workers. Jugnu injects the preprod token into every agent run; leaving it set
- * hides that login. GitHub Actions keeps the repository secret because the runner has
- * no login.
+ * hides that login. Cloudflare Workers Builds (`WORKERS_CI` set) keeps its own build
+ * token because the build has no login.
  * @param {NodeJS.ProcessEnv} base
  * @param {{ account_id?: string }} config
  */
 export function wranglerEnv(base, config) {
   const env = { ...base }
   if (!env.CI) env.CI = '1'
-  if (!env.GITHUB_ACTIONS) delete env.CLOUDFLARE_API_TOKEN
+  if (!env.WORKERS_CI) delete env.CLOUDFLARE_API_TOKEN
   if (!env.CLOUDFLARE_ACCOUNT_ID && config.account_id) {
     env.CLOUDFLARE_ACCOUNT_ID = config.account_id
   }

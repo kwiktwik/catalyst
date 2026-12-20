@@ -1,14 +1,16 @@
 # Deploy Catalyst
 
-One Cloudflare account on the Workers Paid plan, then the commands below, in this order. After the Wrangler login exists, nothing in this document uses the Cloudflare dashboard.
+One Cloudflare account on the Workers Paid plan, then the commands below, in this order. The dashboard is used once, to connect the Workers Builds trigger (section 4).
 
 ## 1. Credentials
 
-Production commands use the Wrangler login, the same way as the other workers. `pnpm cf:bootstrap`, `pnpm db:migrate:remote`, `pnpm run deploy`, and `pnpm run rollback` drop `CLOUDFLARE_API_TOKEN` unless `GITHUB_ACTIONS` is set (`wranglerEnv` in `scripts/cf.mjs`; `scripts/cf.test.mjs` covers it). On the jugnu server that variable is the preprod token, which can edit only `thecurio-preprod`. Dropping it lets Wrangler use the login for hello.kwiktwik@gmail.com.
+Every push to `main` deploys through Cloudflare Workers Builds, the same way as gifting and the thecurious Workers (section 4). No Cloudflare token lives in GitHub or on a laptop for that.
 
-A person on a new machine runs `pnpm exec wrangler login` once. Do not export the preprod token.
+Commands run by hand (`pnpm cf:bootstrap`, `pnpm db:migrate:remote`, `pnpm run deploy`, `pnpm run rollback`) use the Wrangler login for hello.kwiktwik@gmail.com. They drop `CLOUDFLARE_API_TOKEN` unless `WORKERS_CI` is set (`wranglerEnv` in `scripts/cf.mjs`; `scripts/cf.test.mjs` covers it). On the jugnu server that variable is the preprod token, which can edit only `thecurio-preprod`; dropping it lets Wrangler use the login. Inside Workers Builds, `WORKERS_CI` is set and the build's own token is kept.
 
-GitHub Actions has no login. The deploy job keeps `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` from the repository secrets. That token needs:
+A person on a new machine runs `pnpm exec wrangler login` once. Do not export the preprod token. Agents never deploy production by hand: they merge, and Workers Builds deploys.
+
+The Workers Builds token needs:
 
 - Account, Workers Scripts: Edit
 - Account, D1: Edit
@@ -59,9 +61,24 @@ Run bootstrap again. It changes nothing, prints `Nothing to change.`, and exits 
 
 The production `/health` body is `{ ok, sha, d1, cron_age_seconds, queue_events_age_seconds, queue_sends_age_seconds }`. `sha` is the git commit that was built. An age is `null` until the first write, then the whole number of seconds since that write. From two minutes after deploy, the cron age and both queue ages stay under 120 seconds. D1 not answering is `503` with `ok` and `d1` false.
 
-## 4. GitHub Actions
+## 4. Deploys: Workers Builds and GitHub Actions
 
-A pull request runs `pnpm check` (type checks, Biome, and the script tests `node --test scripts/*.test.mjs`), `pnpm build`, `pnpm test` (Vitest inside workerd, with a local D1 and local queues), and `pnpm test:e2e` (Playwright against `pnpm dev` on port 5173, plus a second dev server on port 5174 with `ALLOW_SIGNUP` set to `"false"` and in-memory state, from `test/e2e/signup-closed.vite.config.ts`). Each Playwright test sends its own `cf-connecting-ip`, so `AUTH_LIMITER` does not stop the suite. A push to `main` runs `pnpm db:migrate:remote` and `pnpm run deploy`. Both jobs need Node 22 and pnpm. The deploy job needs the two secrets from section 1. The production `ENCRYPTION_KEY` is not a GitHub secret: bootstrap stores it on the Worker (or the first deploy sends the file from section 3) before the first push to `main`.
+Cloudflare Workers Builds deploys every push to `main`. The trigger on the `catalyst` Worker (Settings, Build) is:
+
+| Setting        | Value                 |
+| -------------- | --------------------- |
+| Git repository | `kwiktwik/catalyst`   |
+| Branch         | `main`                |
+| Build command  | `pnpm run build`      |
+| Deploy command | `pnpm run deploy:ci`  |
+| Root directory | `/`                   |
+| Build variable | `NODE_VERSION` = `26` |
+
+`pnpm run deploy:ci` applies the pending D1 migrations (`pnpm db:migrate:remote`) and then runs `wrangler deploy` on what the build command produced, without building again. A failed migration stops the deploy. The `/health` `sha` comes from `WORKERS_CI_COMMIT_SHA`. A build runs only after section 3 has been done once: the production `ENCRYPTION_KEY` is a Worker secret, not a build variable.
+
+GitHub Actions only checks. A pull request runs `pnpm check` (type checks, Biome, and the script tests `node --test scripts/*.test.mjs`), `pnpm build`, `pnpm test` (Vitest inside workerd, with a local D1 and local queues), and `pnpm test:e2e` (Playwright against `pnpm dev` on port 5173, plus a second dev server on port 5174 with `ALLOW_SIGNUP` set to `"false"` and in-memory state, from `test/e2e/signup-closed.vite.config.ts`), on Node 26 and pnpm. Each Playwright test sends its own `cf-connecting-ip`, so `AUTH_LIMITER` does not stop the suite. It has no Cloudflare secrets.
+
+Merged is live once the Workers Builds build of the merge commit has passed and `/health` reports that `sha`.
 
 ## 5. Roll back
 
