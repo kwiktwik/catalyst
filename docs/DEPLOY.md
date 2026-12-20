@@ -76,7 +76,7 @@ Cloudflare Workers Builds deploys every push to `main`. The trigger on the `cata
 
 `pnpm run deploy:ci` applies the pending D1 migrations (`pnpm db:migrate:remote`) and then runs `wrangler deploy` on what the build command produced, without building again. A failed migration stops the deploy. The `/health` `sha` comes from `WORKERS_CI_COMMIT_SHA`. A build runs only after section 3 has been done once: the production `ENCRYPTION_KEY` is a Worker secret, not a build variable.
 
-GitHub Actions only checks. A pull request runs `pnpm check` (type checks, Biome, and the script tests `node --test scripts/*.test.mjs`), `pnpm build`, `pnpm test` (Vitest inside workerd, with a local D1 and local queues), and `pnpm test:e2e` (Playwright against `pnpm dev`), on Node 26 and pnpm. It has no Cloudflare secrets.
+GitHub Actions only checks. A pull request runs `pnpm check` (type checks, Biome, and the script tests `node --test scripts/*.test.mjs`), `pnpm build`, `pnpm test` (Vitest inside workerd, with a local D1 and local queues), and `pnpm test:e2e` (Playwright against `pnpm dev` on port 5173, plus a second dev server on port 5174 with `ALLOW_SIGNUP` set to `"false"` and in-memory state, from `test/e2e/signup-closed.vite.config.ts`), on Node 26 and pnpm. Each Playwright test sends its own `cf-connecting-ip`, so `AUTH_LIMITER` does not stop the suite. It has no Cloudflare secrets.
 
 Merged is live once the Workers Builds build of the merge commit has passed and `/health` reports that `sha`.
 
