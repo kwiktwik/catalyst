@@ -4,7 +4,7 @@ One Cloudflare account on the Workers Paid plan, then the commands below, in thi
 
 ## 1. Credentials
 
-Production commands use the Wrangler login, the same way as the other workers. `pnpm cf:bootstrap`, `pnpm db:migrate:remote`, `pnpm run deploy`, and `pnpm run rollback` drop `CLOUDFLARE_API_TOKEN` unless `GITHUB_ACTIONS` is set (`wranglerEnv` in `scripts/cf.mjs`; `pnpm test` covers it). On the jugnu server that variable is the preprod token, which can edit only `thecurio-preprod`. Dropping it lets Wrangler use the login for hello.kwiktwik@gmail.com.
+Production commands use the Wrangler login, the same way as the other workers. `pnpm cf:bootstrap`, `pnpm db:migrate:remote`, `pnpm run deploy`, and `pnpm run rollback` drop `CLOUDFLARE_API_TOKEN` unless `GITHUB_ACTIONS` is set (`wranglerEnv` in `scripts/cf.mjs`; `scripts/cf.test.mjs` covers it). On the jugnu server that variable is the preprod token, which can edit only `thecurio-preprod`. Dropping it lets Wrangler use the login for hello.kwiktwik@gmail.com.
 
 A person on a new machine runs `pnpm exec wrangler login` once. Do not export the preprod token.
 
@@ -61,7 +61,7 @@ The production `/health` body is `{ ok, sha, d1, cron_age_seconds, queue_events_
 
 ## 4. GitHub Actions
 
-A pull request runs `pnpm check` (type checks, Biome, and `pnpm test`) and `pnpm build`. A push to `main` runs `pnpm db:migrate:remote` and `pnpm run deploy`. Both jobs need Node 22 and pnpm. The deploy job needs the two secrets from section 1. The production `ENCRYPTION_KEY` is not a GitHub secret: bootstrap stores it on the Worker (or the first deploy sends the file from section 3) before the first push to `main`.
+A pull request runs `pnpm check` (type checks, Biome, and the script tests `node --test scripts/*.test.mjs`), `pnpm build`, `pnpm test` (Vitest inside workerd, with a local D1 and local queues), and `pnpm test:e2e` (Playwright against `pnpm dev`). A push to `main` runs `pnpm db:migrate:remote` and `pnpm run deploy`. Both jobs need Node 22 and pnpm. The deploy job needs the two secrets from section 1. The production `ENCRYPTION_KEY` is not a GitHub secret: bootstrap stores it on the Worker (or the first deploy sends the file from section 3) before the first push to `main`.
 
 ## 5. Roll back
 
