@@ -72,11 +72,11 @@ Cloudflare Workers Builds deploys every push to `main`. The trigger on the `cata
 | Build command  | `pnpm run build`      |
 | Deploy command | `pnpm run deploy:ci`  |
 | Root directory | `/`                   |
-| Build variable | `NODE_VERSION` = `22` |
+| Build variable | `NODE_VERSION` = `26` |
 
 `pnpm run deploy:ci` applies the pending D1 migrations (`pnpm db:migrate:remote`) and then runs `wrangler deploy` on what the build command produced, without building again. A failed migration stops the deploy. The `/health` `sha` comes from `WORKERS_CI_COMMIT_SHA`. A build runs only after section 3 has been done once: the production `ENCRYPTION_KEY` is a Worker secret, not a build variable.
 
-GitHub Actions only checks. A pull request runs `pnpm check` (type checks, Biome, and the script tests `node --test scripts/*.test.mjs`), `pnpm build`, `pnpm test` (Vitest inside workerd, with a local D1 and local queues), and `pnpm test:e2e` (Playwright against `pnpm dev`), on Node 22 and pnpm. It has no Cloudflare secrets.
+GitHub Actions only checks. A pull request runs `pnpm check` (type checks, Biome, and the script tests `node --test scripts/*.test.mjs`), `pnpm build`, `pnpm test` (Vitest inside workerd, with a local D1 and local queues), and `pnpm test:e2e` (Playwright against `pnpm dev`), on Node 26 and pnpm. It has no Cloudflare secrets.
 
 Merged is live once the Workers Builds build of the merge commit has passed and `/health` reports that `sha`.
 
