@@ -36,7 +36,8 @@ export default defineConfig({
         ],
         test: {
           name: 'workers',
-          include: ['test/heartbeat.test.ts'],
+          include: ['test/*.test.ts'],
+          exclude: ['test/config.test.ts'],
           setupFiles: ['./test/apply-migrations.ts'],
         },
       },
