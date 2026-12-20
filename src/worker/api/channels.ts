@@ -224,6 +224,10 @@ function kindUnavailable(c: Context<AppEnv>) {
   )
 }
 
+/** The stored config no longer opens: `ENCRYPTION_KEY` changed or was lost. Only typing every field again helps. */
+const configUnreadableMessage =
+  "This channel's saved credentials can no longer be read: ENCRYPTION_KEY changed. Reconnect it and enter every field again, secrets included."
+
 const channelLimitMessage = `A product can have ${limits.channelsPerProduct} channels. Remove one before you connect another.`
 
 const name = z
@@ -397,7 +401,8 @@ export const channelRoutes = new Hono<AppEnv>()
     if (body.config !== undefined) {
       const adapter = getChannel(row.kind)
       if (!adapter) return kindUnavailable(c)
-      const stored = await openConfig(c, row)
+      // A config that no longer opens keeps nothing: every field must be typed again.
+      const stored = await openConfigOrNull(c, row)
       const checked = checkFields(adapter.configFields, body.config, stored)
       if (!checked.ok) return fieldError(c, 'config', checked)
       const verified = await verify(adapter, checked.values)
@@ -471,7 +476,19 @@ export const channelRoutes = new Hono<AppEnv>()
         .select({ id: products.id, name: products.name })
         .from(products)
         .where(eq(products.id, c.var.productId))
-      const config = await openConfig(c, row)
+      const config = await openConfigOrNull(c, row)
+      if (!config) {
+        // Shown on the list with Reconnect, like a broken channel. Nothing is sent.
+        await getDb(c.env)
+          .update(channels)
+          .set({
+            status: 'error',
+            statusReason: configUnreadableMessage,
+            updatedAt: Date.now(),
+          })
+          .where(and(eq(channels.id, row.id), isNull(channels.deletedAt)))
+        return apiError(c, 409, 'config_unreadable', configUnreadableMessage)
+      }
 
       const now = Date.now()
       const at = new Date(now).toISOString()
