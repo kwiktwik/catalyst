@@ -7,6 +7,11 @@ const baseURL = `http://127.0.0.1:${port}`
 const closedPort = 5174
 const closedURL = `http://127.0.0.1:${closedPort}`
 
+// A third, whose Worker also holds the fake channel kind (channels.spec.ts).
+const channelsPort = 5175
+const channelsURL = `http://127.0.0.1:${channelsPort}`
+const channelsState = '.wrangler/e2e-channels'
+
 export default defineConfig({
   testDir: 'test/e2e',
   fullyParallel: false,
@@ -20,13 +25,18 @@ export default defineConfig({
   projects: [
     {
       name: 'chromium',
-      testIgnore: 'signup-closed.spec.ts',
+      testIgnore: ['signup-closed.spec.ts', 'channels.spec.ts'],
       use: { ...devices['Desktop Chrome'] },
     },
     {
       name: 'signup-closed',
       testMatch: 'signup-closed.spec.ts',
       use: { ...devices['Desktop Chrome'], baseURL: closedURL },
+    },
+    {
+      name: 'channels',
+      testMatch: 'channels.spec.ts',
+      use: { ...devices['Desktop Chrome'], baseURL: channelsURL },
     },
   ],
   webServer: [
@@ -40,6 +50,12 @@ export default defineConfig({
       command: `test -f .dev.vars || cp .dev.vars.example .dev.vars; pnpm exec vite --config test/e2e/signup-closed.vite.config.ts --host 127.0.0.1 --port ${closedPort} --strictPort`,
       // Its D1 is empty, so /health answers 503; this route needs no table.
       url: `${closedURL}/api/auth/signup`,
+      reuseExistingServer: process.env.CI !== 'true',
+      timeout: 120_000,
+    },
+    {
+      command: `test -f .dev.vars || cp .dev.vars.example .dev.vars; pnpm exec wrangler d1 migrations apply catalyst --local --persist-to ${channelsState} && pnpm exec vite --config test/e2e/channels.vite.config.ts --host 127.0.0.1 --port ${channelsPort} --strictPort`,
+      url: `${channelsURL}/health`,
       reuseExistingServer: process.env.CI !== 'true',
       timeout: 120_000,
     },
