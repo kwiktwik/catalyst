@@ -1,6 +1,5 @@
 import { and, desc, eq, isNull, sql } from 'drizzle-orm'
 import { Hono } from 'hono'
-import { createMiddleware } from 'hono/factory'
 import { z } from 'zod'
 import { newWriteKey } from '../auth/write-keys'
 import { sha256Hex } from '../crypto'
@@ -8,6 +7,7 @@ import { getDb } from '../db/client'
 import { products, writeKeys } from '../db/schema'
 import { type AppEnv, apiError, isoTime, jsonBody } from '../http'
 import { limits } from '../limits'
+import { ownProduct, productNotFound } from './own-product'
 
 const productBody = z.object({
   name: z
@@ -50,32 +50,6 @@ function keyJson(row: WriteKeyRow) {
     revoked_at: isoTime(row.revokedAt),
   }
 }
-
-function productNotFound(c: Parameters<typeof apiError>[0]) {
-  return apiError(c, 404, 'not_found', 'There is no product with this id.')
-}
-
-/**
- * Every `/api/products/:id/…` route starts here: the product must belong to
- * the session's account and not be deleted, or the answer is `404`.
- */
-const ownProduct = createMiddleware<AppEnv>(async (c, next) => {
-  const id = c.req.param('id') ?? ''
-  const [row] = await getDb(c.env)
-    .select({ id: products.id })
-    .from(products)
-    .where(
-      and(
-        eq(products.id, id),
-        eq(products.accountId, c.var.account.id),
-        isNull(products.deletedAt),
-      ),
-    )
-    .limit(1)
-  if (!row) return productNotFound(c)
-  c.set('productId', row.id)
-  return next()
-})
 
 export const productRoutes = new Hono<AppEnv>()
   .get('/', async (c) => {

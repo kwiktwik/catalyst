@@ -14,7 +14,8 @@ export function newWriteKey(): string {
   return `ck_${toBase64Url(randomBytes(32))}`
 }
 
-type CachedKey = { productId: string; until: number }
+type LiveKey = { keyId: string; productId: string }
+type CachedKey = LiveKey & { until: number }
 
 /**
  * Live keys this isolate has seen, by hash. An entry lives at most
@@ -27,13 +28,15 @@ async function productForKey(
   env: Bindings,
   keyHash: string,
   now: number,
-): Promise<string | null> {
+): Promise<LiveKey | null> {
   const cached = cache.get(keyHash)
-  if (cached && cached.until > now) return cached.productId
+  if (cached && cached.until > now) {
+    return { keyId: cached.keyId, productId: cached.productId }
+  }
   cache.delete(keyHash)
 
   const [row] = await getDb(env)
-    .select({ productId: writeKeys.productId })
+    .select({ keyId: writeKeys.id, productId: writeKeys.productId })
     .from(writeKeys)
     .innerJoin(products, eq(products.id, writeKeys.productId))
     .where(
@@ -47,29 +50,23 @@ async function productForKey(
   if (!row) return null
 
   if (cache.size >= cacheMaxEntries) cache.clear()
-  cache.set(keyHash, {
-    productId: row.productId,
-    until: now + limits.writeKeyCacheMs,
-  })
-  return row.productId
+  cache.set(keyHash, { ...row, until: now + limits.writeKeyCacheMs })
+  return row
 }
 
 /**
  * The write-key check of every `/v1` route: `Authorization: Bearer ck_…`.
- * Sets `productId`; answers `401 invalid_key` otherwise.
+ * Sets `productId` and `writeKeyId`; answers `401 invalid_key` otherwise.
  */
 export const requireWriteKey = createMiddleware<AppEnv>(async (c, next) => {
   const header = c.req.header('authorization') ?? ''
   const match = /^Bearer\s+(\S+)$/i.exec(header.trim())
   const key = match?.[1]
   if (key && keyPattern.test(key)) {
-    const productId = await productForKey(
-      c.env,
-      await sha256Hex(key),
-      Date.now(),
-    )
-    if (productId) {
-      c.set('productId', productId)
+    const live = await productForKey(c.env, await sha256Hex(key), Date.now())
+    if (live) {
+      c.set('productId', live.productId)
+      c.set('writeKeyId', live.keyId)
       return next()
     }
   }

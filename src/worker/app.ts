@@ -2,6 +2,7 @@ import type { Context } from 'hono'
 import { Hono } from 'hono'
 import { createMiddleware } from 'hono/factory'
 import { HTTPException } from 'hono/http-exception'
+import { eventRoutes } from './api/events'
 import { productRoutes } from './api/products'
 import { authRoutes } from './auth/routes'
 import { requireSession } from './auth/session'
@@ -107,6 +108,7 @@ const api = new Hono<AppEnv>()
   })
   .route('/auth', authRoutes)
   .route('/products', productRoutes)
+  .route('/products/:id', eventRoutes)
 
 api.all('*', notFound)
 
