@@ -22,6 +22,7 @@ A person signs up with an email and a password, creates products, and creates wr
 All under `/api/auth`: `GET signup` (whether sign-up is open), `POST signup`, `POST login`, `POST logout`, `GET me`.
 
 - The password is 10 to 200 characters. D1 keeps `pbkdf2$100000$<salt>$<hash>` (PBKDF2-HMAC-SHA256, 16-byte salt, WebCrypto), never the password. An unknown email is hashed against a dummy hash, so it takes as long as a wrong password, and both answer `401 invalid_credentials` with the same sentence.
+- Emails are stored lower case. Signup with an email that already has an account answers `409 email_taken`, from the check before the insert or, when two signups race, from the unique index on `accounts.email`. Any other insert failure answers `500 internal_error`.
 - Signup and login set the cookie `catalyst_session`: 32 random bytes in base64url, HttpOnly, Secure, SameSite=Lax, path `/`, 30 days. The `sessions` row id is the SHA-256 of that token, so D1 holds no usable token. Log out deletes the row and the cookie; the old cookie then answers `401`.
 - Every `/api` route except `GET signup`, `POST signup` and `POST login` needs a live session, or answers `401 not_logged_in`. The app sends any `401` from `/api` to the Log in screen.
 - A `POST`, `PATCH`, `PUT` or `DELETE` to `/api` whose `Origin` is neither the request's own origin nor `PUBLIC_URL` answers `403 forbidden_origin`. `/v1` has no Origin check; it uses the write key.
