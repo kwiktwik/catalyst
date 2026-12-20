@@ -1,13 +1,33 @@
-export function Shell() {
-  return (
-    <main className="flex min-h-screen flex-col justify-center bg-[#f3efe6] px-8 text-[#1c1915]">
-      <p className="text-xs tracking-[0.22em] text-[#6d6458] uppercase">
-        Catalyst
-      </p>
-      <h1 className="mt-3 font-serif text-5xl font-normal">Catalyst</h1>
-      <p className="mt-4 max-w-md text-lg text-[#3f3830]">
-        The app is running.
-      </p>
-    </main>
-  )
-}
+import { Navigate, type RouteObject } from 'react-router'
+import { GuestOnly, RequireAuth } from './auth'
+import { KeysPage } from './pages/Keys'
+import { LoginPage } from './pages/Login'
+import { ProductLayout } from './pages/Product'
+import { ProductsPage } from './pages/Products'
+import { SignupPage } from './pages/Signup'
+
+export const routes: RouteObject[] = [
+  {
+    element: <GuestOnly />,
+    children: [
+      { path: '/login', element: <LoginPage /> },
+      { path: '/signup', element: <SignupPage /> },
+    ],
+  },
+  {
+    element: <RequireAuth />,
+    children: [
+      { path: '/', element: <Navigate to="/products" replace /> },
+      { path: '/products', element: <ProductsPage /> },
+      {
+        path: '/products/:productId',
+        element: <ProductLayout />,
+        children: [
+          { index: true, element: <Navigate to="keys" replace /> },
+          { path: 'keys', element: <KeysPage /> },
+        ],
+      },
+    ],
+  },
+  { path: '*', element: <Navigate to="/" replace /> },
+]
