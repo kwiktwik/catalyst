@@ -1,11 +1,170 @@
 import { Hono } from 'hono'
+import { bodyLimit } from 'hono/body-limit'
+import { createMiddleware } from 'hono/factory'
+import { z } from 'zod'
 import { requireWriteKey } from '../auth/write-keys'
-import type { AppEnv } from '../http'
+import { type AppEnv, apiError } from '../http'
+import { limits } from '../limits'
+import { type EventMessage, eventTimes } from '../pipeline/event-message'
+import { upsertProfile } from '../pipeline/profiles'
 
-/** `/v1`: the customer's server, authenticated by a write key. track and identify are a later issue. */
+/** A JSON object: not an array, not `null`. */
+function jsonObject(field: string) {
+  return z.custom<Record<string, unknown>>(
+    (value) =>
+      typeof value === 'object' && value !== null && !Array.isArray(value),
+    { error: `"${field}" must be a JSON object.` },
+  )
+}
+
+function text(field: string, bounds: { min: number; max: number }) {
+  const sentence = `"${field}" must be a string of ${bounds.min} to ${bounds.max} characters.`
+  return z
+    .string({ error: sentence })
+    .min(bounds.min, { error: sentence })
+    .max(bounds.max, { error: sentence })
+}
+
+const trackBody = z.object(
+  {
+    event: text('event', limits.eventName),
+    user_id: text('user_id', limits.userId),
+    event_id: text('event_id', limits.eventId).optional(),
+    occurred_at: z.iso
+      .datetime({
+        offset: true,
+        error:
+          '"occurred_at" must be an ISO 8601 time, like 2026-12-19T08:30:00.000Z.',
+      })
+      .optional(),
+    properties: jsonObject('properties').optional(),
+    traits: jsonObject('traits').optional(),
+  },
+  { error: 'Send the body as one JSON object.' },
+)
+
+const identifyBody = z.object(
+  {
+    user_id: text('user_id', limits.userId),
+    traits: jsonObject('traits'),
+  },
+  { error: 'Send the body as one JSON object.' },
+)
+
+/**
+ * Parses the body as JSON whatever its Content-Type, so a bare `curl -d` works.
+ * A problem answers `400 invalid_body` with a sentence that names the field.
+ */
+function body<T extends z.ZodType>(schema: T) {
+  return createMiddleware<AppEnv & { Variables: { body: z.output<T> } }>(
+    async (c, next) => {
+      let value: unknown
+      try {
+        value = JSON.parse(await c.req.text())
+      } catch {
+        return apiError(
+          c,
+          400,
+          'invalid_body',
+          'Send the body as one JSON object.',
+        )
+      }
+      const parsed = schema.safeParse(value)
+      if (!parsed.success) {
+        return apiError(
+          c,
+          400,
+          'invalid_body',
+          parsed.error.issues[0]?.message ?? 'The request body is not valid.',
+        )
+      }
+      c.set('body', parsed.data)
+      return next()
+    },
+  )
+}
+
+/** `INGEST_LIMITER`, keyed by the write key's id: 1000 calls a minute. */
+const ingestLimit = createMiddleware<AppEnv>(async (c, next) => {
+  const { success } = await c.env.INGEST_LIMITER.limit({
+    key: c.var.writeKeyId,
+  })
+  if (!success) {
+    return apiError(
+      c,
+      429,
+      'rate_limited',
+      'This write key sent too many calls in the last minute. Wait a moment and send again.',
+    )
+  }
+  return next()
+})
+
+const sizeLimit = bodyLimit({
+  maxSize: limits.requestBodyBytes,
+  onError: (c) =>
+    apiError(
+      c,
+      413,
+      'body_too_large',
+      `Send a body of at most ${limits.requestBodyBytes / 1024} KB.`,
+    ),
+})
+
+/** `/v1`: the customer's server, authenticated by a write key. */
 export const ingestRoutes = new Hono<AppEnv>()
   .use(requireWriteKey)
+  .use(ingestLimit)
   /** Lets a customer check a key. */
   .get('/ping', (c) =>
     c.json({ ok: true as const, product_id: c.var.productId }),
   )
+  /** Accepts one event and puts it on `catalyst-events`; the consumer stores it. */
+  .post('/track', sizeLimit, body(trackBody), async (c) => {
+    const input = c.var.body
+    const times = eventTimes(
+      input.occurred_at == null ? null : Date.parse(input.occurred_at),
+      Date.now(),
+    )
+    const message: EventMessage = {
+      type: 'event',
+      product_id: c.var.productId,
+      event_id: input.event_id ?? crypto.randomUUID(),
+      name: input.event,
+      user_id: input.user_id,
+      occurred_at: times.occurredAt,
+      received_at: times.receivedAt,
+      properties: input.properties ?? {},
+      traits: input.traits ?? null,
+    }
+    try {
+      await c.env.EVENTS.send(message, { contentType: 'json' })
+    } catch (error) {
+      console.log(
+        JSON.stringify({
+          event: 'track_queue_refused',
+          product_id: message.product_id,
+          message: error instanceof Error ? error.message : 'unknown',
+        }),
+      )
+      return apiError(
+        c,
+        503,
+        'queue_unavailable',
+        'Catalyst could not take the event just now. Send it again with the same event_id.',
+      )
+    }
+    return c.json({ ok: true as const, event_id: message.event_id }, 202)
+  })
+  /** Writes the profile in the request, not through the queue, so a `track` sent after it finds the address. */
+  .post('/identify', sizeLimit, body(identifyBody), async (c) => {
+    const input = c.var.body
+    await upsertProfile(
+      c.env,
+      c.var.productId,
+      input.user_id,
+      input.traits,
+      Date.now(),
+    ).run()
+    return c.json({ ok: true as const, user_id: input.user_id })
+  })

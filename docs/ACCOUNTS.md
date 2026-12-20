@@ -11,9 +11,9 @@ A person signs up with an email and a password, creates products, and creates wr
 | Password hash                                                 | `src/worker/auth/password.ts`                                                                 |
 | Session cookie and the session check                          | `src/worker/auth/session.ts`                                                                  |
 | Write-key check of `/v1` and its cache                        | `src/worker/auth/write-keys.ts`                                                               |
-| `/api/products` and the key routes                            | `src/worker/api/products.ts`                                                                  |
+| `/api/products` and the key routes                            | `src/worker/api/products.ts`, the ownership check `src/worker/api/own-product.ts`             |
 | Origin check, which routes need a session                     | `src/worker/app.ts`                                                                           |
-| `GET /v1/ping`                                                | `src/worker/ingest/index.ts`                                                                  |
+| `GET /v1/ping` (and `track`, `identify`: `docs/EVENTS.md`)    | `src/worker/ingest/index.ts`                                                                  |
 | Every number (password length, rounds, 30 days, 60 s, 5 keys) | `src/worker/limits.ts`                                                                        |
 | Screens                                                       | `src/client/pages/` (`Signup`, `Login`, `Products`, `Product`, `Keys`), `src/client/auth.tsx` |
 
@@ -46,7 +46,7 @@ Set the var `ALLOW_SIGNUP` in `wrangler.jsonc` to `"false"` (any value but `"tru
 
 ### The `/v1` check
 
-Every `/v1` route reads `Authorization: Bearer ck_…`, looks the hash up in `write_keys` (not revoked, product not deleted), and sets the product id. A missing header, a malformed key or an unknown or revoked key answers `401 invalid_key`.
+Every `/v1` route reads `Authorization: Bearer ck_…`, looks the hash up in `write_keys` (not revoked, product not deleted), and sets the product id and the key id (`INGEST_LIMITER` counts calls per key id). A missing header, a malformed key or an unknown or revoked key answers `401 invalid_key`.
 
 Each isolate caches a live key for at most 60 seconds (`writeKeyCacheMs`), up to 10,000 keys. That is why a revoked key can keep working for up to a minute. Nothing clears the cache early.
 
