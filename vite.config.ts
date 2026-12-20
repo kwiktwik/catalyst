@@ -5,7 +5,7 @@ import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 
 function gitSha(): string {
-  const fromCi = process.env.GITHUB_SHA
+  const fromCi = process.env.WORKERS_CI_COMMIT_SHA ?? process.env.GITHUB_SHA
   if (fromCi && fromCi.length > 0) return fromCi
   try {
     return execSync('git rev-parse HEAD', { encoding: 'utf8' }).trim()

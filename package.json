@@ -17,6 +17,7 @@
     "db:migrate:remote": "node scripts/d1-migrate.mjs --remote",
     "cf:bootstrap": "node scripts/bootstrap.mjs",
     "deploy": "node scripts/deploy.mjs",
+    "deploy:ci": "node scripts/d1-migrate.mjs --remote && node scripts/deploy.mjs --skip-build",
     "rollback": "node scripts/rollback.mjs",
     "preview": "vite preview"
   },
