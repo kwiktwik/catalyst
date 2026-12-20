@@ -1,7 +1,208 @@
 # Channels
 
-No channel kind is registered yet. Webhook, WhatsApp, and email are later issues.
+A channel kind is a way to send: `webhook` today, `whatsapp_cloud` and `email_resend` in stage 13. A **channel** is one kind plus one customer's credentials, connected to one product.
 
-A kind is one file in `src/worker/channels/`, one registration in `src/worker/channels/index.ts`, and a section in this document. The pipeline, the routes, and the screens read the registry. They do not name a kind.
+Every kind implements one interface. The routes, the screens and (from stage 9) the pipeline read the registry and the fields a kind declares. None of them names a kind. So **adding a kind is one new file and one line**, with no migration, route, screen or pipeline change. A kind that needs more has found a hole in the interface: say so in the PR description and update this document and PRD section 7.
 
-`src/worker/channels/types.ts` is the place for the adapter shape. It is empty of kinds on purpose.
+## Where the code is
+
+| Part                                                                  | File                                                                            |
+| --------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| The interface: `Field`, `SendResult`, `EventRow`, `ChannelAdapter`    | `src/worker/channels/types.ts`                                                  |
+| The registry: `registerChannel`, `getChannel(kind)`, `listChannels()` | `src/worker/channels/registry.ts`, exported from `src/worker/channels/index.ts` |
+| The list of kinds (one import line each)                              | `src/worker/channels/index.ts`                                                  |
+| The `webhook` kind                                                    | `src/worker/channels/webhook.ts`                                                |
+| AES-256-GCM, HKDF, HMAC                                               | `src/worker/crypto.ts`                                                          |
+| Table `channels`                                                      | `src/worker/db/schema.ts`, `migrations/0004_channels.sql`                       |
+| `/api/channel-kinds`, `/api/products/:id/channels…`                   | `src/worker/api/channels.ts`                                                    |
+| The Channels screen and the one generic form                          | `src/client/pages/Channels.tsx`, `src/client/fields.tsx`                        |
+| Limits (20 channels a product, field sizes, 10 s send timeout)        | `src/worker/limits.ts`                                                          |
+
+Import channels from `src/worker/channels` (the `index.ts`), never from `registry.ts`: only `index.ts` loads the kind files, so `registry.ts` alone holds no kinds.
+
+## Add a kind
+
+1. Create `src/worker/channels/<kind>.ts`. It exports one `ChannelAdapter` and ends with `registerChannel(<adapter>)`:
+
+   ```ts
+   import { registerChannel } from './registry'
+   import type { ChannelAdapter } from './types'
+
+   export const smsExample: ChannelAdapter = {
+     kind: 'sms_example',
+     medium: 'sms',
+     label: 'Example SMS',
+     recipientTrait: 'phone',
+     idempotent: false,
+     configFields: [
+       { key: 'api_key', label: 'API key', type: 'secret', required: true },
+     ],
+     messageFields: [
+       {
+         key: 'body',
+         label: 'Message',
+         type: 'textarea',
+         required: true,
+         templated: 'text',
+       },
+     ],
+     async verify(config) {
+       // Check formats, then call the provider once with the credentials.
+       // Never send a message here.
+       if (typeof config.api_key !== 'string' || config.api_key.length < 8) {
+         return { ok: false, reason: 'Paste the whole API key.' }
+       }
+       return { ok: true }
+     },
+     async send({ to }) {
+       // One provider call with signal: AbortSignal.timeout(limits.sendTimeoutMs),
+       // its answer mapped to a SendResult (below).
+       if (!to) {
+         return { ok: false, retryable: false, reason: 'No phone number.' }
+       }
+       return { ok: true, providerMessageId: null }
+     },
+   }
+
+   registerChannel(smsExample)
+   ```
+
+2. Add one line to `src/worker/channels/index.ts`, under `// One line per kind.`:
+
+   ```ts
+   import './sms_example'
+   ```
+
+3. Add a section for the kind to this document.
+
+That is all. `GET /api/channel-kinds` now lists it, the Channels screen offers it under "Connect a channel" and draws its forms, and the routes encrypt, verify and test it. Run `pnpm check` and `pnpm build`.
+
+## The interface
+
+| Member           | Meaning                                                                                                                                                                                                                                                                                                                                                                          |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `kind`           | The stable id, stored in `channels.kind`. Lower case with underscores. Never rename it: stored channels point at it.                                                                                                                                                                                                                                                             |
+| `medium`         | What a person unsubscribes from (`whatsapp`, `email`). Two kinds that reach the same inbox share a medium.                                                                                                                                                                                                                                                                       |
+| `label`          | The name a person reads in the connect list and on each channel.                                                                                                                                                                                                                                                                                                                 |
+| `recipientTrait` | The profile trait that holds the address (`phone`, `email`), or `null` when the channel sends to one fixed place of the customer's (a webhook). When set, Send test asks for a "to" value, and from stage 9 a user without this trait is skipped with `no_address`.                                                                                                              |
+| `idempotent`     | `true` only when the provider itself drops a second request with the same delivery id (an idempotency key header, or a client reference it dedupes on). See below.                                                                                                                                                                                                               |
+| `configFields`   | The connect form. Each `secret` field is encrypted and never returned; the screen shows its last 4 characters. Every other field is also stored in `config_public` and returned.                                                                                                                                                                                                 |
+| `messageFields`  | The rule's message editor (stage 9) and the Send test form. `templated: 'text'` or `'html'` marks a field rendered with `{{ }}` before `send`; `'html'` escapes the values.                                                                                                                                                                                                      |
+| `verify(config)` | Called on connect and on every edit that sends a config, after the config passed the field checks. Check what you can offline first (formats, lengths), then make one cheap provider call that proves the credentials work. Never send a real message. `{ ok: false, reason }` saves nothing, and `reason` is shown under the form, so write one sentence that says what to fix. |
+| `send(input)`    | One attempt to send one message. It must not retry by itself (retries are rows, PRD section 6) and must finish within `limits.sendTimeoutMs`: pass `AbortSignal.timeout(limits.sendTimeoutMs)` to `fetch`. It returns a `SendResult` and should not throw; a throw is treated as a retryable failure.                                                                            |
+
+`send` gets:
+
+| Input            | What it is                                                                                                                                                                                          |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `deliveryId`     | The delivery's id (`dlv_…`, derived from the rule and the event, so a retry has the same id). Send it as the provider's idempotency key when there is one. Send test uses `test_<uuid>`.            |
+| `config`         | The decrypted config, every field, secrets included.                                                                                                                                                |
+| `to`             | The value of `recipientTrait` from the user's profile, or `null`.                                                                                                                                   |
+| `message`        | The `messageFields` values, already rendered.                                                                                                                                                       |
+| `unsubscribeUrl` | The user's unsubscribe link for this medium (stage 15); `null` until then and in Send test.                                                                                                         |
+| `context`        | `product` (`id`, `name`), `rule` (`id`, `name`), `event` (an `EventRow`: `event_id`, `name`, `user_id`, `occurred_at`, `received_at`, `properties`, times as ISO 8601) and `user` (`id`, `traits`). |
+
+### Map the provider's answer to `SendResult`
+
+- **Sent:** the provider accepted the message. `{ ok: true, providerMessageId }`, with the provider's id when it returns one, else `null`.
+- **Retryable** (`retryable: true`): the same request may work later. Timeouts, network errors, `408`, `429` and `5xx`, and a provider's documented "try again" errors. Catalyst retries 1 min, 5 min, 30 min, 2 h, 6 h after, then fails the delivery with `retries_exhausted`.
+- **Not retryable** (`retryable: false`): the same request will fail again. Validation errors, an unknown template, a bad recipient, any other `4xx`. Put the status code or the provider's own message in `reason`.
+- **`channelBroken: true`**, together with `retryable: false`: every later message on this channel will fail too, whoever it is for, until a person fixes the credentials. An expired or revoked token, an account that was closed, an endpoint that is gone. The channel turns to `error` with `reason`, and the screen shows a Reconnect button. Do not set it for a problem with one message or one recipient.
+- `reason` is one sentence a person can act on; it is shown on the screen. `detail` is optional, for the raw provider answer (keep it short, at most a few hundred characters).
+
+### When `idempotent` may be `true`
+
+A send whose outcome is unknown (Catalyst crashed after calling the provider and before storing the answer) is retried only when the adapter is `idempotent`; otherwise it ends as `failed` with `outcome_unknown` (PRD section 6). So set `true` only when a second request with the same `deliveryId` cannot make a second message: the provider dedupes on an idempotency key you send (`Idempotency-Key` on Resend), or the receiver is told to dedupe on it (the webhook's `Idempotency-Key` and `delivery_id`). When in doubt, `false`: one missed message is better than a duplicate.
+
+## Credentials
+
+- `config_enc` holds the whole config as JSON, encrypted with AES-256-GCM. The key is derived from the Worker secret `ENCRYPTION_KEY` with HKDF-SHA256 (info `catalyst:channel-config:v1`). Every value gets a fresh 12-byte IV, stored next to the ciphertext as `v1.<iv base64>.<ciphertext base64>`. The channel id is the additional data, so a value copied to another row does not decrypt.
+- `config_public` holds the fields that are not `secret`, as JSON. It is what `/api` returns as `config`.
+- No `/api` response contains a secret. `secret_last4` gives the last 4 characters of each stored secret.
+- An edit that leaves a `secret` field empty keeps the stored value.
+- Losing `ENCRYPTION_KEY` makes every stored config unreadable (docs/DEPLOY.md: keep a copy in the password manager). The list still loads, without the last 4 characters; reconnect each channel.
+
+## The API
+
+All under the session cookie (docs/ACCOUNTS.md). Another account's product or channel, or a removed channel, answers `404`.
+
+| Route                                             | Does                                                                                                                                                                                                                                                                                                                                                |
+| ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/channel-kinds`                          | `{ kinds: [{ kind, label, medium, recipientTrait, configFields, messageFields }] }` for every registered kind.                                                                                                                                                                                                                                      |
+| `GET /api/products/:id/channels`                  | `{ channels: [{ id, kind, kind_label, name, status, status_reason, config, secret_last4, created_at, updated_at }] }`, oldest first, removed ones left out.                                                                                                                                                                                         |
+| `POST /api/products/:id/channels`                 | `{ kind, name, config }`. Checks `config` against `configFields`, then calls `verify`. `201 { channel }` with status `ok`.                                                                                                                                                                                                                          |
+| `PATCH /api/products/:id/channels/:channelId`     | `{ name?, config? }`. A name alone renames. A `config` is checked and verified like a connect, an empty secret keeps the stored one, and a passing verify sets status `ok`.                                                                                                                                                                         |
+| `DELETE /api/products/:id/channels/:channelId`    | Sets `deleted_at`. `{ ok: true }`.                                                                                                                                                                                                                                                                                                                  |
+| `POST /api/products/:id/channels/:channelId/test` | `{ to?, message }`. Calls `send` once with a sample event (`catalyst_test`) and user (`catalyst_test_user`), records no delivery, and returns `{ result, channel }`, where `result` is the `SendResult`. `channelBroken` sets status `error` with the reason; a success sets `ok`. `message` is sent as typed: templates are rendered from stage 9. |
+
+Errors (`{ error: { code, message } }`):
+
+| Status | Code                                                          | When                                                                                                                                              |
+| ------ | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `400`  | `invalid_name`, `invalid_kind`                                | No name, a name over 100 characters, a kind no file registers.                                                                                    |
+| `400`  | `invalid_config.<key>`, `invalid_message.<key>`, `invalid_to` | A field is missing, too long (4000 characters, 50 list values), not text, or not one of a select's options. The screen shows it under that field. |
+| `409`  | `channel_limit`                                               | The product already has 20 channels.                                                                                                              |
+| `409`  | `kind_unavailable`                                            | The channel's kind is no longer registered (its file was removed).                                                                                |
+| `422`  | `verify_failed`                                               | The adapter's `verify` refused; `message` is its reason. Nothing was saved.                                                                       |
+
+## Kind `webhook`
+
+`src/worker/channels/webhook.ts`, the worked example. Medium `webhook`, no per-user address, idempotent.
+
+**Config:** `url` and `secret` (at least 16 characters).
+
+**Verify:** refuses a URL that is not `https://`, whose host is an IP address, or that is `localhost` (or `*.localhost`), and a secret under 16 characters. Then it POSTs a signed `{ "type": "ping" }` to the URL and needs a `2xx`. A timeout, a network error or another status is refused with a sentence that says which.
+
+**Message:** `text` (templated, optional).
+
+**Send:** one `POST` to the URL, 10 second timeout, redirects not followed, with:
+
+```
+Content-Type: application/json
+Idempotency-Key: <delivery id>
+X-Catalyst-Timestamp: <unix seconds>
+X-Catalyst-Signature: sha256=<hex HMAC-SHA256(secret, timestamp + "." + body)>
+
+{ "delivery_id": "dlv_…", "product_id": "prod_…",
+  "rule": { "id": "rule_…", "name": "…" },
+  "event": { "event_id": "…", "name": "…", "user_id": "…", "occurred_at": "…", "received_at": "…", "properties": {} },
+  "user": { "id": "…", "traits": {} },
+  "text": "…" }
+```
+
+`text` is `null` when the rule's message has none. The ping has the same headers, with `Idempotency-Key: ping_<uuid>`.
+
+**Result mapping:**
+
+| Answer                                      | `SendResult`                                                                  |
+| ------------------------------------------- | ----------------------------------------------------------------------------- |
+| `2xx`                                       | sent, `providerMessageId: null`                                               |
+| `408`, `429`, `5xx`, timeout, network error | retryable                                                                     |
+| `3xx`                                       | not retryable: "answered 302, a redirect; Catalyst does not follow redirects" |
+| `401`, `403`, `404`, `410`                  | not retryable, `channelBroken`: the endpoint is gone or rejects the secret    |
+| any other status                            | not retryable, the status code in `reason`                                    |
+
+`detail` carries the first 500 characters of the response body.
+
+### Verify the signature on your server
+
+Read the raw body before parsing it. Recompute the HMAC over `timestamp + "." + raw body` with your secret, compare in constant time, and refuse a timestamp more than 5 minutes from your clock (a replayed request). Answer `2xx` quickly; dedupe on `Idempotency-Key` (or `delivery_id`), because a retry sends the same delivery again.
+
+Node:
+
+```js
+import { createHmac, timingSafeEqual } from 'node:crypto'
+
+export function verifyCatalyst(rawBody, headers, secret) {
+  const timestamp = headers['x-catalyst-timestamp']
+  const signature = headers['x-catalyst-signature'] ?? ''
+  if (!timestamp || Math.abs(Date.now() / 1000 - Number(timestamp)) > 300)
+    return false
+  const expected = `sha256=${createHmac('sha256', secret).update(`${timestamp}.${rawBody}`).digest('hex')}`
+  const a = Buffer.from(signature)
+  const b = Buffer.from(expected)
+  return a.length === b.length && timingSafeEqual(a, b)
+}
+```
+
+A ping (`{ "type": "ping" }`) is signed the same way; answer it `200`.

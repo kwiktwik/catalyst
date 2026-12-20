@@ -131,3 +131,28 @@ export const profiles = sqliteTable(
   },
   (table) => [primaryKey({ columns: [table.productId, table.userId] })],
 )
+
+export const channels = sqliteTable(
+  'channels',
+  {
+    /** `ch_` + UUID. */
+    id: text('id').primaryKey(),
+    productId: text('product_id')
+      .notNull()
+      .references(() => products.id),
+    /** The adapter's `kind`, looked up in the channel registry. */
+    kind: text('kind').notNull(),
+    name: text('name').notNull(),
+    /** JSON object: the config fields that are not `secret`. */
+    configPublic: text('config_public').notNull(),
+    /** The whole config, AES-256-GCM: `v1.<iv>.<ciphertext>`, with the channel id as additional data. */
+    configEnc: text('config_enc').notNull(),
+    /** `ok` or `error`. */
+    status: text('status', { enum: ['ok', 'error'] }).notNull(),
+    statusReason: text('status_reason'),
+    createdAt: integer('created_at', { mode: 'number' }).notNull(),
+    updatedAt: integer('updated_at', { mode: 'number' }).notNull(),
+    deletedAt: integer('deleted_at', { mode: 'number' }),
+  },
+  (table) => [index('channels_product_id').on(table.productId)],
+)
