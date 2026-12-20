@@ -186,10 +186,10 @@ function TestForm({
           json: body,
         }),
       ),
-    onSuccess: async (data) => {
-      setResult(data.result)
-      await queryClient.invalidateQueries({ queryKey: channelsKey(productId) })
-    },
+    onSuccess: (data) => setResult(data.result),
+    // Also after an error: a config that no longer opens turns the channel to `error`.
+    onSettled: () =>
+      queryClient.invalidateQueries({ queryKey: channelsKey(productId) }),
   })
   return (
     <form

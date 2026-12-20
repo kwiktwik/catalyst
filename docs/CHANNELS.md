@@ -120,7 +120,7 @@ A send whose outcome is unknown (Catalyst crashed after calling the provider and
 - `config_public` holds the fields that are not `secret`, as JSON. It is what `/api` returns as `config`.
 - No `/api` response contains a secret. `secret_last4` gives the last 4 characters of each stored secret.
 - An edit that leaves a `secret` field empty keeps the stored value.
-- Losing `ENCRYPTION_KEY` makes every stored config unreadable (docs/DEPLOY.md: keep a copy in the password manager). The list still loads, without the last 4 characters; reconnect each channel.
+- Losing or changing `ENCRYPTION_KEY` makes every stored config unreadable (docs/DEPLOY.md: keep a copy in the password manager). The list still loads, without the last 4 characters. Send test sends nothing, answers `409 config_unreadable`, and turns the channel to `error` with a Reconnect button. Reconnect with every field typed again, secrets included: nothing stored is kept, so an empty secret is refused.
 
 ## The API
 
@@ -137,13 +137,14 @@ All under the session cookie (docs/ACCOUNTS.md). Another account's product or ch
 
 Errors (`{ error: { code, message } }`):
 
-| Status | Code                                                          | When                                                                                                                                              |
-| ------ | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `400`  | `invalid_name`, `invalid_kind`                                | No name, a name over 100 characters, a kind no file registers.                                                                                    |
-| `400`  | `invalid_config.<key>`, `invalid_message.<key>`, `invalid_to` | A field is missing, too long (4000 characters, 50 list values), not text, or not one of a select's options. The screen shows it under that field. |
-| `409`  | `channel_limit`                                               | The product already has 20 channels.                                                                                                              |
-| `409`  | `kind_unavailable`                                            | The channel's kind is no longer registered (its file was removed).                                                                                |
-| `422`  | `verify_failed`                                               | The adapter's `verify` refused; `message` is its reason. Nothing was saved.                                                                       |
+| Status | Code                                                          | When                                                                                                                                               |
+| ------ | ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `400`  | `invalid_name`, `invalid_kind`                                | No name, a name over 100 characters, a kind no file registers.                                                                                     |
+| `400`  | `invalid_config.<key>`, `invalid_message.<key>`, `invalid_to` | A field is missing, too long (4000 characters, 50 list values), not text, or not one of a select's options. The screen shows it under that field.  |
+| `409`  | `channel_limit`                                               | The product already has 20 channels.                                                                                                               |
+| `409`  | `kind_unavailable`                                            | The channel's kind is no longer registered (its file was removed).                                                                                 |
+| `409`  | `config_unreadable`                                           | Send test on a channel whose stored config no longer opens (`ENCRYPTION_KEY` changed). Nothing was sent; the channel is now `error`. Reconnect it. |
+| `422`  | `verify_failed`                                               | The adapter's `verify` refused; `message` is its reason. Nothing was saved.                                                                        |
 
 ## Kind `webhook`
 
