@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 
-test('the local app shows the Catalyst shell', async ({ page }) => {
+test('the local app opens on the Log in screen', async ({ page }) => {
   await page.goto('/')
-  await expect(page.getByRole('heading', { name: 'Catalyst' })).toBeVisible()
-  await expect(page.getByText('The app is running.')).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Log in' })).toBeVisible()
+  await expect(page.getByText('Catalyst', { exact: true })).toBeVisible()
 })

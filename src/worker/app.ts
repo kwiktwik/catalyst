@@ -1,10 +1,14 @@
 import type { Context } from 'hono'
 import { Hono } from 'hono'
+import { createMiddleware } from 'hono/factory'
+import { HTTPException } from 'hono/http-exception'
+import { productRoutes } from './api/products'
+import { authRoutes } from './auth/routes'
+import { requireSession } from './auth/session'
 import { readMeta } from './db/meta'
-import type { Bindings } from './env'
+import { type AppEnv, apiError } from './http'
+import { ingestRoutes } from './ingest'
 import { gitSha } from './sha'
-
-type AppEnv = { Bindings: Bindings }
 
 const app = new Hono<AppEnv>()
 
@@ -66,12 +70,78 @@ app.get('/health', async (c) => {
   }
 })
 
-app.all('/api', notFound)
-app.all('/api/*', notFound)
-app.all('/v1', notFound)
+const safeMethods = new Set(['GET', 'HEAD', 'OPTIONS'])
+
+/** The app's own origins: the one the request came to, and `PUBLIC_URL`. */
+function ownOrigin(c: Context<AppEnv>, origin: string): boolean {
+  if (origin === new URL(c.req.url).origin) return true
+  try {
+    return origin === new URL(c.env.PUBLIC_URL).origin
+  } catch {
+    return false
+  }
+}
+
+/** A request that changes state must carry the app's own `Origin`. */
+const sameOrigin = createMiddleware<AppEnv>(async (c, next) => {
+  if (safeMethods.has(c.req.method)) return next()
+  const origin = c.req.header('origin')
+  if (origin && ownOrigin(c, origin)) return next()
+  return apiError(
+    c,
+    403,
+    'forbidden_origin',
+    'This request must come from the Catalyst app itself.',
+  )
+})
+
+/** `/api`: the dashboard, with the session cookie. Only signup and login go without a session. */
+const api = new Hono<AppEnv>()
+  .use(sameOrigin)
+  .use(async (c, next) => {
+    const path = c.req.path
+    if (path === '/api/auth/signup' || path === '/api/auth/login') {
+      return next()
+    }
+    return requireSession(c, next)
+  })
+  .route('/auth', authRoutes)
+  .route('/products', productRoutes)
+
+api.all('*', notFound)
+
+app.route('/api', api)
+app.route('/v1', ingestRoutes)
 app.all('/v1/*', notFound)
 app.all('/u', notFound)
 app.all('/u/*', notFound)
 app.notFound(notFound)
+
+app.onError((error, c) => {
+  if (error instanceof HTTPException && error.status === 400) {
+    return apiError(
+      c,
+      400,
+      'invalid_body',
+      'Send the request body as JSON with Content-Type: application/json.',
+    )
+  }
+  console.log(
+    JSON.stringify({
+      event: 'request_failed',
+      path: c.req.path,
+      message: error instanceof Error ? error.message : 'unknown',
+    }),
+  )
+  return apiError(
+    c,
+    500,
+    'internal_error',
+    'Something went wrong on our side. Try again in a moment.',
+  )
+})
+
+/** The typed `/api` routes, for the `hc` client in `src/client`. */
+export type ApiType = typeof api
 
 export { app }

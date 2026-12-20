@@ -29,7 +29,7 @@ pnpm dev
 
 `.dev.vars.example` holds a local `ENCRYPTION_KEY` (32 bytes, base64). It is not the production key. Local state is in `.wrangler/state`.
 
-Open the printed URL. The page says Catalyst and that the app is running. `GET /health` answers `200` with `"d1": true`.
+Open the printed URL. The app opens on the Log in screen; Sign up makes a local account. `GET /health` answers `200` with `"d1": true`.
 
 Cron does not fire by itself locally. Fire the minute cron once:
 

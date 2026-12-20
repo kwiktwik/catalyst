@@ -8,6 +8,13 @@
       "when": 1797671802892,
       "tag": "0001_meta",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1797756719755,
+      "tag": "0002_accounts_products_keys",
+      "breakpoints": true
     }
   ]
 }
