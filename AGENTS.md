@@ -2,7 +2,7 @@
 
 One Cloudflare Worker named `catalyst`. The React shell is Workers Static Assets from the same Worker. Hono answers `/api`, `/v1`, `/u`, and `/health`.
 
-Setup, the local cron, and deploy: [docs/DEPLOY.md](docs/DEPLOY.md). Channel kinds: [docs/CHANNELS.md](docs/CHANNELS.md).
+Setup, the local cron, and deploy: [docs/DEPLOY.md](docs/DEPLOY.md). Accounts, sessions, products and write keys: [docs/ACCOUNTS.md](docs/ACCOUNTS.md). Channel kinds: [docs/CHANNELS.md](docs/CHANNELS.md).
 
 Functions in `src/worker/pipeline/` take `now` (UTC milliseconds) from the caller. They do not read the clock.
 

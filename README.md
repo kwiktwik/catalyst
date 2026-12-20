@@ -11,4 +11,4 @@ A missing, unknown, or revoked key answers `401` with the code `invalid_key`. A 
 
 Sign-up is open while the var `ALLOW_SIGNUP` in `wrangler.jsonc` is `"true"`. Any other value closes it; log in keeps working.
 
-Local setup and deploy: [docs/DEPLOY.md](docs/DEPLOY.md).
+Local setup and deploy: [docs/DEPLOY.md](docs/DEPLOY.md). Accounts and write keys: [docs/ACCOUNTS.md](docs/ACCOUNTS.md).
