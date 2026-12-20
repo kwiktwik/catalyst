@@ -9,12 +9,16 @@ import {
   writePublicUrl,
 } from './cf.mjs'
 
-const build = spawnSync('pnpm', ['build'], {
-  cwd: root,
-  stdio: 'inherit',
-  env: process.env,
-})
-if ((build.status ?? 1) !== 0) process.exit(build.status ?? 1)
+// Workers Builds runs `pnpm run build` as its build command, then `deploy:ci`
+// passes --skip-build so the same commit is not built twice.
+if (!process.argv.includes('--skip-build')) {
+  const build = spawnSync('pnpm', ['build'], {
+    cwd: root,
+    stdio: 'inherit',
+    env: process.env,
+  })
+  if ((build.status ?? 1) !== 0) process.exit(build.status ?? 1)
+}
 
 const args = ['deploy']
 const hadSecretsFile = existsSync(pendingSecretsPath)
