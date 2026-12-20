@@ -1,4 +1,13 @@
-import type { ChannelKind } from './types'
+/**
+ * The channel registry. Code outside this folder imports channels from here and
+ * never names a kind: it reads `getChannel(kind)` and `listChannels()`.
+ *
+ * Adding a kind is one new file in this folder that ends with
+ * `registerChannel(<adapter>)`, and one import line below (docs/CHANNELS.md).
+ */
 
-/** Channel adapters register here in a later issue. The list is empty. */
-export const channels: readonly ChannelKind[] = []
+// One line per kind.
+import './webhook'
+
+export { getChannel, listChannels, registerChannel } from './registry'
+export type { ChannelAdapter, EventRow, Field, SendResult } from './types'

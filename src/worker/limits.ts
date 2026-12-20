@@ -14,6 +14,11 @@ export const limits = {
   eventId: { min: 1, max: 200 },
   activeWriteKeysPerProduct: 5,
   channelsPerProduct: 20,
+  channelName: { min: 1, max: 100 },
+  /** One text value of a channel's config or message. */
+  channelFieldChars: 4000,
+  /** Values in one `list` field. */
+  channelListItems: 50,
   rulesPerProduct: 100,
   conditionsPerRule: 10,
   waitSeconds: { min: 0, max: 30 * 24 * 60 * 60 },

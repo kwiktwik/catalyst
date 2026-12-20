@@ -9,6 +9,7 @@ import { productsKey } from './Products'
 const menu = [
   { to: 'keys', label: 'Keys' },
   { to: 'events', label: 'Events' },
+  { to: 'channels', label: 'Channels' },
 ]
 
 export function productKey(id: string) {
