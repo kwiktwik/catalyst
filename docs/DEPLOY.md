@@ -61,7 +61,7 @@ The production `/health` body is `{ ok, sha, d1, cron_age_seconds, queue_events_
 
 ## 4. GitHub Actions
 
-A pull request runs `pnpm check` (type checks, Biome, and the script tests `node --test scripts/*.test.mjs`), `pnpm build`, `pnpm test` (Vitest inside workerd, with a local D1 and local queues), and `pnpm test:e2e` (Playwright against `pnpm dev`). A push to `main` runs `pnpm db:migrate:remote` and `pnpm run deploy`. Both jobs need Node 22 and pnpm. The deploy job needs the two secrets from section 1. The production `ENCRYPTION_KEY` is not a GitHub secret: bootstrap stores it on the Worker (or the first deploy sends the file from section 3) before the first push to `main`.
+A pull request runs `pnpm check` (type checks, Biome, and the script tests `node --test scripts/*.test.mjs`), `pnpm build`, `pnpm test` (Vitest inside workerd, with a local D1 and local queues), and `pnpm test:e2e` (Playwright against `pnpm dev` on port 5173, plus a second dev server on port 5174 with `ALLOW_SIGNUP` set to `"false"` and in-memory state, from `test/e2e/signup-closed.vite.config.ts`). Each Playwright test sends its own `cf-connecting-ip`, so `AUTH_LIMITER` does not stop the suite. A push to `main` runs `pnpm db:migrate:remote` and `pnpm run deploy`. Both jobs need Node 22 and pnpm. The deploy job needs the two secrets from section 1. The production `ENCRYPTION_KEY` is not a GitHub secret: bootstrap stores it on the Worker (or the first deploy sends the file from section 3) before the first push to `main`.
 
 ## 5. Roll back
 
