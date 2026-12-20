@@ -54,6 +54,13 @@ const authLimit = createMiddleware<AppEnv>(async (c, next) => {
   return next()
 })
 
+function isUniqueViolation(error: unknown): boolean {
+  for (let e: unknown = error; e instanceof Error; e = e.cause) {
+    if (e.message.includes('UNIQUE constraint failed')) return true
+  }
+  return false
+}
+
 function signupOpen(allow: string): boolean {
   return allow === 'true'
 }
@@ -93,8 +100,10 @@ export const authRoutes = new Hono<AppEnv>()
       await db
         .insert(accounts)
         .values({ id, email: body.email, passwordHash, createdAt: now })
-    } catch {
-      // Two signups with one email at once: the unique index refused the second.
+    } catch (error) {
+      // Only the unique index on email means "taken" (two signups with one
+      // email at once). Any other failure is a 500 from app.onError.
+      if (!isUniqueViolation(error)) throw error
       return apiError(
         c,
         409,

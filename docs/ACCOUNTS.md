@@ -4,18 +4,18 @@ A person signs up with an email and a password, creates products, and creates wr
 
 ## Where the code is
 
-| Part | File |
-| --- | --- |
-| Tables `accounts`, `sessions`, `products`, `write_keys` | `src/worker/db/schema.ts`, `migrations/0002_accounts_products_keys.sql` |
-| `/api/auth` routes and `AUTH_LIMITER` | `src/worker/auth/routes.ts` |
-| Password hash | `src/worker/auth/password.ts` |
-| Session cookie and the session check | `src/worker/auth/session.ts` |
-| Write-key check of `/v1` and its cache | `src/worker/auth/write-keys.ts` |
-| `/api/products` and the key routes | `src/worker/api/products.ts` |
-| Origin check, which routes need a session | `src/worker/app.ts` |
-| `GET /v1/ping` | `src/worker/ingest/index.ts` |
-| Every number (password length, rounds, 30 days, 60 s, 5 keys) | `src/worker/limits.ts` |
-| Screens | `src/client/pages/` (`Signup`, `Login`, `Products`, `Product`, `Keys`), `src/client/auth.tsx` |
+| Part                                                          | File                                                                                          |
+| ------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| Tables `accounts`, `sessions`, `products`, `write_keys`       | `src/worker/db/schema.ts`, `migrations/0002_accounts_products_keys.sql`                       |
+| `/api/auth` routes and `AUTH_LIMITER`                         | `src/worker/auth/routes.ts`                                                                   |
+| Password hash                                                 | `src/worker/auth/password.ts`                                                                 |
+| Session cookie and the session check                          | `src/worker/auth/session.ts`                                                                  |
+| Write-key check of `/v1` and its cache                        | `src/worker/auth/write-keys.ts`                                                               |
+| `/api/products` and the key routes                            | `src/worker/api/products.ts`                                                                  |
+| Origin check, which routes need a session                     | `src/worker/app.ts`                                                                           |
+| `GET /v1/ping`                                                | `src/worker/ingest/index.ts`                                                                  |
+| Every number (password length, rounds, 30 days, 60 s, 5 keys) | `src/worker/limits.ts`                                                                        |
+| Screens                                                       | `src/client/pages/` (`Signup`, `Login`, `Products`, `Product`, `Keys`), `src/client/auth.tsx` |
 
 ## Accounts and sessions
 
@@ -23,7 +23,7 @@ All under `/api/auth`: `GET signup` (whether sign-up is open), `POST signup`, `P
 
 - The password is 10 to 200 characters. D1 keeps `pbkdf2$100000$<salt>$<hash>` (PBKDF2-HMAC-SHA256, 16-byte salt, WebCrypto), never the password. An unknown email is hashed against a dummy hash, so it takes as long as a wrong password, and both answer `401 invalid_credentials` with the same sentence.
 - Signup and login set the cookie `catalyst_session`: 32 random bytes in base64url, HttpOnly, Secure, SameSite=Lax, path `/`, 30 days. The `sessions` row id is the SHA-256 of that token, so D1 holds no usable token. Log out deletes the row and the cookie; the old cookie then answers `401`.
-- Every `/api` route except `POST signup` and `POST login` needs a live session, or answers `401 not_logged_in`. The app sends any `401` from `/api` to the Log in screen.
+- Every `/api` route except `GET signup`, `POST signup` and `POST login` needs a live session, or answers `401 not_logged_in`. The app sends any `401` from `/api` to the Log in screen.
 - A `POST`, `PATCH`, `PUT` or `DELETE` to `/api` whose `Origin` is neither the request's own origin nor `PUBLIC_URL` answers `403 forbidden_origin`. `/v1` has no Origin check; it uses the write key.
 - `AUTH_LIMITER` (`wrangler.jsonc`, 10 a minute) counts signup and login attempts per `cf-connecting-ip`. The eleventh answers `429 rate_limited`.
 
