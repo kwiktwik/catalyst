@@ -31,6 +31,8 @@ export default defineConfig({
         'channels.spec.ts',
         'rules.spec.ts',
         'activity.spec.ts',
+        'rule-wait.spec.ts',
+        'activity-wait.spec.ts',
       ],
       use: { ...devices['Desktop Chrome'] },
     },
@@ -41,7 +43,13 @@ export default defineConfig({
     },
     {
       name: 'channels',
-      testMatch: ['channels.spec.ts', 'rules.spec.ts', 'activity.spec.ts'],
+      testMatch: [
+        'channels.spec.ts',
+        'rules.spec.ts',
+        'activity.spec.ts',
+        'rule-wait.spec.ts',
+        'activity-wait.spec.ts',
+      ],
       use: { ...devices['Desktop Chrome'], baseURL: channelsURL },
     },
   ],

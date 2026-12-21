@@ -15,12 +15,15 @@ export type Arrived = { headers: IncomingMessage['headers']; body: string }
 export type LocalReceiver = {
   url: string
   arrived: Arrived[]
+  /** The status the receiver answers from now on (200 to start; the webhook kind connects only to a 2xx). */
+  answer: number
   close(): Promise<void>
 }
 
-/** A local HTTP receiver that answers 200 and keeps every request. */
+/** A local HTTP receiver that answers 200, or the status a spec sets, and keeps every request. */
 export async function startLocalReceiver(): Promise<LocalReceiver> {
   const arrived: Arrived[] = []
+  let receiver: LocalReceiver | undefined
   const server: Server = createServer((request, response) => {
     let body = ''
     request.on('data', (chunk) => {
@@ -28,17 +31,20 @@ export async function startLocalReceiver(): Promise<LocalReceiver> {
     })
     request.on('end', () => {
       arrived.push({ headers: request.headers, body })
-      response.writeHead(200, { 'content-type': 'text/plain' })
-      response.end('ok')
+      const status = receiver?.answer ?? 200
+      response.writeHead(status, { 'content-type': 'text/plain' })
+      response.end(status === 200 ? 'ok' : `answer ${status}`)
     })
   })
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
   const { port } = server.address() as AddressInfo
-  return {
+  receiver = {
     url: `https://r-${port}.catalyst.test/hook`,
     arrived,
+    answer: 200,
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
   }
+  return receiver
 }
 
 /** The dashboard API with the page's session, as the screens call it. */
@@ -100,6 +106,8 @@ export type RuleJson = {
   enabled: boolean
   conditions: unknown[]
   message: Record<string, unknown>
+  wait_seconds: number
+  unless_event: string | null
 }
 
 export async function listRules(page: Page, productId: string) {

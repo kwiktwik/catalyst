@@ -48,6 +48,8 @@ export type RuleBody = {
   channel_id: string
   message?: Record<string, unknown>
   enabled?: boolean
+  wait_seconds?: number
+  unless_event?: string | null
 }
 
 export type RuleJson = {
@@ -155,6 +157,8 @@ export type DeliveryRow = {
   status: string
   reason: string | null
   attempts: number
+  due_at: number | null
+  lease_until: number | null
   to_address: string | null
   rendered: string | null
   provider_message_id: string | null
