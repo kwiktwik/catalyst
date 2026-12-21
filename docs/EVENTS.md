@@ -66,7 +66,7 @@ All need the session and a product of the session's account (`404` otherwise).
 
 ## Screens
 
-**Events** (product menu): received time, event name and user id; a row opens to show `event_id`, both times and the properties. Filter by event name and user id (kept in the URL), **Older** loads the next 50, **Refresh** loads the newest. With no events it shows a ready `curl` for this host.
+**Events** (product menu): received time, event name and user id; a row opens to show `event_id`, both times and the properties. Filter by event name and user id (kept in the URL), **Older** loads the next 50, **Refresh** loads the newest. With no events it shows a guide to paste into a coding agent (this host and this product id filled in; the write key is not, because a key is shown once), and under that a ready `curl` for this host.
 
 **User**: reached by clicking a user id. Traits, then that user's latest 50 events. An unknown user id says so instead of an error.
 
