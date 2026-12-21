@@ -170,11 +170,11 @@ export const rules = sqliteTable(
     eventName: text('event_name').notNull(),
     /** JSON array of `{ path, op, value? }`, all must hold (`pipeline/match.ts`). */
     conditions: text('conditions').notNull(),
-    /** Stage 11. Always 0 until then. */
+    /** Seconds from the event to the send, 0 to 30 days. Fixed in a delivery's `due_at` when it is made. */
     waitSeconds: integer('wait_seconds', { mode: 'number' })
       .notNull()
       .default(0),
-    /** Stage 11. Always `null` until then. */
+    /** An event name: a later one from the same user skips the delivery (`unless_event_happened`), read at send time. */
     unlessEvent: text('unless_event'),
     channelId: text('channel_id')
       .notNull()
@@ -218,7 +218,7 @@ export const deliveries = sqliteTable(
     status: text('status', { enum: deliveryStatuses }).notNull(),
     /** Why it was skipped or failed: a code (`rule_off`, `no_address`, …) or the adapter's sentence. */
     reason: text('reason'),
-    /** When a `scheduled` row is due (stage 11). */
+    /** When a `scheduled` row is due: the end of the rule's wait, or the next retry. The cron (`pipeline/tick.ts`) claims it. */
     dueAt: integer('due_at', { mode: 'number' }),
     attempts: integer('attempts', { mode: 'number' }).notNull().default(0),
     leaseUntil: integer('lease_until', { mode: 'number' }),

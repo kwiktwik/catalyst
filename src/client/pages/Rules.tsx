@@ -40,6 +40,8 @@ type Rule = {
   name: string
   event_name: string
   conditions: Condition[]
+  wait_seconds: number
+  unless_event: string | null
   channel_id: string
   channel: { name: string; kind: string } | null
   message: Record<string, unknown>
@@ -74,6 +76,53 @@ const panel =
   'space-y-5 rounded-lg border border-[#ddd4c5] bg-white/60 p-6 text-left'
 
 let rowKey = 0
+
+type WaitUnit = 'minutes' | 'hours' | 'days'
+
+const unitSeconds: Record<WaitUnit, number> = {
+  minutes: 60,
+  hours: 3600,
+  days: 86_400,
+}
+
+/** A stored wait as the editor shows it: the largest unit it is a whole number of. */
+function waitOf(seconds: number): { amount: string; unit: WaitUnit } {
+  if (seconds === 0) return { amount: '0', unit: 'minutes' }
+  for (const unit of ['days', 'hours'] as const) {
+    if (seconds % unitSeconds[unit] === 0) {
+      return { amount: String(seconds / unitSeconds[unit]), unit }
+    }
+  }
+  return { amount: String(seconds / 60), unit: 'minutes' }
+}
+
+/** The wait as the API takes it. Text that is not a number is sent as it is, so the server names the problem. */
+function waitSecondsOf(amount: string, unit: WaitUnit): number | string {
+  const text = amount.trim()
+  if (text === '') return 0
+  const number = Number(text)
+  return Number.isFinite(number) ? Math.round(number * unitSeconds[unit]) : text
+}
+
+function plural(count: number, word: string): string {
+  return `${count} ${word}${count === 1 ? '' : 's'}`
+}
+
+/** "at once", "after 2 hours", "after 1 day 6 hours". */
+export function waitLabel(seconds: number): string {
+  if (seconds <= 0) return 'at once'
+  const days = Math.floor(seconds / 86_400)
+  const hours = Math.floor((seconds % 86_400) / 3600)
+  const minutes = Math.floor((seconds % 3600) / 60)
+  const rest = seconds % 60
+  const parts = [
+    days ? plural(days, 'day') : '',
+    hours ? plural(hours, 'hour') : '',
+    minutes ? plural(minutes, 'minute') : '',
+    rest ? plural(rest, 'second') : '',
+  ].filter(Boolean)
+  return `after ${parts.join(' ')}`
+}
 
 function rowOf(condition: Condition): Row {
   const value = condition.value
@@ -329,6 +378,10 @@ function RuleEditor({
   const [rows, setRows] = useState<Row[]>(() =>
     (rule?.conditions ?? []).map(rowOf),
   )
+  const startWait = waitOf(rule?.wait_seconds ?? 0)
+  const [waitAmount, setWaitAmount] = useState(startWait.amount)
+  const [waitUnit, setWaitUnit] = useState<WaitUnit>(startWait.unit)
+  const [unlessEvent, setUnlessEvent] = useState(rule?.unless_event ?? '')
   const [channelId, setChannelId] = useState(
     rule?.channel ? rule.channel_id : (channels[0]?.id ?? ''),
   )
@@ -379,6 +432,8 @@ function RuleEditor({
       name: string
       event_name: string
       conditions: Condition[]
+      wait_seconds: number | string
+      unless_event: string | null
       channel_id: string
       message: Record<string, unknown>
     }) =>
@@ -420,6 +475,8 @@ function RuleEditor({
           name,
           event_name: eventName,
           conditions: rows.map(conditionOf),
+          wait_seconds: waitSecondsOf(waitAmount, waitUnit),
+          unless_event: unlessEvent.trim() === '' ? null : unlessEvent,
           channel_id: channelId,
           message: kind
             ? readFields(event.currentTarget, 'message', kind.messageFields)
@@ -515,6 +572,63 @@ function RuleEditor({
         </div>
         <ErrorLine message={fieldError('conditions')} />
       </fieldset>
+      <div>
+        <label
+          htmlFor="field-wait_seconds"
+          className="block text-sm font-medium text-[#3f3830]"
+        >
+          Wait before sending
+        </label>
+        <div className="mt-1 flex gap-2">
+          <input
+            id="field-wait_seconds"
+            value={waitAmount}
+            inputMode="decimal"
+            placeholder="0"
+            onChange={(event) => setWaitAmount(event.target.value)}
+            aria-invalid={fieldError('wait_seconds') ? true : undefined}
+            className={`${inputLook} w-28`}
+          />
+          <select
+            aria-label="Wait unit"
+            value={waitUnit}
+            onChange={(event) => setWaitUnit(event.target.value as WaitUnit)}
+            className={inputLook}
+          >
+            <option value="minutes">minutes</option>
+            <option value="hours">hours</option>
+            <option value="days">days</option>
+          </select>
+        </div>
+        <p className="mt-1 text-xs text-[#6d6458]">
+          0 sends at once. Up to 30 days. The message, the channel and whether
+          the rule is on are read when the wait ends.
+        </p>
+        <ErrorLine message={fieldError('wait_seconds')} />
+      </div>
+      <div>
+        <label
+          htmlFor="field-unless_event"
+          className="block text-sm font-medium text-[#3f3830]"
+        >
+          Unless this event happens{' '}
+          <span className="font-normal text-[#6d6458]">(optional)</span>
+        </label>
+        <input
+          id="field-unless_event"
+          list="rule-event-names"
+          value={unlessEvent}
+          placeholder="order_paid"
+          onChange={(event) => setUnlessEvent(event.target.value)}
+          aria-invalid={fieldError('unless_event') ? true : undefined}
+          className={`${inputLook} mt-1 w-full font-mono`}
+        />
+        <p className="mt-1 text-xs text-[#6d6458]">
+          Nothing is sent if the same user does this event after the one that
+          started the rule, by the time the message is due.
+        </p>
+        <ErrorLine message={fieldError('unless_event')} />
+      </div>
       <div>
         <label
           htmlFor="field-channel_id"
@@ -701,7 +815,7 @@ export function RulesPage() {
                 <div className="flex items-center justify-between gap-4">
                   <div className="min-w-0">
                     <p className="font-medium">{rule.name}</p>
-                    <p className="mt-0.5 truncate text-sm text-[#6d6458]">
+                    <p className="mt-0.5 text-sm break-words text-[#6d6458]">
                       When <span className="font-mono">{rule.event_name}</span>,{' '}
                       {conditionSummary(rule.conditions.length)}, send through{' '}
                       {rule.channel ? (
@@ -710,7 +824,15 @@ export function RulesPage() {
                         <span className="text-[#a8321f]">
                           a removed channel
                         </span>
-                      )}
+                      )}{' '}
+                      {waitLabel(rule.wait_seconds)}
+                      {rule.unless_event ? (
+                        <>
+                          , unless{' '}
+                          <span className="font-mono">{rule.unless_event}</span>{' '}
+                          happens before then
+                        </>
+                      ) : null}
                     </p>
                   </div>
                   <span

@@ -1,0 +1,140 @@
+import { listChannels } from '../channels'
+import type { Bindings } from '../env'
+import { limits } from '../limits'
+import type { DeliveryMessage } from './deliveries'
+
+/**
+ * The every-minute cron after its heartbeat (PRD section 6, "The cron"):
+ * repair rows whose lease ran out, then claim the due `scheduled` rows and
+ * publish them to `catalyst-sends`. Waits and retries live only here, as
+ * rows with a `due_at`: no delayed queue message, no queue retry of a send.
+ */
+
+export type TickResult = {
+  /** `queued` rows whose lease ran out, put back to `scheduled`. */
+  requeued: number
+  /** `sending` rows whose lease ran out on an idempotent kind, put back to `scheduled`. */
+  retried: number
+  /** `sending` rows whose lease ran out and that end `failed`. */
+  ended: number
+  /** Rows claimed and published this tick. */
+  published: number
+}
+
+const outcomeUnknownDetail =
+  'The send was cut off before its result was stored, and this channel cannot tell a repeat from a new message, so it was not sent again.'
+
+const retriesExhaustedDetail =
+  'The last attempt was cut off before its result was stored.'
+
+const cutOffDetail =
+  'The send was cut off before its result was stored; trying again.'
+
+/**
+ * 1. Repair. A `queued` row whose lease ran out was never attempted: it goes
+ * back to `scheduled`, due now. A `sending` row whose lease ran out may have
+ * reached the provider: for a kind that is `idempotent` (the provider dedupes
+ * on the delivery id) it goes back to `scheduled`, due now, unless it has used
+ * every attempt; for any other kind it ends `failed: outcome_unknown`.
+ * Catalyst prefers one missed message to a duplicate.
+ *
+ * One batch, so it runs as one transaction. Every statement re-checks the
+ * status and the lease, so two ticks at once change each row once.
+ */
+export async function repairStuck(
+  env: Bindings,
+  now: number,
+): Promise<Omit<TickResult, 'published'>> {
+  const idempotentKinds = JSON.stringify(
+    listChannels()
+      .filter((adapter) => adapter.idempotent)
+      .map((adapter) => adapter.kind),
+  )
+  const idempotent = `channel_id IN (SELECT id FROM channels WHERE kind IN (SELECT value FROM json_each(?3)))`
+  const [requeued, retried, exhausted, unknown] = await env.DB.batch([
+    env.DB.prepare(
+      `UPDATE deliveries SET status = 'scheduled', due_at = ?1, lease_until = NULL, updated_at = ?1
+       WHERE status = 'queued' AND lease_until < ?1`,
+    ).bind(now),
+    env.DB.prepare(
+      `UPDATE deliveries SET status = 'scheduled', due_at = ?1, lease_until = NULL, last_error = ?4, updated_at = ?1
+       WHERE status = 'sending' AND lease_until < ?1 AND attempts < ?2 AND ${idempotent}`,
+    ).bind(now, limits.sendAttempts, idempotentKinds, cutOffDetail),
+    env.DB.prepare(
+      `UPDATE deliveries SET status = 'failed', reason = 'retries_exhausted', last_error = ?4, lease_until = NULL, updated_at = ?1
+       WHERE status = 'sending' AND lease_until < ?1 AND attempts >= ?2 AND ${idempotent}`,
+    ).bind(now, limits.sendAttempts, idempotentKinds, retriesExhaustedDetail),
+    // What is left: a kind that is not idempotent, or one no file registers any more.
+    env.DB.prepare(
+      `UPDATE deliveries SET status = 'failed', reason = 'outcome_unknown', last_error = ?2, lease_until = NULL, updated_at = ?1
+       WHERE status = 'sending' AND lease_until < ?1`,
+    ).bind(now, outcomeUnknownDetail),
+  ])
+  return {
+    requeued: requeued?.meta.changes ?? 0,
+    retried: retried?.meta.changes ?? 0,
+    ended: (exhausted?.meta.changes ?? 0) + (unknown?.meta.changes ?? 0),
+  }
+}
+
+/**
+ * 2. Claim due rows, oldest `due_at` first, in pages of 100, at most 1000 a
+ * tick. Each page is one conditional `UPDATE … RETURNING` to `queued` with a
+ * 10 minute lease, then one `sendBatch`. Only rows this update changed are
+ * published, so two ticks at once never publish the same row; and a row
+ * published twice is still sent once, by the claim in `dispatch`.
+ *
+ * If a `sendBatch` fails the rows stay `queued`, and the repair above sends
+ * them again once their lease runs out.
+ */
+export async function claimDue(env: Bindings, now: number): Promise<number> {
+  const page = limits.dueRowsPerPage
+  let published = 0
+  while (published < limits.dueRowsPerTick) {
+    const size = Math.min(page, limits.dueRowsPerTick - published)
+    const { results } = await env.DB.prepare(
+      `UPDATE deliveries SET status = 'queued', lease_until = ?2, updated_at = ?1
+       WHERE status = 'scheduled' AND id IN (
+         SELECT id FROM deliveries
+         WHERE status = 'scheduled' AND due_at <= ?1
+         ORDER BY due_at, id
+         LIMIT ?3
+       )
+       RETURNING id`,
+    )
+      .bind(now, now + limits.leaseQueuedMs, size)
+      .all<{ id: string }>()
+    if (results.length > 0) {
+      await env.SENDS.sendBatch(
+        results.map((row) => ({
+          body: { type: 'delivery', id: row.id } satisfies DeliveryMessage,
+          contentType: 'json' as const,
+        })),
+      )
+    }
+    published += results.length
+    if (results.length < size) break
+  }
+  return published
+}
+
+/** The cron's work after the heartbeat. `now` is UTC milliseconds from the caller. */
+export async function tick(env: Bindings, now: number): Promise<TickResult> {
+  const repaired = await repairStuck(env, now)
+  const published = await claimDue(env, now)
+  return { ...repaired, published }
+}
+
+/** The age in seconds of the oldest `scheduled` row whose `due_at` has passed; `0` when there is none. */
+export async function oldestOverdueSeconds(
+  env: Bindings,
+  now: number,
+): Promise<number> {
+  const row = await env.DB.prepare(
+    `SELECT min(due_at) AS due_at FROM deliveries WHERE status = 'scheduled' AND due_at <= ?1`,
+  )
+    .bind(now)
+    .first<{ due_at: number | null }>()
+  if (row?.due_at == null) return 0
+  return Math.max(0, Math.floor((now - row.due_at) / 1000))
+}

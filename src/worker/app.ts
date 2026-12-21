@@ -12,6 +12,7 @@ import { requireSession } from './auth/session'
 import { readMeta } from './db/meta'
 import { type AppEnv, apiError } from './http'
 import { ingestRoutes } from './ingest'
+import { oldestOverdueSeconds } from './pipeline/tick'
 import { gitSha } from './sha'
 
 const app = new Hono<AppEnv>()
@@ -38,7 +39,10 @@ function ageSeconds(now: number, raw: string | undefined): number | null {
 app.get('/health', async (c) => {
   const now = Date.now()
   try {
-    const rows = await readMeta(c.env)
+    const [rows, overdue] = await Promise.all([
+      readMeta(c.env),
+      oldestOverdueSeconds(c.env, now),
+    ])
     return c.json({
       ok: true,
       sha: gitSha,
@@ -52,6 +56,7 @@ app.get('/health', async (c) => {
         now,
         rows.get('queue_sends_last_ping_at'),
       ),
+      oldest_overdue_seconds: overdue,
     })
   } catch (error) {
     console.log(
@@ -68,6 +73,7 @@ app.get('/health', async (c) => {
         cron_age_seconds: null,
         queue_events_age_seconds: null,
         queue_sends_age_seconds: null,
+        oldest_overdue_seconds: null,
       },
       503,
     )

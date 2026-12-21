@@ -14,15 +14,18 @@ import { cappedJson, renderMessage } from './message'
  * The sends consumer for one delivery (PRD section 6, `dispatch`): claim it,
  * check it, render it, call the adapter once, write the result.
  *
- * Stage 9 tries once: a retryable failure also ends as `failed`. Stage 11
- * turns it into a retry in `resultUpdate`, the one place that decides.
- * Stage 11 also adds the `unless_event_happened` check and stage 15 the
- * `unsubscribed` check, where `checks` says so.
+ * A retryable failure goes back to `scheduled` on the retry ladder
+ * (`resultUpdate`, the one place that decides); the cron sends it again when
+ * it is due. Stage 15 adds the `unsubscribed` check where the code says so.
  */
 
 /** The skip reasons this stage writes. The Activity screen has a sentence for each (docs/RULES.md). */
 export type SkipReason =
-  'rule_off' | 'channel_removed' | 'no_address' | 'missing_variable'
+  | 'rule_off'
+  | 'channel_removed'
+  | 'unless_event_happened'
+  | 'no_address'
+  | 'missing_variable'
 
 type DeliveryRow = {
   id: string
@@ -37,6 +40,7 @@ type DeliveryRow = {
 type RuleRow = {
   id: string
   name: string
+  unless_event: string | null
   channel_id: string
   message: string
   enabled: number
@@ -163,10 +167,21 @@ async function fail(
 const configUnreadable =
   "This channel's saved credentials can no longer be read: ENCRYPTION_KEY changed. Reconnect it and enter every field again, secrets included."
 
+/** The adapter's sentence, with its detail when it gave one: what `last_error` keeps between attempts. */
+function errorText(result: Extract<SendResult, { ok: false }>): string {
+  return result.detail ? `${result.reason} (${result.detail})` : result.reason
+}
+
+/** How long after failed attempt `attempts` (1 to 5) the next one is due, or `null` when none is left. */
+export function retryDelayMs(attempts: number): number | null {
+  if (attempts < 1 || attempts >= limits.sendAttempts) return null
+  return limits.retryDelaysMs[attempts - 1] ?? null
+}
+
 /**
- * The adapter's answer as one `UPDATE`. The one branch stage 11 changes:
- * a retryable failure with attempts left becomes `scheduled` with the next
- * `due_at` from `limits.retryDelaysMs` instead of `failed`.
+ * The adapter's answer as one `UPDATE`: `sent`; `failed` when it is not
+ * retryable; back to `scheduled` on the retry ladder while attempts are left;
+ * `failed: retries_exhausted` after the last attempt.
  */
 function resultUpdate(
   env: Bindings,
@@ -180,6 +195,19 @@ function resultUpdate(
          provider_message_id = ?2, sent_at = ?3, updated_at = ?3
        WHERE id = ?1 AND status = 'sending'`,
     ).bind(row.id, result.providerMessageId, now)
+  }
+  if (result.retryable) {
+    const delay = retryDelayMs(row.attempts)
+    if (delay === null) {
+      return env.DB.prepare(
+        `UPDATE deliveries SET status = 'failed', reason = 'retries_exhausted', last_error = ?2, lease_until = NULL, updated_at = ?3
+         WHERE id = ?1 AND status = 'sending'`,
+      ).bind(row.id, errorText(result), now)
+    }
+    return env.DB.prepare(
+      `UPDATE deliveries SET status = 'scheduled', reason = NULL, last_error = ?2, due_at = ?3, lease_until = NULL, updated_at = ?4
+       WHERE id = ?1 AND status = 'sending'`,
+    ).bind(row.id, errorText(result), now + delay, now)
   }
   return env.DB.prepare(
     `UPDATE deliveries SET status = 'failed', reason = ?2, last_error = ?3, lease_until = NULL, updated_at = ?4
@@ -205,7 +233,7 @@ export async function dispatch(
 
   // 2. Checks, in order, on the state at this moment.
   const rule = await env.DB.prepare(
-    `SELECT id, name, channel_id, message, enabled, deleted_at FROM rules WHERE id = ?1 AND product_id = ?2`,
+    `SELECT id, name, unless_event, channel_id, message, enabled, deleted_at FROM rules WHERE id = ?1 AND product_id = ?2`,
   )
     .bind(row.rule_id, row.product_id)
     .first<RuleRow>()
@@ -223,8 +251,6 @@ export async function dispatch(
   if (!channel || !adapter) {
     return skip(writer, 'channel_removed', null, { channelId: rule.channel_id })
   }
-
-  // Stage 11: `unless_event_happened` goes here.
 
   const [event, profile, product] = await Promise.all([
     env.DB.prepare(
@@ -249,6 +275,23 @@ export async function dispatch(
       channel.id,
     )
   }
+
+  // "Unless": read now from `events`, so the order the two events arrived in does not matter.
+  if (rule.unless_event !== null) {
+    const later = await env.DB.prepare(
+      `SELECT 1 AS hit FROM events
+       WHERE product_id = ?1 AND user_id = ?2 AND name = ?3 AND occurred_at > ?4
+       LIMIT 1`,
+    )
+      .bind(row.product_id, row.user_id, rule.unless_event, event.occurred_at)
+      .first<{ hit: number }>()
+    if (later) {
+      return skip(writer, 'unless_event_happened', rule.unless_event, {
+        channelId: channel.id,
+      })
+    }
+  }
+
   const traits = parseObject(profile?.traits)
 
   let to: string | null = null
