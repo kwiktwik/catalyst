@@ -1,14 +1,17 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import type { Field } from '../../worker/channels/types'
+import { buildChannelPrompt } from '../agent-prompt'
 import { api, unwrap } from '../api'
 import { FieldInputs, readFields } from '../fields'
 import {
   Button,
+  CopyButton,
   EmptyState,
   ErrorLine,
   errorFor,
   formValue,
+  MissingKindNote,
   Field as TextField,
 } from '../ui'
 import { useProductId } from './Product'
@@ -408,6 +411,16 @@ export function ChannelsPage() {
                   <div className="mt-3 flex flex-wrap gap-2">
                     {kind ? (
                       <>
+                        <CopyButton
+                          variant="quiet"
+                          label="Copy for agent"
+                          text={buildChannelPrompt({
+                            origin: window.location.origin,
+                            productId,
+                            channel,
+                            kind,
+                          })}
+                        />
                         <Button
                           variant="quiet"
                           onClick={() =>
@@ -425,7 +438,9 @@ export function ChannelsPage() {
                           Send test
                         </Button>
                       </>
-                    ) : null}
+                    ) : (
+                      <MissingKindNote loading={kinds.isPending} />
+                    )}
                     <Button
                       variant="quiet"
                       disabled={remove.isPending}

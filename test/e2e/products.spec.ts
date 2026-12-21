@@ -19,6 +19,6 @@ test('R3: create a product, rename it, and see the new name in the list', async 
   await page.goto('/products')
   const row = page.getByRole('link', { name: /Green kettle shop/ })
   await expect(row).toBeVisible()
-  await expect(row).toHaveAttribute('href', `/products/${id}/keys`)
+  await expect(row).toHaveAttribute('href', `/products/${id}/setup`)
   await expect(page.getByText('Blue kettle shop')).toHaveCount(0)
 })

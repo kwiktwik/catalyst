@@ -65,7 +65,7 @@ export async function createProduct(page: Page, name: string): Promise<string> {
   await page.getByRole('button', { name: 'Create product' }).click()
   await page.getByLabel('Product name').fill(name)
   await page.getByRole('button', { name: 'Create product' }).click()
-  await expect(page).toHaveURL(/\/products\/prod_[^/]+\/keys$/)
+  await expect(page).toHaveURL(/\/products\/prod_[^/]+\/setup$/)
   const match = /\/products\/(prod_[^/]+)\//.exec(page.url())
   if (!match?.[1]) throw new Error(`No product id in ${page.url()}`)
   return match[1]

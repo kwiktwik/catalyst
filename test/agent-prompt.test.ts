@@ -1,0 +1,188 @@
+import { describe, expect, it } from 'vitest'
+import {
+  buildChannelPrompt,
+  buildRulePrompt,
+  buildSetupPrompt,
+  extractRuleRequirements,
+} from '../src/client/agent-prompt'
+
+describe('agent-prompt', () => {
+  it('embeds the write key, connected channel traits, and active rule expectations', () => {
+    const prompt = buildSetupPrompt({
+      origin: 'https://catalyst.example.com',
+      productId: 'prod_123',
+      productName: 'Demo App',
+      writeKey: 'ck_secret123',
+      channels: [
+        {
+          id: 'ch_1',
+          name: 'Alerts',
+          kind: 'email_resend',
+          kind_label: 'Email',
+        },
+      ],
+      channelKinds: [
+        {
+          kind: 'email_resend',
+          label: 'Email',
+          recipientTrait: 'email',
+        },
+      ],
+      rules: [
+        {
+          id: 'rule_1',
+          name: 'Cart nudge',
+          event_name: 'cart_abandoned',
+          conditions: [{ path: 'properties.cart.total', op: 'gte', value: 50 }],
+          unless_event: 'order_paid',
+          channel_id: 'ch_1',
+          channel: { name: 'Alerts', kind: 'email_resend' },
+          message: {
+            subject: 'Hey {{ user.traits.first_name | default: "there" }}',
+            html: '<p>{{ event.properties.item_name }}</p>',
+          },
+          enabled: true,
+        },
+        {
+          id: 'rule_2',
+          name: 'Paused rule',
+          event_name: 'ignored_event',
+          conditions: [],
+          unless_event: null,
+          channel_id: 'ch_1',
+          channel: { name: 'Alerts', kind: 'email_resend' },
+          message: {},
+          enabled: false,
+        },
+      ],
+    })
+
+    expect(prompt).toContain('Host: https://catalyst.example.com')
+    expect(prompt).toContain('Product: Demo App (prod_123)')
+    expect(prompt).toContain('Write key: ck_secret123')
+    expect(prompt).toContain('Authorization: Bearer $CATALYST_WRITE_KEY')
+    expect(prompt).toContain('send user trait "email" via /v1/identify')
+    expect(prompt).toContain('Cart nudge: event "cart_abandoned"')
+    expect(prompt).toContain('unless "order_paid"')
+    expect(prompt).toContain('properties: cart.total, item_name')
+    expect(prompt).toContain('traits: first_name')
+    expect(prompt).not.toContain('Paused rule')
+    expect(prompt).not.toContain('ignored_event')
+  })
+
+  it('uses YOUR_WRITE_KEY placeholder when no fresh key is provided', () => {
+    const prompt = buildSetupPrompt({
+      origin: 'https://catalyst.example.com',
+      productId: 'prod_123',
+    })
+    expect(prompt).toContain('YOUR_WRITE_KEY')
+    expect(prompt).not.toContain('Write key: ck_')
+  })
+
+  it('extracts rule requirements from conditions and message templates', () => {
+    const req = extractRuleRequirements({
+      id: 'rule_1',
+      name: 'Welcome',
+      event_name: 'signed_up',
+      conditions: [
+        { path: 'properties.plan', op: 'eq', value: 'pro' },
+        { path: 'traits.company', op: 'exists' },
+      ],
+      unless_event: 'cancelled',
+      channel_id: 'ch_1',
+      channel: null,
+      message: {
+        body_params: [
+          '{{ user.traits.first_name }}',
+          '{{ event.properties.order_id }}',
+        ],
+      },
+      enabled: true,
+    })
+
+    expect(req).toEqual({
+      eventName: 'signed_up',
+      unlessEvent: 'cancelled',
+      propertyPaths: ['order_id', 'plan'],
+      traitPaths: ['company', 'first_name'],
+    })
+  })
+
+  it("puts the connected channels' recipient traits in the identify sample", () => {
+    const prompt = buildSetupPrompt({
+      origin: 'https://catalyst.example.com',
+      productId: 'prod_123',
+      channels: [
+        { id: 'ch_1', name: 'Main SMS', kind: 'sms_x', kind_label: 'SMS' },
+      ],
+      channelKinds: [{ kind: 'sms_x', label: 'SMS', recipientTrait: 'phone' }],
+    })
+    expect(prompt).toContain('"traits": { "phone": "<phone>" }')
+
+    const none = buildSetupPrompt({
+      origin: 'https://catalyst.example.com',
+      productId: 'prod_123',
+    })
+    expect(none).toContain('"traits": { "email": "<email>" }')
+  })
+
+  it('builds generic channel prompts with and without recipient traits', () => {
+    const withTrait = buildChannelPrompt({
+      origin: 'https://catalyst.example.com',
+      productId: 'prod_123',
+      channel: {
+        id: 'ch_1',
+        name: 'Main SMS',
+        kind: 'sms_x',
+        kind_label: 'SMS',
+      },
+      kind: { kind: 'sms_x', label: 'SMS', recipientTrait: 'phone' },
+    })
+    expect(withTrait).toContain('"phone"')
+    expect(withTrait).toContain('/v1/identify')
+
+    const fixed = buildChannelPrompt({
+      origin: 'https://catalyst.example.com',
+      productId: 'prod_123',
+      channel: {
+        id: 'ch_2',
+        name: 'Receiver',
+        kind: 'custom',
+        kind_label: 'Custom',
+      },
+      kind: { kind: 'custom', label: 'Custom', recipientTrait: null },
+    })
+    expect(fixed).toContain('Idempotency-Key')
+    expect(fixed).toContain('X-Catalyst-Timestamp')
+    expect(fixed).toContain('X-Catalyst-Signature: sha256=')
+    expect(fixed).toContain('timestamp + "." + raw body')
+    expect(fixed).not.toContain('/v1/identify')
+  })
+
+  it('builds rule prompt with identify + track payloads and unless event', () => {
+    const prompt = buildRulePrompt({
+      origin: 'https://catalyst.example.com',
+      productId: 'prod_123',
+      rule: {
+        id: 'rule_1',
+        name: 'Order nudge',
+        event_name: 'cart_abandoned',
+        conditions: [{ path: 'properties.cart.total', op: 'gt', value: 100 }],
+        unless_event: 'order_paid',
+        channel_id: 'ch_1',
+        channel: { name: 'Mail', kind: 'email_resend' },
+        message: { subject: 'Hi {{ user.traits.first_name }}' },
+        enabled: true,
+      },
+      kind: { kind: 'email_resend', label: 'Email', recipientTrait: 'email' },
+    })
+
+    expect(prompt).toContain('/v1/identify')
+    expect(prompt).toContain('"email": "<email>"')
+    expect(prompt).toContain('"first_name": "<first_name>"')
+    expect(prompt).toContain('/v1/track')
+    expect(prompt).toContain('"event": "cart_abandoned"')
+    expect(prompt).toContain('"total": "<total>"')
+    expect(prompt).toContain('order_paid')
+  })
+})

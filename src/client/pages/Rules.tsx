@@ -2,9 +2,17 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import type { Field } from '../../worker/channels/types'
+import { buildRulePrompt } from '../agent-prompt'
 import { api, unwrap } from '../api'
 import { FieldInputs, readFields } from '../fields'
-import { Button, EmptyState, ErrorLine, errorFor } from '../ui'
+import {
+  Button,
+  CopyButton,
+  EmptyState,
+  ErrorLine,
+  errorFor,
+  MissingKindNote,
+} from '../ui'
 import { useProductId } from './Product'
 
 /**
@@ -718,6 +726,36 @@ function conditionSummary(count: number): string {
   return count === 1 ? '1 condition' : `${count} conditions`
 }
 
+/** Copy for agent on a rule row, built only once the rule's channel kind is known. */
+function RuleCopyButton({
+  productId,
+  rule,
+  kinds,
+  kindsLoading,
+}: {
+  productId: string
+  rule: Rule
+  kinds: Kind[]
+  kindsLoading: boolean
+}) {
+  const kind = rule.channel
+    ? kinds.find((item) => item.kind === rule.channel?.kind)
+    : null
+  if (kind === undefined) return <MissingKindNote loading={kindsLoading} />
+  return (
+    <CopyButton
+      variant="quiet"
+      label="Copy for agent"
+      text={buildRulePrompt({
+        origin: window.location.origin,
+        productId,
+        rule,
+        kind,
+      })}
+    />
+  )
+}
+
 export function RulesPage() {
   const productId = useProductId()
   const queryClient = useQueryClient()
@@ -842,6 +880,12 @@ export function RulesPage() {
                   </span>
                 </div>
                 <div className="mt-3 flex flex-wrap gap-2">
+                  <RuleCopyButton
+                    productId={productId}
+                    rule={rule}
+                    kinds={kindList}
+                    kindsLoading={kinds.isPending}
+                  />
                   <Button variant="quiet" onClick={() => setEditing(rule)}>
                     Edit
                   </Button>

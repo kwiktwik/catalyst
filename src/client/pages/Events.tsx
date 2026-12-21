@@ -1,13 +1,25 @@
 import {
   useInfiniteQuery,
+  useMutation,
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
 import { Fragment, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
+import { limits } from '../../worker/limits'
+import { buildSetupPrompt, buildTrackCurl } from '../agent-prompt'
 import { api, unwrap } from '../api'
-import { Button, EmptyState, ErrorLine, formValue } from '../ui'
-import { useProductId } from './Product'
+import {
+  Button,
+  CopyButton,
+  copyToClipboard,
+  EmptyState,
+  ErrorLine,
+  errorFor,
+  formValue,
+  nextAgentKeyName,
+} from '../ui'
+import { productKey, useProductId } from './Product'
 
 export type EventItem = {
   event_id: string
@@ -114,109 +126,120 @@ export function EventsTable({
   )
 }
 
-/** One call that works once the key is filled in. The empty screen shows it as-is. */
-function trackCommand(origin: string): string {
-  return [
-    `curl -X POST ${origin}/v1/track \\`,
-    '  -H "Authorization: Bearer YOUR_WRITE_KEY" \\',
-    '  -H "Content-Type: application/json" \\',
-    `  -d '{"event": "signed_up", "user_id": "u_1", "event_id": "signed_up:u_1"}'`,
-  ].join('\n')
-}
-
-/**
- * What to paste into a coding agent so it sends this product's events.
- * The host and product id are filled in. The write key is not: it is shown once, on Keys.
- */
-function agentGuide(origin: string, productId: string): string {
-  return [
-    "Send this app's events to Catalyst with HTTP from the server. There is no SDK.",
-    '',
-    `Host: ${origin}`,
-    `Product: ${productId}`,
-    "Write key: create one on this product's Keys screen. It starts with ck_ and is shown once. Store it in an environment variable named CATALYST_WRITE_KEY. Keep it on the server, never in a browser or an app. Where a call says YOUR_WRITE_KEY, send the value of that variable.",
-    '',
-    `Check the key. A live key answers 200 and product_id is ${productId}.`,
-    `GET ${origin}/v1/ping`,
-    'Authorization: Bearer YOUR_WRITE_KEY',
-    '',
-    'Send one event when a fact becomes true. 202 means it was accepted. It shows on the Events screen after a refresh.',
-    `POST ${origin}/v1/track`,
-    'Authorization: Bearer YOUR_WRITE_KEY',
-    'Content-Type: application/json',
-    '{',
-    '  "event": "order_paid",',
-    '  "user_id": "<this app\'s user id>",',
-    '  "event_id": "order_paid:<order id>",',
-    '  "properties": { "order_id": "<order id>" }',
-    '}',
-    '',
-    'Write traits that have to be stored before the next event. 200 means they are stored.',
-    `POST ${origin}/v1/identify`,
-    'Authorization: Bearer YOUR_WRITE_KEY',
-    'Content-Type: application/json',
-    '{',
-    '  "user_id": "<this app\'s user id>",',
-    '  "traits": { "email": "<email>" }',
-    '}',
-    '',
-    'Rules:',
-    '- event and user_id are required. event is 1 to 100 characters. user_id and event_id are 1 to 200.',
-    '- Build event_id from the fact, like order_paid:<order id>. The same event_id twice is stored once, and the second call still answers 202, so a retry is safe. With no event_id, a retry is stored as a second event.',
-    '- properties is an optional object of facts about this event. traits is an optional object of facts about the user. identify requires traits.',
-    '- Traits merge one key at a time. A sent key replaces the stored value, null removes that key, and omitted keys stay. Traits on track land when the event is stored, a moment later. Traits on identify are stored before the response.',
-    '- occurred_at is optional ISO 8601 with Z or an offset, such as 2026-12-19T08:30:00.000Z. Omit it to use the time the call arrived. A time in the future is stored as that arrival time.',
-    '- The body is at most 32 KB. One key allows 1000 calls a minute, then 429 rate_limited.',
-    '- A failed call answers {"error":{"code":"invalid_key","message":"…"}}. 401 invalid_key: the key is missing, unknown, or revoked. A revoked key can work for up to 60 seconds. 400 invalid_body names the field. 413 body_too_large. 503 queue_unavailable: send the same event_id again.',
-    "- Send the moments this app already has, such as sign-up and payment. Name each event in snake_case and use this app's own user id. Do not invent events that do not happen here.",
-  ].join('\n')
-}
-
-function CopyButton({
-  text,
-  label,
-  variant = 'primary',
-}: {
-  text: string
-  label: string
-  variant?: 'primary' | 'quiet'
-}) {
-  const [copied, setCopied] = useState(false)
-  return (
-    <Button
-      variant={variant}
-      onClick={async () => {
-        await navigator.clipboard.writeText(text)
-        setCopied(true)
-      }}
-    >
-      {copied ? 'Copied' : label}
-    </Button>
-  )
-}
-
-/** Empty screen: a guide for a coding agent, then one call to send by hand. */
+/** Empty screen: one-click key + complete agent prompt, then one call to send by hand. */
 function FirstEvent({ productId }: { productId: string }) {
+  const queryClient = useQueryClient()
+  const [freshKey, setFreshKey] = useState<string | null>(null)
+  const [autoCopied, setAutoCopied] = useState(false)
+
+  const product = useQuery({
+    queryKey: productKey(productId),
+    queryFn: () =>
+      unwrap(api.products[':id'].$get({ param: { id: productId } })),
+  })
+  const keys = useQuery({
+    queryKey: ['keys', productId],
+    queryFn: () =>
+      unwrap(api.products[':id'].keys.$get({ param: { id: productId } })),
+  })
+  const channels = useQuery({
+    queryKey: ['channels', productId],
+    queryFn: () =>
+      unwrap(api.products[':id'].channels.$get({ param: { id: productId } })),
+  })
+  const kinds = useQuery({
+    queryKey: ['channel-kinds'],
+    queryFn: () => unwrap(api['channel-kinds'].$get()),
+  })
+  const rules = useQuery({
+    queryKey: ['rules', productId],
+    queryFn: () =>
+      unwrap(api.products[':id'].rules.$get({ param: { id: productId } })),
+  })
+
   const origin = window.location.origin
-  const guide = agentGuide(origin, productId)
-  const command = trackCommand(origin)
+  const activeKeyCount = (keys.data?.keys ?? []).filter(
+    (key) => !key.revoked_at,
+  ).length
+  const atKeyLimit = activeKeyCount >= limits.activeWriteKeysPerProduct
+  const guide = buildSetupPrompt({
+    origin,
+    productId,
+    productName: product.data?.product.name,
+    writeKey: freshKey,
+    channels: channels.data?.channels ?? [],
+    channelKinds: kinds.data?.kinds ?? [],
+    rules: rules.data?.rules ?? [],
+  })
+  const command = buildTrackCurl(origin, freshKey)
+
+  const createAndCopy = useMutation({
+    mutationFn: () =>
+      unwrap(
+        api.products[':id'].keys.$post({
+          param: { id: productId },
+          json: { name: nextAgentKeyName(keys.data?.keys ?? []) },
+        }),
+      ),
+    onSuccess: async ({ secret }) => {
+      setFreshKey(secret)
+      const fullPrompt = buildSetupPrompt({
+        origin,
+        productId,
+        productName: product.data?.product.name,
+        writeKey: secret,
+        channels: channels.data?.channels ?? [],
+        channelKinds: kinds.data?.kinds ?? [],
+        rules: rules.data?.rules ?? [],
+      })
+      setAutoCopied(await copyToClipboard(fullPrompt))
+      await queryClient.invalidateQueries({ queryKey: ['keys', productId] })
+    },
+  })
+
   return (
     <EmptyState
       title="No events yet"
       action={
         <div className="mx-auto max-w-3xl space-y-8 text-left">
           <div>
-            <p className="text-sm font-medium">For your agent</p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-sm font-medium">For your agent</p>
+              {freshKey ? (
+                <span className="rounded-full bg-[#dcebdc] px-2.5 py-0.5 text-xs font-medium text-[#2f6b3a]">
+                  {autoCopied ? 'Key embedded & copied' : 'Key embedded'}
+                </span>
+              ) : null}
+            </div>
             <pre className="mt-2 max-h-96 overflow-auto whitespace-pre-wrap rounded-md bg-[#1c1915] px-4 py-3 font-mono text-xs leading-relaxed text-[#f3efe6]">
               {guide}
             </pre>
-            <div className="mt-4 flex gap-3">
-              <CopyButton text={guide} label="Copy guide" />
+            <ErrorLine message={errorFor(createAndCopy.error, null)} />
+            <div className="mt-4 flex flex-wrap gap-3">
+              {freshKey ? (
+                <CopyButton text={guide} label="Copy prompt" />
+              ) : (
+                <>
+                  <Button
+                    disabled={atKeyLimit || createAndCopy.isPending}
+                    onClick={() => createAndCopy.mutate()}
+                  >
+                    {createAndCopy.isPending
+                      ? 'Creating…'
+                      : 'Create key & copy prompt'}
+                  </Button>
+                  <CopyButton
+                    text={guide}
+                    label="Copy prompt"
+                    variant="quiet"
+                  />
+                </>
+              )}
               <Link
                 to={`/products/${productId}/keys`}
                 className="rounded-md border border-[#cfc6b8] px-4 py-2 text-sm font-medium hover:bg-[#e8e1d4]"
               >
-                Get a write key
+                Manage keys
               </Link>
             </div>
           </div>
@@ -239,10 +262,9 @@ function FirstEvent({ productId }: { productId: string }) {
         </div>
       }
     >
-      Paste this into your coding agent. It sends events from your server. Put
-      your write key in place of{' '}
-      <code className="font-mono text-sm">YOUR_WRITE_KEY</code>, then press
-      Refresh.
+      {freshKey
+        ? 'Your new write key is embedded below. Paste the prompt into your coding agent, then press Refresh.'
+        : 'Create a write key and copy one ready-to-paste prompt for your coding agent, then press Refresh.'}
     </EmptyState>
   )
 }

@@ -22,7 +22,7 @@ test.afterAll(async () => {
 const tooLong = 'A wait is at most 30 days. Choose 30 days or less.'
 
 async function openRules(page: Page, productId: string) {
-  await page.getByRole('link', { name: 'Rules' }).click()
+  await page.getByRole('link', { name: 'Rules', exact: true }).click()
   await expect(page).toHaveURL(new RegExp(`/products/${productId}/rules$`))
 }
 

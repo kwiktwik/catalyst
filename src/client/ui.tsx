@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { type ReactNode, useEffect, useState } from 'react'
 import { ApiError, errorField } from './api'
 
 export function errorFor(
@@ -120,4 +120,65 @@ export function formatDate(iso: string): string {
 export function formValue(form: HTMLFormElement, name: string): string {
   const value = new FormData(form).get(name)
   return typeof value === 'string' ? value : ''
+}
+
+/** Copies text to clipboard when allowed; returns whether it succeeded. */
+export async function copyToClipboard(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text)
+    return true
+  } catch {
+    return false
+  }
+}
+
+export function CopyButton({
+  text,
+  label,
+  copiedLabel = 'Copied',
+  variant = 'primary',
+}: {
+  text: string
+  label: string
+  copiedLabel?: string
+  variant?: 'primary' | 'quiet'
+}) {
+  const [copied, setCopied] = useState(false)
+  useEffect(() => {
+    if (!copied) return
+    const timer = setTimeout(() => setCopied(false), 2000)
+    return () => clearTimeout(timer)
+  }, [copied])
+  return (
+    <Button
+      variant={variant}
+      onClick={async () => {
+        if (await copyToClipboard(text)) setCopied(true)
+      }}
+    >
+      {copied ? copiedLabel : label}
+    </Button>
+  )
+}
+
+/** Stands in for Copy for agent while a channel's kind is unknown, so no prompt is built without it. */
+export function MissingKindNote({ loading }: { loading: boolean }) {
+  return (
+    <span className="self-center text-sm text-[#6d6458]">
+      {loading
+        ? 'Loading channel kinds…'
+        : "Copy for agent needs this channel's kind, which did not load. Reload the page."}
+    </span>
+  )
+}
+
+/** Picks a short, readable default name for a key created from the one-click agent setup flow. */
+export function nextAgentKeyName(existing: { name: string }[]): string {
+  const used = new Set(existing.map((key) => key.name))
+  if (!used.has('Agent setup')) return 'Agent setup'
+  for (let i = 2; i < 100; i++) {
+    const candidate = `Agent setup ${i}`
+    if (!used.has(candidate)) return candidate
+  }
+  return 'Agent setup'
 }

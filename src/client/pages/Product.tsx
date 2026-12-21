@@ -7,11 +7,12 @@ import { productsKey } from './Products'
 
 /** One entry per stage that adds a screen to a product. */
 const menu = [
-  { to: 'keys', label: 'Keys' },
+  { to: 'setup', label: 'Setup' },
   { to: 'events', label: 'Events' },
   { to: 'channels', label: 'Channels' },
   { to: 'rules', label: 'Rules' },
   { to: 'activity', label: 'Activity' },
+  { to: 'keys', label: 'Keys' },
 ]
 
 export function productKey(id: string) {

@@ -86,13 +86,16 @@ test("R6: a product with no events shows the curl with the page's own host", asy
   await expect(command).toContainText('YOUR_WRITE_KEY')
   await expect(command).toContainText('"event_id"')
   await expect(page.getByText('For your agent')).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Copy guide' })).toBeVisible()
   await expect(
-    page.getByRole('link', { name: 'Get a write key' }),
+    page.getByRole('button', { name: 'Create key & copy prompt' }),
   ).toBeVisible()
+  await expect(
+    page.getByRole('button', { name: 'Copy prompt', exact: true }),
+  ).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Manage keys' })).toBeVisible()
   const guide = page.locator('pre', { hasText: 'CATALYST_WRITE_KEY' })
   await expect(guide).toContainText(`Host: ${origin}`)
-  await expect(guide).toContainText(`Product: ${productId}`)
+  await expect(guide).toContainText(`Product: Quiet shop (${productId})`)
   await expect(guide).toContainText(`POST ${origin}/v1/track`)
   await expect(guide).toContainText(`POST ${origin}/v1/identify`)
   await expect(guide).toContainText('order_paid:<order id>')
