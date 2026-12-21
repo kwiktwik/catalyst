@@ -46,13 +46,14 @@ const listQuery = z.object({
   before: z.string().optional(),
   name: z.string().max(limits.eventName.max).optional(),
   user_id: z.string().max(limits.userId.max).optional(),
+  event_id: z.string().max(limits.eventId.max).optional(),
 })
 
 const eventsPerPage = 50
 
 /** `/api/products/:id/…`: what the events consumer stored. Read only. */
 export const eventRoutes = new Hono<AppEnv>()
-  /** Newest first by `received_at`, 50 a page; `next_before` fetches the next page. */
+  /** Newest first by `received_at`, 50 a page; `next_before` fetches the next page. `event_id` finds one event (the Activity screen links to it). */
   .get(
     '/events',
     ownProduct,
@@ -67,6 +68,7 @@ export const eventRoutes = new Hono<AppEnv>()
       const query = c.req.valid('query')
       const name = query.name || null
       const userId = query.user_id || null
+      const eventId = query.event_id || null
       const before = query.before == null ? null : decodeCursor(query.before)
       if (query.before != null && before == null) {
         return apiError(
@@ -79,6 +81,7 @@ export const eventRoutes = new Hono<AppEnv>()
       const where: SQL[] = [eq(events.productId, c.var.productId)]
       if (name) where.push(eq(events.name, name))
       if (userId) where.push(eq(events.userId, userId))
+      if (eventId) where.push(eq(events.eventId, eventId))
       if (before) {
         const [receivedAt, eventId] = before
         const older = or(

@@ -156,3 +156,85 @@ export const channels = sqliteTable(
   },
   (table) => [index('channels_product_id').on(table.productId)],
 )
+
+export const rules = sqliteTable(
+  'rules',
+  {
+    /** `rule_` + UUID. */
+    id: text('id').primaryKey(),
+    productId: text('product_id')
+      .notNull()
+      .references(() => products.id),
+    name: text('name').notNull(),
+    /** The event that starts the rule. */
+    eventName: text('event_name').notNull(),
+    /** JSON array of `{ path, op, value? }`, all must hold (`pipeline/match.ts`). */
+    conditions: text('conditions').notNull(),
+    /** Stage 11. Always 0 until then. */
+    waitSeconds: integer('wait_seconds', { mode: 'number' })
+      .notNull()
+      .default(0),
+    /** Stage 11. Always `null` until then. */
+    unlessEvent: text('unless_event'),
+    channelId: text('channel_id')
+      .notNull()
+      .references(() => channels.id),
+    /** JSON object, shaped by the channel kind's `messageFields`. Templates are rendered at send time. */
+    message: text('message').notNull(),
+    enabled: integer('enabled', { mode: 'boolean' }).notNull(),
+    createdAt: integer('created_at', { mode: 'number' }).notNull(),
+    updatedAt: integer('updated_at', { mode: 'number' }).notNull(),
+    deletedAt: integer('deleted_at', { mode: 'number' }),
+  },
+  (table) => [
+    index('rules_product_event').on(table.productId, table.eventName),
+  ],
+)
+
+export const deliveryStatuses = [
+  'scheduled',
+  'queued',
+  'sending',
+  'sent',
+  'skipped',
+  'failed',
+] as const
+
+export type DeliveryStatus = (typeof deliveryStatuses)[number]
+
+export const deliveries = sqliteTable(
+  'deliveries',
+  {
+    /** `dlv_` + the first 32 hex of SHA-256(`rule_id:event_id`): one rule and one event make one delivery. */
+    id: text('id').primaryKey(),
+    productId: text('product_id')
+      .notNull()
+      .references(() => products.id),
+    ruleId: text('rule_id').notNull(),
+    eventId: text('event_id').notNull(),
+    userId: text('user_id').notNull(),
+    /** The rule's channel; dispatch writes the channel it actually used. */
+    channelId: text('channel_id').notNull(),
+    status: text('status', { enum: deliveryStatuses }).notNull(),
+    /** Why it was skipped or failed: a code (`rule_off`, `no_address`, …) or the adapter's sentence. */
+    reason: text('reason'),
+    /** When a `scheduled` row is due (stage 11). */
+    dueAt: integer('due_at', { mode: 'number' }),
+    attempts: integer('attempts', { mode: 'number' }).notNull().default(0),
+    leaseUntil: integer('lease_until', { mode: 'number' }),
+    toAddress: text('to_address'),
+    /** JSON object of the rendered message fields, at most 4 KB. */
+    rendered: text('rendered'),
+    providerMessageId: text('provider_message_id'),
+    /** The adapter's detail; for `missing_variable` the path, for `no_address` the trait. */
+    lastError: text('last_error'),
+    sentAt: integer('sent_at', { mode: 'number' }),
+    createdAt: integer('created_at', { mode: 'number' }).notNull(),
+    updatedAt: integer('updated_at', { mode: 'number' }).notNull(),
+  },
+  (table) => [
+    index('deliveries_status_due').on(table.status, table.dueAt),
+    index('deliveries_product_created').on(table.productId, table.createdAt),
+    index('deliveries_product_event').on(table.productId, table.eventId),
+  ],
+)

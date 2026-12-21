@@ -20,6 +20,7 @@ export const limits = {
   /** Values in one `list` field. */
   channelListItems: 50,
   rulesPerProduct: 100,
+  ruleName: { min: 1, max: 100 },
   conditionsPerRule: 10,
   waitSeconds: { min: 0, max: 30 * 24 * 60 * 60 },
   eventAgeThatMayStartRuleMs: 24 * 60 * 60 * 1000,
@@ -31,6 +32,10 @@ export const limits = {
     2 * 60 * 60_000,
     6 * 60 * 60_000,
   ],
+  /** `deliveries.rendered`, the message as sent. */
+  renderedBytes: 4 * 1024,
+  /** One page of the Activity screen. */
+  deliveriesPerPage: 50,
   leaseQueuedMs: 10 * 60_000,
   leaseSendingMs: 2 * 60_000,
   dueRowsPerTick: 1000,

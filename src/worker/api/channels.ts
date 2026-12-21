@@ -118,7 +118,7 @@ function isEmpty(value: unknown): boolean {
  * Checks values against an adapter's declared fields and keeps only those keys.
  * With `stored`, an empty `secret` field keeps the stored value.
  */
-function checkFields(
+export function checkFields(
   fields: Field[],
   input: Config,
   stored: Config | null,

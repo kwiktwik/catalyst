@@ -10,7 +10,7 @@ A customer's server sends an event with one HTTP call. Catalyst puts it on the `
 | `POST /v1/track`, `POST /v1/identify`, `INGEST_LIMITER`, 32 KB | `src/worker/ingest/index.ts`                                              |
 | The queue message and the `occurred_at` rule                   | `src/worker/pipeline/event-message.ts`                                    |
 | Trait merge (one SQL statement)                                | `src/worker/pipeline/profiles.ts`                                         |
-| The events consumer (store; rules come in stage 9)             | `src/worker/pipeline/process-event.ts`, called from `src/worker/queue.ts` |
+| The events consumer (store, then match rules: docs/RULES.md)   | `src/worker/pipeline/process-event.ts`, called from `src/worker/queue.ts` |
 | `GET /api/products/:id/events`, `event-names`, `users/:userId` | `src/worker/api/events.ts`                                                |
 | Screens                                                        | `src/client/pages/Events.tsx`, `src/client/pages/User.tsx`                |
 
@@ -54,13 +54,13 @@ For each `event` message, one `db.batch()`:
 - upsert the profile and merge `traits` when the event carried any;
 - upsert `event_names` from the stored event row: `first_seen_at` is the smallest and `last_seen_at` the largest `received_at`, so a replay changes neither.
 
-Every statement is safe to run twice. On an error the message is retried (not acked); after `max_retries` (5, `wrangler.jsonc`) Cloudflare moves it to `catalyst-dlq`. A message that is not a valid `event` is logged and acked. Rule matching (stage 9) goes after the store, where `processEvent` says so.
+Every statement is safe to run twice. On an error the message is retried (not acked); after `max_retries` (5, `wrangler.jsonc`) Cloudflare moves it to `catalyst-dlq`. A message that is not a valid `event` is logged and acked. After the store, `processEvent` matches the product's rules and publishes deliveries (docs/RULES.md); an event more than 24 hours old starts no rule.
 
 ## Dashboard API
 
 All need the session and a product of the session's account (`404` otherwise).
 
-- `GET /api/products/:id/events`: newest first by `received_at` (then `event_id`), 50 a page. Filters `name` and `user_id` (exact). `next_before` is the cursor for the next page (`?before=…`), `null` on the last page.
+- `GET /api/products/:id/events`: newest first by `received_at` (then `event_id`), 50 a page. Filters `name`, `user_id` and `event_id` (exact). `next_before` is the cursor for the next page (`?before=…`), `null` on the last page.
 - `GET /api/products/:id/event-names`: each name once with `first_seen_at` and `last_seen_at`, by name.
 - `GET /api/products/:id/users/:userId`: `profile` (`traits`, `created_at`, `updated_at`, or `null` for an unknown user) and that user's latest 50 `events`. An unknown user answers `200` with `profile: null` and no events.
 

@@ -1,0 +1,552 @@
+import { and, asc, eq, isNull, sql } from 'drizzle-orm'
+import type { Context } from 'hono'
+import { Hono } from 'hono'
+import { z } from 'zod'
+import { getChannel } from '../channels'
+import { getDb } from '../db/client'
+import { channels, events, products, profiles, rules } from '../db/schema'
+import { type AppEnv, apiError, isoTime, jsonBody } from '../http'
+import { limits } from '../limits'
+import {
+  type Condition,
+  conditionOps,
+  conditionPath,
+  storedConditions,
+} from '../pipeline/match'
+import { messageTemplateProblem, previewMessage } from '../pipeline/message'
+import type { TemplateValues } from '../template'
+import { checkFields } from './channels'
+import { ownProduct } from './own-product'
+
+/**
+ * `/api/products/:id/rules…`. A rule is checked whole on save: an event name,
+ * up to 10 conditions, a channel of this product, and a message with the
+ * fields that channel's kind declares and templates that parse.
+ * Waits and "unless" are stage 11: not accepted yet, stored as 0 and `null`.
+ */
+
+type RuleRow = typeof rules.$inferSelect
+type Json = Record<string, unknown>
+
+function parseObject(raw: string | null | undefined): Json {
+  if (!raw) return {}
+  try {
+    const value: unknown = JSON.parse(raw)
+    return typeof value === 'object' && value !== null && !Array.isArray(value)
+      ? (value as Json)
+      : {}
+  } catch {
+    return {}
+  }
+}
+
+function conditionsOf(raw: string): Condition[] {
+  try {
+    const parsed = storedConditions.safeParse(JSON.parse(raw))
+    return parsed.success ? parsed.data : []
+  } catch {
+    return []
+  }
+}
+
+function ruleJson(
+  row: RuleRow,
+  channel: { name: string; kind: string } | null,
+) {
+  return {
+    id: row.id,
+    name: row.name,
+    event_name: row.eventName,
+    conditions: conditionsOf(row.conditions),
+    channel_id: row.channelId,
+    /** `null` when the channel was removed. */
+    channel: channel ? { name: channel.name, kind: channel.kind } : null,
+    message: parseObject(row.message),
+    enabled: row.enabled,
+    created_at: isoTime(row.createdAt),
+    updated_at: isoTime(row.updatedAt),
+  }
+}
+
+const values = z.record(z.string(), z.unknown(), {
+  error: 'Send the message as a JSON object.',
+})
+
+const createBody = z.object({
+  name: z.string({ error: 'Enter a name.' }),
+  event_name: z.string({ error: 'Enter the event that starts the rule.' }),
+  conditions: z
+    .array(z.unknown(), { error: 'Send the conditions as a list.' })
+    .default([]),
+  channel_id: z.string({ error: 'Choose a channel.' }),
+  message: values.default({}),
+  enabled: z.boolean({ error: 'Send enabled as true or false.' }).default(true),
+})
+
+const editBody = z.object({
+  name: z.string({ error: 'Enter a name.' }).optional(),
+  event_name: z
+    .string({ error: 'Enter the event that starts the rule.' })
+    .optional(),
+  conditions: z
+    .array(z.unknown(), { error: 'Send the conditions as a list.' })
+    .optional(),
+  channel_id: z.string({ error: 'Choose a channel.' }).optional(),
+  message: values.optional(),
+  enabled: z.boolean({ error: 'Send enabled as true or false.' }).optional(),
+})
+
+const previewBody = z.object({
+  event_name: z.string({ error: 'Enter the event that starts the rule.' }),
+  channel_id: z.string({ error: 'Choose a channel.' }),
+  message: values,
+})
+
+type Problem = { code: string; message: string }
+
+const numericOps = new Set(['gt', 'gte', 'lt', 'lte'])
+const valueless = new Set(['exists', 'not_exists'])
+
+/** One condition from the request, checked, or the sentence for `invalid_conditions.<index>`. */
+function checkCondition(
+  raw: unknown,
+  index: number,
+): { ok: true; condition: Condition } | { ok: false; problem: Problem } {
+  const label = `Condition ${index + 1}`
+  const problem = (message: string) => ({
+    ok: false as const,
+    problem: {
+      code: `invalid_conditions.${index}`,
+      message: `${label}: ${message}`,
+    },
+  })
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    return problem('send it as { path, op, value }.')
+  }
+  const { path, op, value } = raw as Json
+  if (typeof path !== 'string' || path.trim() === '') {
+    return problem('enter the field to check, like properties.cart_value.')
+  }
+  const trimmed = path.trim()
+  if (!conditionPath.test(trimmed) || trimmed.length > 200) {
+    return problem(
+      'the field must start with properties. or traits., like properties.cart_value or traits.plan.',
+    )
+  }
+  if (
+    typeof op !== 'string' ||
+    !(conditionOps as readonly string[]).includes(op)
+  ) {
+    return problem('choose how to compare.')
+  }
+  const known = op as Condition['op']
+  if (valueless.has(known)) {
+    return { ok: true, condition: { path: trimmed, op: known } }
+  }
+  if (numericOps.has(known)) {
+    if (typeof value !== 'number' || !Number.isFinite(value)) {
+      return problem('compare with a number.')
+    }
+    return { ok: true, condition: { path: trimmed, op: known, value } }
+  }
+  if (typeof value === 'string') {
+    if (value.length > limits.channelFieldChars) {
+      return problem(
+        `use a value of at most ${limits.channelFieldChars} characters.`,
+      )
+    }
+    if (known === 'contains' && value === '') return problem('enter a value.')
+    return { ok: true, condition: { path: trimmed, op: known, value } }
+  }
+  if (
+    (typeof value === 'number' && Number.isFinite(value)) ||
+    typeof value === 'boolean'
+  ) {
+    return { ok: true, condition: { path: trimmed, op: known, value } }
+  }
+  return problem('enter a value: text, a number, true or false.')
+}
+
+type Draft = {
+  name: string
+  event_name: string
+  conditions: unknown[]
+  channel_id: string
+  message: Json
+}
+
+type Checked =
+  | { ok: true; name: string; eventName: string; conditions: Condition[] }
+  | { ok: false; problem: Problem }
+
+/** Name, event and conditions: what needs no lookup. */
+function checkBasics(draft: Draft): Checked {
+  const name = draft.name.trim()
+  if (name.length < limits.ruleName.min) {
+    return {
+      ok: false,
+      problem: { code: 'invalid_name', message: 'Enter a name.' },
+    }
+  }
+  if (name.length > limits.ruleName.max) {
+    return {
+      ok: false,
+      problem: {
+        code: 'invalid_name',
+        message: `Use a name of at most ${limits.ruleName.max} characters.`,
+      },
+    }
+  }
+  const eventName = draft.event_name.trim()
+  if (eventName.length < limits.eventName.min) {
+    return {
+      ok: false,
+      problem: {
+        code: 'invalid_event_name',
+        message: 'Enter the event that starts the rule.',
+      },
+    }
+  }
+  if (eventName.length > limits.eventName.max) {
+    return {
+      ok: false,
+      problem: {
+        code: 'invalid_event_name',
+        message: `An event name is at most ${limits.eventName.max} characters.`,
+      },
+    }
+  }
+  if (draft.conditions.length > limits.conditionsPerRule) {
+    return {
+      ok: false,
+      problem: {
+        code: 'invalid_conditions',
+        message: `A rule takes at most ${limits.conditionsPerRule} conditions.`,
+      },
+    }
+  }
+  const conditions: Condition[] = []
+  for (const [index, raw] of draft.conditions.entries()) {
+    const checked = checkCondition(raw, index)
+    if (!checked.ok) return checked
+    conditions.push(checked.condition)
+  }
+  return { ok: true, name, eventName, conditions }
+}
+
+async function findChannel(c: Context<AppEnv>, channelId: string) {
+  const [row] = await getDb(c.env)
+    .select()
+    .from(channels)
+    .where(
+      and(
+        eq(channels.id, channelId),
+        eq(channels.productId, c.var.productId),
+        isNull(channels.deletedAt),
+      ),
+    )
+    .limit(1)
+  return row ?? null
+}
+
+/** The channel and the message against that channel's kind. */
+async function checkChannelAndMessage(
+  c: Context<AppEnv>,
+  channelId: string,
+  message: Json,
+): Promise<
+  | { ok: true; channel: typeof channels.$inferSelect; message: Json }
+  | { ok: false; problem: Problem }
+> {
+  if (channelId.trim() === '') {
+    return {
+      ok: false,
+      problem: { code: 'invalid_channel_id', message: 'Choose a channel.' },
+    }
+  }
+  const channel = await findChannel(c, channelId)
+  if (!channel) {
+    return {
+      ok: false,
+      problem: {
+        code: 'invalid_channel_id',
+        message:
+          'Choose one of the channels on the Channels screen; this one is not there.',
+      },
+    }
+  }
+  const adapter = getChannel(channel.kind)
+  if (!adapter) {
+    return {
+      ok: false,
+      problem: {
+        code: 'invalid_channel_id',
+        message:
+          "This channel's kind is no longer available. Choose another channel.",
+      },
+    }
+  }
+  const checked = checkFields(adapter.messageFields, message, null)
+  if (!checked.ok) {
+    return {
+      ok: false,
+      problem: {
+        code: `invalid_message.${checked.key}`,
+        message: checked.message,
+      },
+    }
+  }
+  const template = messageTemplateProblem(adapter.messageFields, checked.values)
+  if (template) {
+    return {
+      ok: false,
+      problem: {
+        code: `invalid_message.${template.key}`,
+        message: template.message,
+      },
+    }
+  }
+  return { ok: true, channel, message: checked.values }
+}
+
+function refuse(c: Context<AppEnv>, problem: Problem) {
+  return apiError(c, 400, problem.code, problem.message)
+}
+
+function ruleNotFound(c: Context<AppEnv>) {
+  return apiError(c, 404, 'not_found', 'There is no rule with this id.')
+}
+
+const ruleLimitMessage = `A product can have ${limits.rulesPerProduct} rules. Delete one before you add another.`
+
+async function findRule(c: Context<AppEnv>, ruleId: string) {
+  const [row] = await getDb(c.env)
+    .select()
+    .from(rules)
+    .where(
+      and(
+        eq(rules.id, ruleId),
+        eq(rules.productId, c.var.productId),
+        isNull(rules.deletedAt),
+      ),
+    )
+    .limit(1)
+  return row ?? null
+}
+
+async function channelSummary(c: Context<AppEnv>, channelId: string) {
+  const channel = await findChannel(c, channelId)
+  return channel ? { name: channel.name, kind: channel.kind } : null
+}
+
+export const ruleRoutes = new Hono<AppEnv>()
+  /** Oldest first; deleted rules left out. */
+  .get('/rules', ownProduct, async (c) => {
+    const rows = await getDb(c.env)
+      .select({
+        rule: rules,
+        channelName: channels.name,
+        channelKind: channels.kind,
+      })
+      .from(rules)
+      .leftJoin(
+        channels,
+        and(eq(channels.id, rules.channelId), isNull(channels.deletedAt)),
+      )
+      .where(and(eq(rules.productId, c.var.productId), isNull(rules.deletedAt)))
+      .orderBy(asc(rules.createdAt))
+    return c.json({
+      rules: rows.map((row) =>
+        ruleJson(
+          row.rule,
+          row.channelName != null && row.channelKind != null
+            ? { name: row.channelName, kind: row.channelKind }
+            : null,
+        ),
+      ),
+    })
+  })
+  .post('/rules', ownProduct, jsonBody(createBody), async (c) => {
+    const body = c.req.valid('json')
+    const basics = checkBasics(body)
+    if (!basics.ok) return refuse(c, basics.problem)
+    const target = await checkChannelAndMessage(
+      c,
+      body.channel_id,
+      body.message,
+    )
+    if (!target.ok) return refuse(c, target.problem)
+
+    const now = Date.now()
+    const row: RuleRow = {
+      id: `rule_${crypto.randomUUID()}`,
+      productId: c.var.productId,
+      name: basics.name,
+      eventName: basics.eventName,
+      conditions: JSON.stringify(basics.conditions),
+      waitSeconds: 0,
+      unlessEvent: null,
+      channelId: target.channel.id,
+      message: JSON.stringify(target.message),
+      enabled: body.enabled,
+      createdAt: now,
+      updatedAt: now,
+      deletedAt: null,
+    }
+    // One statement, so two saves at once cannot pass the limit together.
+    const result = await getDb(c.env).run(sql`
+      INSERT INTO rules (id, product_id, name, event_name, conditions, wait_seconds, unless_event, channel_id, message, enabled, created_at, updated_at, deleted_at)
+      SELECT ${row.id}, ${row.productId}, ${row.name}, ${row.eventName}, ${row.conditions}, 0, NULL, ${row.channelId}, ${row.message}, ${row.enabled ? 1 : 0}, ${now}, ${now}, NULL
+      WHERE (
+        SELECT count(*) FROM rules
+        WHERE product_id = ${row.productId} AND deleted_at IS NULL
+      ) < ${limits.rulesPerProduct}
+    `)
+    if (result.meta.changes === 0) {
+      return apiError(c, 409, 'rule_limit', ruleLimitMessage)
+    }
+    return c.json(
+      {
+        rule: ruleJson(row, {
+          name: target.channel.name,
+          kind: target.channel.kind,
+        }),
+      },
+      201,
+    )
+  })
+  /**
+   * The preview under the message: rendered with the latest stored event of
+   * that name and its user's profile now. `event: null` when there is none yet.
+   */
+  .post('/rules/preview', ownProduct, jsonBody(previewBody), async (c) => {
+    const body = c.req.valid('json')
+    const channel = await findChannel(c, body.channel_id)
+    const adapter = channel ? getChannel(channel.kind) : null
+    if (!adapter) {
+      return apiError(c, 400, 'invalid_channel_id', 'Choose a channel.')
+    }
+    const db = getDb(c.env)
+    const [event] = await db
+      .select()
+      .from(events)
+      .where(
+        and(
+          eq(events.productId, c.var.productId),
+          eq(events.name, body.event_name.trim()),
+        ),
+      )
+      .orderBy(sql`${events.receivedAt} DESC`, sql`${events.eventId} DESC`)
+      .limit(1)
+    if (!event) return c.json({ event: null, user: null, fields: null })
+    const [[profile], [product]] = await Promise.all([
+      db
+        .select({ traits: profiles.traits })
+        .from(profiles)
+        .where(
+          and(
+            eq(profiles.productId, c.var.productId),
+            eq(profiles.userId, event.userId),
+          ),
+        )
+        .limit(1),
+      db
+        .select({ name: products.name })
+        .from(products)
+        .where(eq(products.id, c.var.productId))
+        .limit(1),
+    ])
+    const traits = parseObject(profile?.traits)
+    const properties = parseObject(event.properties)
+    const templateValues: TemplateValues = {
+      event: { name: event.name, properties },
+      user: { id: event.userId, traits },
+      product: { name: product?.name ?? '' },
+      unsubscribe_url: null,
+    }
+    return c.json({
+      event: {
+        event_id: event.eventId,
+        name: event.name,
+        user_id: event.userId,
+        occurred_at: isoTime(event.occurredAt),
+        received_at: isoTime(event.receivedAt),
+        properties,
+      },
+      user: { id: event.userId, traits },
+      fields: previewMessage(
+        adapter.messageFields,
+        body.message,
+        templateValues,
+      ),
+    })
+  })
+  .get('/rules/:ruleId', ownProduct, async (c) => {
+    const row = await findRule(c, c.req.param('ruleId'))
+    if (!row) return ruleNotFound(c)
+    return c.json({
+      rule: ruleJson(row, await channelSummary(c, row.channelId)),
+    })
+  })
+  /**
+   * Any of the fields; the rule is checked again as a whole. A rename or
+   * turning a rule off needs no channel, so a rule whose channel was removed
+   * can still be turned off; turning it on, or a new channel or message, checks both.
+   */
+  .patch('/rules/:ruleId', ownProduct, jsonBody(editBody), async (c) => {
+    const body = c.req.valid('json')
+    const row = await findRule(c, c.req.param('ruleId'))
+    if (!row) return ruleNotFound(c)
+    const draft: Draft = {
+      name: body.name ?? row.name,
+      event_name: body.event_name ?? row.eventName,
+      conditions: body.conditions ?? conditionsOf(row.conditions),
+      channel_id: body.channel_id ?? row.channelId,
+      message: body.message ?? parseObject(row.message),
+    }
+    const basics = checkBasics(draft)
+    if (!basics.ok) return refuse(c, basics.problem)
+    const next = {
+      name: basics.name,
+      eventName: basics.eventName,
+      conditions: JSON.stringify(basics.conditions),
+      channelId: row.channelId,
+      message: row.message,
+      enabled: body.enabled ?? row.enabled,
+      updatedAt: Date.now(),
+    }
+    const touchesChannel =
+      body.channel_id !== undefined ||
+      body.message !== undefined ||
+      (body.enabled === true && !row.enabled)
+    if (touchesChannel) {
+      const target = await checkChannelAndMessage(
+        c,
+        draft.channel_id,
+        draft.message,
+      )
+      if (!target.ok) return refuse(c, target.problem)
+      next.channelId = target.channel.id
+      next.message = JSON.stringify(target.message)
+    }
+    const [saved] = await getDb(c.env)
+      .update(rules)
+      .set(next)
+      .where(and(eq(rules.id, row.id), isNull(rules.deletedAt)))
+      .returning()
+    if (!saved) return ruleNotFound(c)
+    return c.json({
+      rule: ruleJson(saved, await channelSummary(c, saved.channelId)),
+    })
+  })
+  /** Sets `deleted_at`. Deliveries not yet sent end as `skipped: rule_off`. */
+  .delete('/rules/:ruleId', ownProduct, async (c) => {
+    const row = await findRule(c, c.req.param('ruleId'))
+    if (!row) return ruleNotFound(c)
+    const now = Date.now()
+    await getDb(c.env)
+      .update(rules)
+      .set({ deletedAt: now, updatedAt: now })
+      .where(eq(rules.id, row.id))
+    return c.json({ ok: true })
+  })
