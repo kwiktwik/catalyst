@@ -1,6 +1,6 @@
 # Channels
 
-A channel kind is a way to send: `webhook` today, `whatsapp_cloud` and `email_resend` in stage 13. A **channel** is one kind plus one customer's credentials, connected to one product.
+A channel kind is a way to send: `webhook`, `whatsapp_cloud` (WhatsApp) and `email_resend` (Email). A **channel** is one kind plus one customer's credentials, connected to one product.
 
 Every kind implements one interface. The routes, the screens and the pipeline (docs/RULES.md) read the registry and the fields a kind declares. None of them names a kind. So **adding a kind is one new file and one line**, with no migration, route, screen or pipeline change. A kind that needs more has found a hole in the interface: say so in the PR description and update this document and PRD section 7.
 
@@ -12,6 +12,8 @@ Every kind implements one interface. The routes, the screens and the pipeline (d
 | The registry: `registerChannel`, `getChannel(kind)`, `listChannels()` | `src/worker/channels/registry.ts`, exported from `src/worker/channels/index.ts` |
 | The list of kinds (one import line each)                              | `src/worker/channels/index.ts`                                                  |
 | The `webhook` kind                                                    | `src/worker/channels/webhook.ts`                                                |
+| The `whatsapp_cloud` kind                                             | `src/worker/channels/whatsapp-cloud.ts`                                         |
+| The `email_resend` kind                                               | `src/worker/channels/email-resend.ts`                                           |
 | AES-256-GCM, HKDF, HMAC                                               | `src/worker/crypto.ts`                                                          |
 | Table `channels`                                                      | `src/worker/db/schema.ts`, `migrations/0004_channels.sql`                       |
 | `/api/channel-kinds`, `/api/products/:id/channels…`                   | `src/worker/api/channels.ts`                                                    |
@@ -207,3 +209,90 @@ export function verifyCatalyst(rawBody, headers, secret) {
 ```
 
 A ping (`{ "type": "ping" }`) is signed the same way; answer it `200`.
+
+## Kind `whatsapp_cloud`
+
+`src/worker/channels/whatsapp-cloud.ts`. Label **WhatsApp**, medium `whatsapp`, address trait `phone`, **not** idempotent (Meta has no idempotency key, so a send whose outcome is unknown ends `failed: outcome_unknown` instead of being sent again). It calls Meta's WhatsApp Cloud API on Graph API `v26.0`, the constant `graphApiVersion` at the top of the file.
+
+### What the customer needs from Meta
+
+| Value                | Where to find it                                                                                                                                                                                                                                                                                     |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A WhatsApp number    | A WhatsApp Business Account with a phone number on the Cloud API. Meta's free test number works for trying it; it can message only the up to 5 numbers added as test recipients on API Setup.                                                                                                        |
+| **Phone number ID**  | developers.facebook.com → your app → WhatsApp → API Setup, under the "From" number. It is a long number Meta gives the sending number; it is **not** the phone number.                                                                                                                               |
+| **Access token**     | business.facebook.com → Business Settings → Users → System users: add a system user, give it the app and the WhatsApp account, and generate a token with `whatsapp_business_messaging` (and `whatsapp_business_management`). Choose no expiry. The temporary token on API Setup expires in 24 hours. |
+| An approved template | WhatsApp Manager → Message templates. Catalyst sends templates by name; it does not create them.                                                                                                                                                                                                     |
+
+**Connect** (verify): the phone number ID must be digits. Then Catalyst calls `GET /v26.0/<phone number id>` with the token. Anything but `2xx` is refused with Meta's own message (for example "Error validating access token: Session has expired…") and nothing is saved. No message is sent.
+
+### Templates and `body_params`
+
+A WhatsApp message a business starts must be a template Meta approved; free text is only allowed inside the 24 hours after the person last wrote to the business, and Catalyst does not send free text. The rule's message has:
+
+| Field           | What to enter                                                                                                                                                                                           |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `template_name` | The template's name exactly as WhatsApp Manager shows it, for example `order_shipped`. Meta's built-in `hello_world` has no variables.                                                                  |
+| `language`      | The language code of the approved translation, for example `en_US` or `en`. A template approved in `en_US` is not found as `en`.                                                                        |
+| `body_params`   | One line per variable of the template **body**, in order: line 1 fills `{{1}}`, line 2 fills `{{2}}`. Each line is a `{{ }}` template (docs/RULES.md). Leave it empty for a template with no variables. |
+
+For a body "Hi {{1}}, your order {{2}} has shipped", the lines `{{ user.traits.first_name }}` and `{{ event.properties.order_id }}` send "Hi Asha, your order 981 has shipped". The number of lines must equal the number of body variables, or Meta refuses the message (`132000`). Header media, buttons and named parameters are not supported.
+
+### Send
+
+- `to` is the user's `phone` trait, normalised: `+`, spaces, dashes, dots and brackets are removed, so `+91 98000-00000` is sent as `919800000000`. Write numbers with the country code. A number with any other character, or with fewer than 8 or more than 15 digits, ends `failed: invalid_address` without a call to Meta. A user with no `phone` is `skipped: no_address`.
+- `POST /v26.0/<phone number id>/messages` with `Authorization: Bearer <token>` and `{ "messaging_product": "whatsapp", "recipient_type": "individual", "to": "<digits>", "type": "template", "template": { "name", "language": { "code" }, "components": [{ "type": "body", "parameters": [{ "type": "text", "text": "…" }] }] } }`. The `components` key is left out when there are no `body_params`.
+- `providerMessageId` is the returned `messages[0].id` (a `wamid.…`). `sent` means Meta accepted the message; delivery and read receipts are not tracked.
+
+### Result mapping
+
+Meta answers errors as `{ "error": { "code", "message", "error_data": { "details" } } }`. The error **code** decides first, then the HTTP status. `reason` is Meta's `message`; `detail` is `error_data.details`. Codes from Meta's [error code page](https://developers.facebook.com/docs/whatsapp/cloud-api/support/error-codes), checked December 2026.
+
+| Answer                                                                                                                                                                                                                        | `SendResult`                                  |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- |
+| `2xx`                                                                                                                                                                                                                         | sent, `providerMessageId` = `wamid`           |
+| Code `0`, `3`, `10`, `190`, `200`–`299`, `131005` (token expired, revoked or missing a permission); `33` (number deleted); `368`, `131031` (account restricted or disabled); or HTTP `401`                                    | not retryable, **`channelBroken`**: Reconnect |
+| Code `4`, `80007`, `130429`, `131048`, `131056` (rate and throughput limits); `2`, `131000`, `131016`, `133004` (temporary Meta errors); HTTP `429` or `5xx`; timeout; network error                                          | retryable                                     |
+| Code `131026` (cannot be delivered to this number), `132000` (parameter count does not match), `132001` (template or language does not exist), `132012` (parameter format), `132015` (template paused), and every other error | not retryable, Meta's message                 |
+
+## Kind `email_resend`
+
+`src/worker/channels/email-resend.ts`. Label **Email**, medium `email`, address trait `email`, idempotent: every send carries `Idempotency-Key: <delivery id>`, and Resend drops a second request with the same key for 24 hours, so a send whose outcome is unknown is retried.
+
+### What the customer needs from Resend
+
+| Value             | Where to find it                                                                                                                          |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| A verified domain | resend.com → Domains → Add domain, then add the DNS records it shows. Mail is sent only from a verified domain.                           |
+| **API key**       | resend.com → API Keys → Create API key. "Sending access" is enough (and safer than "Full access"); restrict it to the domain if you like. |
+| **From**          | `Name <address@your-domain>` or `address@your-domain`, on the verified domain.                                                            |
+| Reply-to          | Optional. One address replies go to.                                                                                                      |
+
+**Connect** (verify): From must look like `Name <address@domain>` or `address@domain`, and Reply-to, when given, like one address. Then Catalyst calls `GET https://api.resend.com/domains` with the key. `2xx` is ok. `401 restricted_api_key` (a key with sending access only) is also ok: the key is valid. Anything else is refused with Resend's own message (for example "API key is invalid") and nothing is saved. Connect does not check that From is on a verified domain; a send from an unverified domain fails with Resend's message.
+
+### Message
+
+| Field     | What it is                                                                                                                  |
+| --------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `subject` | Templated text.                                                                                                             |
+| `html`    | Templated HTML. Values from `{{ }}` are HTML-escaped (`<b>` arrives as `&lt;b&gt;`); the HTML you write is sent as written. |
+| `text`    | Optional templated plain text, for mail apps that do not show HTML. Left out when empty.                                    |
+
+No unsubscribe link or `List-Unsubscribe` header is added yet (stage 15).
+
+### Send
+
+- `to` is the user's `email` trait. A value not shaped like one address ends `failed: invalid_address` without a call to Resend. A user with no `email` is `skipped: no_address`.
+- `POST https://api.resend.com/emails` with `Authorization: Bearer <key>`, `Idempotency-Key: <delivery id>` and `{ "from", "to": ["<address>"], "subject", "html", "text"?, "reply_to"? }`.
+- `providerMessageId` is Resend's `id`. `sent` means Resend accepted the email; delivery, bounce and complaint events are not tracked.
+
+### Result mapping
+
+Resend answers errors as `{ "statusCode", "name", "message" }`. `reason` is the `message`; `detail` is the `name`. Names from Resend's [error page](https://resend.com/docs/api-reference/errors), checked December 2026.
+
+| Answer                                                                                                                                | `SendResult`                                  |
+| ------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- |
+| `2xx`                                                                                                                                 | sent, `providerMessageId` = Resend's `id`     |
+| `429` (rate limit, daily or monthly quota), `5xx`, timeout, network error                                                             | retryable                                     |
+| `409 concurrent_idempotent_requests` (a request with this delivery id is still in flight at Resend)                                   | retryable; the same key cannot send twice     |
+| `401` (key invalid, deleted or missing); `403 restricted_api_key` (key not active), `403 suspended_api_key`, `403 invalid_permission` | not retryable, **`channelBroken`**: Reconnect |
+| Any other `4xx`: `403 validation_error` (domain not verified, testing only to your own address), `422` missing or invalid field, …    | not retryable, Resend's message               |
