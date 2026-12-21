@@ -40,7 +40,7 @@ curl "http://localhost:5173/cdn-cgi/handler/scheduled?cron=*+*+*+*+*"
 curl http://localhost:5173/health
 ```
 
-The health body then has a cron age and both queue ping ages, in seconds. The nightly cron `0 3 * * *` does nothing yet.
+The health body then has a cron age, both queue ping ages and `oldest_overdue_seconds`, in seconds. The every-minute cron also runs `tick` (waits, retries, repair: docs/RULES.md). The nightly cron `0 3 * * *` does nothing yet.
 
 ## 3. An empty account, production
 
