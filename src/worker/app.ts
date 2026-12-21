@@ -3,8 +3,10 @@ import { Hono } from 'hono'
 import { createMiddleware } from 'hono/factory'
 import { HTTPException } from 'hono/http-exception'
 import { channelKindRoutes, channelRoutes } from './api/channels'
+import { deliveryRoutes } from './api/deliveries'
 import { eventRoutes } from './api/events'
 import { productRoutes } from './api/products'
+import { ruleRoutes } from './api/rules'
 import { authRoutes } from './auth/routes'
 import { requireSession } from './auth/session'
 import { readMeta } from './db/meta'
@@ -111,6 +113,8 @@ const api = new Hono<AppEnv>()
   .route('/products', productRoutes)
   .route('/products/:id', eventRoutes)
   .route('/products/:id', channelRoutes)
+  .route('/products/:id', ruleRoutes)
+  .route('/products/:id', deliveryRoutes)
   .route('/channel-kinds', channelKindRoutes)
 
 api.all('*', notFound)

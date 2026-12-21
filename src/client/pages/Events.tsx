@@ -234,9 +234,11 @@ export function EventsPage() {
   const [params] = useSearchParams()
   const name = params.get('name') ?? ''
   const userId = params.get('user_id') ?? ''
-  const filtered = name !== '' || userId !== ''
+  // Set by the Activity screen's link to the event behind a message.
+  const eventId = params.get('event_id') ?? ''
+  const filtered = name !== '' || userId !== '' || eventId !== ''
   const list = useInfiniteQuery({
-    queryKey: ['events', productId, name, userId],
+    queryKey: ['events', productId, name, userId, eventId],
     initialPageParam: '',
     queryFn: ({ pageParam }) =>
       unwrap(
@@ -246,6 +248,7 @@ export function EventsPage() {
             ...(pageParam ? { before: pageParam } : {}),
             ...(name ? { name } : {}),
             ...(userId ? { user_id: userId } : {}),
+            ...(eventId ? { event_id: eventId } : {}),
           },
         }),
       ),
@@ -275,7 +278,19 @@ export function EventsPage() {
         </Button>
       </div>
       <div className="mt-6 space-y-6">
-        {!empty || filtered ? <Filters productId={productId} /> : null}
+        {eventId ? (
+          <p className="text-sm text-[#3f3830]">
+            Showing event <span className="font-mono">{eventId}</span>.{' '}
+            <Link
+              to={`/products/${productId}/events`}
+              className="underline underline-offset-2"
+            >
+              Show all events
+            </Link>
+          </p>
+        ) : !empty || filtered ? (
+          <Filters productId={productId} />
+        ) : null}
         {list.isError ? <ErrorLine message={list.error.message} /> : null}
         {empty && !filtered ? <FirstEvent productId={productId} /> : null}
         {empty && filtered ? (

@@ -1,5 +1,7 @@
 import { z } from 'zod'
 import type { Bindings } from './env'
+import { deliveryMessage } from './pipeline/deliveries'
+import { dispatch } from './pipeline/dispatch'
 import { eventMessage } from './pipeline/event-message'
 import { writeMeta } from './pipeline/heartbeat'
 import { pingMessage, pingMetaKey } from './pipeline/ping'
@@ -53,6 +55,27 @@ export async function handleQueue(
             event: 'queue_event_failed',
             product_id: event.data.product_id,
             event_id: event.data.event_id,
+            attempts: message.attempts,
+            message: error instanceof Error ? error.message : 'unknown',
+          }),
+        )
+        message.retry()
+        continue
+      }
+      message.ack()
+      continue
+    }
+
+    const delivery = deliveryMessage.safeParse(message.body)
+    if (delivery.success) {
+      try {
+        await dispatch(env, delivery.data.id, Date.now())
+      } catch (error) {
+        // Redelivery is safe: dispatch claims only a `queued` row, once.
+        console.log(
+          JSON.stringify({
+            event: 'queue_delivery_failed',
+            delivery_id: delivery.data.id,
             attempts: message.attempts,
             message: error instanceof Error ? error.message : 'unknown',
           }),

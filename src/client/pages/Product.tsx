@@ -10,6 +10,8 @@ const menu = [
   { to: 'keys', label: 'Keys' },
   { to: 'events', label: 'Events' },
   { to: 'channels', label: 'Channels' },
+  { to: 'rules', label: 'Rules' },
+  { to: 'activity', label: 'Activity' },
 ]
 
 export function productKey(id: string) {

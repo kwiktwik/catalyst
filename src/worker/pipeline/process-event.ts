@@ -1,5 +1,8 @@
 import type { Bindings } from '../env'
+import { limits } from '../limits'
+import { type DeliveryMessage, deliveryId } from './deliveries'
 import { type EventMessage, eventTimes } from './event-message'
+import { conditionsHold, storedConditions } from './match'
 import { upsertProfile } from './profiles'
 
 /**
@@ -54,10 +57,110 @@ export async function processEvent(
   now: number,
 ): Promise<void> {
   await storeEvent(env, event, now)
+  await matchRules(env, event, now)
+}
 
-  // Stage 9 (KWIK-1725) adds rule matching here, PRD section 6 steps 2 to 5:
-  // stop when occurred_at is more than 24 hours before received_at
-  // (limits.eventAgeThatMayStartRuleMs), match the product's enabled rules
-  // for event.name, insert-or-ignore one delivery per match, publish the
-  // queued ones to catalyst-sends.
+function parseObject(raw: string | null | undefined): Record<string, unknown> {
+  if (!raw) return {}
+  try {
+    const value: unknown = JSON.parse(raw)
+    return typeof value === 'object' && value !== null && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : {}
+  } catch {
+    return {}
+  }
+}
+
+type RuleRow = {
+  id: string
+  conditions: string
+  wait_seconds: number
+  channel_id: string
+}
+
+/**
+ * Steps 2 to 5 of the events consumer (PRD section 6). Safe to run twice:
+ * the delivery id is derived from the rule and the event, so a second insert
+ * is ignored, and a second publish is let through once by the claim in dispatch.
+ */
+export async function matchRules(
+  env: Bindings,
+  event: EventMessage,
+  now: number,
+): Promise<void> {
+  const { occurredAt, receivedAt } = eventTimes(
+    event.occurred_at,
+    event.received_at,
+  )
+  // 2. An old event (an import of history) is stored and starts no rule.
+  if (receivedAt - occurredAt > limits.eventAgeThatMayStartRuleMs) return
+
+  // 3. The product's enabled rules for this event, against the properties and the merged traits.
+  const { results: rules } = await env.DB.prepare(
+    `SELECT id, conditions, wait_seconds, channel_id FROM rules
+     WHERE product_id = ?1 AND event_name = ?2 AND enabled = 1 AND deleted_at IS NULL`,
+  )
+    .bind(event.product_id, event.name)
+    .all<RuleRow>()
+
+  if (rules.length > 0) {
+    const profile = await env.DB.prepare(
+      'SELECT traits FROM profiles WHERE product_id = ?1 AND user_id = ?2',
+    )
+      .bind(event.product_id, event.user_id)
+      .first<{ traits: string }>()
+    const input = {
+      properties: event.properties,
+      traits: parseObject(profile?.traits),
+    }
+    const matched = rules.filter((rule) => {
+      const conditions = storedConditions.safeParse(JSON.parse(rule.conditions))
+      return conditions.success && conditionsHold(conditions.data, input)
+    })
+
+    // 4. One delivery per matching rule, insert-or-ignore.
+    if (matched.length > 0) {
+      const inserts = await Promise.all(
+        matched.map(async (rule) => {
+          const wait = rule.wait_seconds * 1000
+          const status = wait === 0 ? 'queued' : 'scheduled'
+          const dueAt = receivedAt + wait
+          const leaseUntil = wait === 0 ? now + limits.leaseQueuedMs : null
+          return env.DB.prepare(
+            `INSERT INTO deliveries (id, product_id, rule_id, event_id, user_id, channel_id, status, due_at, attempts, lease_until, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0, ?9, ?10, ?10)
+             ON CONFLICT (id) DO NOTHING`,
+          ).bind(
+            await deliveryId(rule.id, event.event_id),
+            event.product_id,
+            rule.id,
+            event.event_id,
+            event.user_id,
+            rule.channel_id,
+            status,
+            dueAt,
+            leaseUntil,
+            now,
+          )
+        }),
+      )
+      await env.DB.batch(inserts)
+    }
+  }
+
+  // 5. Publish every queued delivery of this event, also one an earlier run inserted and died before publishing.
+  const { results: queued } = await env.DB.prepare(
+    `SELECT id FROM deliveries WHERE product_id = ?1 AND event_id = ?2 AND status = 'queued'`,
+  )
+    .bind(event.product_id, event.event_id)
+    .all<{ id: string }>()
+  if (queued.length > 0) {
+    await env.SENDS.sendBatch(
+      queued.map((row) => ({
+        body: { type: 'delivery', id: row.id } satisfies DeliveryMessage,
+        contentType: 'json' as const,
+      })),
+    )
+  }
 }
