@@ -79,6 +79,8 @@ Import channels from `src/worker/channels` (the `index.ts`), never from `registr
 
 That is all. `GET /api/channel-kinds` now lists it, the Channels screen offers it under "Connect a channel" and draws its forms, and the routes encrypt, verify and test it. Run `pnpm check` and `pnpm build`.
 
+Each connected channel row has **Copy for agent** (a prompt for a coding agent with the webhook or API contract for that kind) and Send test. Both appear once the kind has loaded from `GET /api/channel-kinds`; until then the row says "Loading channel kinds…", or asks for a reload if the list failed.
+
 ## The interface
 
 | Member           | Meaning                                                                                                                                                                                                                                                                                                                                                                          |
