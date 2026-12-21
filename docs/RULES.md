@@ -1,37 +1,42 @@
 # Rules, deliveries and the Activity screen
 
-A person writes a rule on the Rules screen: when event E arrives and its conditions hold, send this message on that channel. The events consumer matches each event against the product's rules and writes one **delivery** per match; the sends consumer sends it within seconds. The Activity screen shows every delivery and why it ended as it did.
+A person writes a rule on the Rules screen: when event E arrives and its conditions hold, wait W, then send this message on that channel, unless event U happened since. The events consumer matches each event against the product's rules and writes one **delivery** per match; with no wait the sends consumer sends it within seconds, with a wait the every-minute cron hands it over when it is due. A send that fails for a passing reason is tried again on a ladder, and rows stuck by a crash are repaired by the cron. The Activity screen shows every delivery and why it ended as it did.
 
-Stage 9 sends at once and tries once. Waits, "unless", retries and the repair of stuck rows are stage 11; unsubscribes are stage 15.
+Waits and retries are rows in `deliveries` with a `due_at`: no delayed queue message, no queue retry of a send, no Workflow or Durable Object alarm. Unsubscribes are stage 15.
 
 ## Where the code is
 
-| Part                                                                    | File                                                                 |
-| ----------------------------------------------------------------------- | -------------------------------------------------------------------- |
-| Tables `rules`, `deliveries`                                            | `src/worker/db/schema.ts`, `migrations/0005_rules_deliveries.sql`    |
-| `{{ }}` templates: `parse`, `render`, `preview`                         | `src/worker/template.ts`                                             |
-| Conditions                                                              | `src/worker/pipeline/match.ts`                                       |
-| A rule's message against its kind's `messageFields`; the 4 KB cap       | `src/worker/pipeline/message.ts`                                     |
-| Matching (events consumer steps 2 to 5)                                 | `matchRules` in `src/worker/pipeline/process-event.ts`               |
-| The delivery id and the `catalyst-sends` message                        | `src/worker/pipeline/deliveries.ts`                                  |
-| The sends consumer: `dispatch(env, deliveryId, now)`                    | `src/worker/pipeline/dispatch.ts`, called from `src/worker/queue.ts` |
-| `/api/products/:id/rules…`                                              | `src/worker/api/rules.ts`                                            |
-| `/api/products/:id/deliveries…`                                         | `src/worker/api/deliveries.ts`                                       |
-| Screens                                                                 | `src/client/pages/Rules.tsx`, `src/client/pages/Activity.tsx`        |
-| Limits (100 rules a product, 10 conditions, 10 s send, 4 KB, 50 a page) | `src/worker/limits.ts`                                               |
+| Part                                                                        | File                                                                 |
+| --------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| Tables `rules`, `deliveries`                                                | `src/worker/db/schema.ts`, `migrations/0005_rules_deliveries.sql`    |
+| `{{ }}` templates: `parse`, `render`, `preview`                             | `src/worker/template.ts`                                             |
+| Conditions                                                                  | `src/worker/pipeline/match.ts`                                       |
+| A rule's message against its kind's `messageFields`; the 4 KB cap           | `src/worker/pipeline/message.ts`                                     |
+| Matching (events consumer steps 2 to 5)                                     | `matchRules` in `src/worker/pipeline/process-event.ts`               |
+| The delivery id and the `catalyst-sends` message                            | `src/worker/pipeline/deliveries.ts`                                  |
+| The sends consumer: `dispatch(env, deliveryId, now)`                        | `src/worker/pipeline/dispatch.ts`, called from `src/worker/queue.ts` |
+| The cron: `tick(env, now)` (repair, claim due rows); `oldestOverdueSeconds` | `src/worker/pipeline/tick.ts`, called from `src/worker/scheduled.ts` |
+| `/api/products/:id/rules…`                                                  | `src/worker/api/rules.ts`                                            |
+| `/api/products/:id/deliveries…`                                             | `src/worker/api/deliveries.ts`                                       |
+| Screens                                                                     | `src/client/pages/Rules.tsx`, `src/client/pages/Activity.tsx`        |
+| Every number on this page: limits, waits, the retry ladder, leases          | `src/worker/limits.ts`                                               |
 
 ## A rule
 
-| Field        | What it is                                                                                                                   |
-| ------------ | ---------------------------------------------------------------------------------------------------------------------------- |
-| `name`       | 1 to 100 characters.                                                                                                         |
-| `event_name` | The event that starts it, 1 to 100 characters. The editor suggests names from `event-names`; a name not seen yet is allowed. |
-| `conditions` | 0 to 10 `{ path, op, value }`, all must hold.                                                                                |
-| `channel_id` | A channel of this product that is not removed.                                                                               |
-| `message`    | The fields the channel's kind declares in `messageFields`. Required fields must be there; templated fields must parse.       |
-| `enabled`    | On or off. New rules are on.                                                                                                 |
+| Field          | What it is                                                                                                                   |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `name`         | 1 to 100 characters.                                                                                                         |
+| `event_name`   | The event that starts it, 1 to 100 characters. The editor suggests names from `event-names`; a name not seen yet is allowed. |
+| `conditions`   | 0 to 10 `{ path, op, value }`, all must hold.                                                                                |
+| `wait_seconds` | Whole seconds from 0 (send at once) to 2,592,000 (30 days). Default 0. The editor takes minutes, hours or days.              |
+| `unless_event` | One event name, or `null` (default). An empty string is `null`.                                                              |
+| `channel_id`   | A channel of this product that is not removed.                                                                               |
+| `message`      | The fields the channel's kind declares in `messageFields`. Required fields must be there; templated fields must parse.       |
+| `enabled`      | On or off. New rules are on.                                                                                                 |
 
-`wait_seconds` and `unless_event` exist in the table for stage 11 and are always `0` and `null` until then. A deleted rule keeps its row with `deleted_at` set.
+A deleted rule keeps its row with `deleted_at` set.
+
+A rule and its channel are read when the delivery fires, not when the event arrived: a rule turned off or deleted during the wait skips its waiting deliveries with `rule_off`, an edited message is the one sent, and a removed channel gives `channel_removed`. A changed `wait_seconds` applies to events that arrive after the change; a waiting delivery keeps its `due_at`.
 
 ### Conditions
 
@@ -64,7 +69,7 @@ After it stores the event (docs/EVENTS.md), for each `event` message:
 
 1. An event whose `occurred_at` is more than 24 hours before `received_at` stops here: it is stored and listed, and starts no rule.
 2. Load the product's enabled, not deleted rules for this event name, and check each rule's conditions against `properties` and the merged traits.
-3. For each match, insert-or-ignore a delivery with id `dlv_` + the first 32 hex of SHA-256(`rule_id:event_id`), status `queued`, `lease_until` 10 minutes ahead.
+3. For each match, insert-or-ignore a delivery with id `dlv_` + the first 32 hex of SHA-256(`rule_id:event_id`). With no wait: status `queued`, `lease_until` 10 minutes ahead. With a wait: status `scheduled`, `due_at = received_at + wait_seconds * 1000`, and nothing is published.
 4. Publish `{ "type": "delivery", "id" }` to `catalyst-sends` for every `queued` delivery of this event, including one an earlier run inserted before it failed.
 
 Every step is safe to run twice. The same `event_id` posted twice makes one delivery; a second publish of the same id is let through once by the claim.
@@ -75,12 +80,32 @@ Every step is safe to run twice. The same `event_id` posted twice makes one deli
 2. **Checks**, on the state at this moment; the first that fails ends the delivery `skipped`:
    1. the rule exists, is on and is not deleted, else `rule_off`;
    2. the rule's channel (read now, not when the event arrived) exists, else `channel_removed`;
-   3. the kind has a `recipientTrait` and the profile has no value for it, else `no_address` (the trait is in `last_error`);
-   4. every templated field renders, else `missing_variable` (the path is in `last_error`).
+   3. the rule has an `unless_event` and this user has an event of that name whose `occurred_at` is later than the triggering event's, else `unless_event_happened` (the event name is in `last_error`). It is read now from `events`; nothing is cancelled when the other event arrives, so the order the two arrive in does not matter. The same event before the trigger, or from another user, does not stop it;
+   4. the kind has a `recipientTrait` and the profile has no value for it, else `no_address` (the trait is in `last_error`);
+   5. every templated field renders, else `missing_variable` (the path is in `last_error`).
 3. `to_address` and `rendered` (the rendered fields as JSON, longest values cut until it fits 4 KB) are written, then the adapter's `send` is called once with a 10 second timeout. A throw or a timeout is a retryable failure.
-4. **Result**: `sent` with `provider_message_id` and `sent_at`; otherwise `failed` with the adapter's sentence in `reason` and its `detail` in `last_error`. In this stage a retryable failure also ends `failed`; stage 11 changes that one branch (`resultUpdate`) into a retry. A result with `channelBroken` also sets the channel to `error` with the reason, in the same batch.
+4. **Result** (`resultUpdate`):
+   - success: `sent` with `provider_message_id` and `sent_at`;
+   - not retryable: `failed` with the adapter's sentence in `reason` and its `detail` in `last_error`;
+   - retryable, after attempt 1 to 5: back to `scheduled` with `due_at = now + [1 min, 5 min, 30 min, 2 h, 6 h][attempts - 1]` and the adapter's sentence (and detail, in brackets) in `last_error`;
+   - retryable, after attempt 6: `failed` with `retries_exhausted` and the last error in `last_error`. No delivery makes a seventh attempt.
+
+   A result with `channelBroken` also sets the channel to `error` with the reason, in the same batch.
 
 A channel whose stored config no longer opens (`ENCRYPTION_KEY` changed) ends the delivery `failed` and sets the channel to `error`, without calling the adapter.
+
+## The cron: `tick(env, now)`
+
+The every-minute cron (`* * * * *`) writes its heartbeat, pings both queues, then runs `tick` with the same `now`:
+
+1. **Repair**, one batch:
+   - a `queued` row whose `lease_until` has passed was never attempted: back to `scheduled`, `due_at = now`;
+   - a `sending` row whose `lease_until` has passed may have reached the provider. When its channel's kind is `idempotent` (the provider dedupes on the delivery id; `webhook` is) it goes back to `scheduled`, `due_at = now`, or ends `failed: retries_exhausted` when it already used all 6 attempts. For any other kind, or a kind no file registers any more, it ends `failed: outcome_unknown`: Catalyst prefers one missed message to a duplicate.
+2. **Claim due rows**: `status = 'scheduled' AND due_at <= now`, oldest `due_at` first, pages of 100, at most 1000 a tick. Each page is one conditional `UPDATE … RETURNING` to `queued` with a 10 minute lease, then one `sendBatch` to `catalyst-sends`. Only rows the update returned are published, so two ticks at once never publish the same row, and a row published twice is still sent once by the claim in `dispatch`. If a `sendBatch` fails the rows stay `queued` and step 1 picks them up once their lease runs out.
+
+A tick that changed anything logs `cron_tick` with `requeued`, `retried`, `ended` and `published`. Locally the cron does not fire by itself: `curl "http://localhost:5173/cdn-cgi/handler/scheduled?cron=*+*+*+*+*"` (docs/DEPLOY.md).
+
+`/health` `oldest_overdue_seconds` is the age of the oldest `scheduled` row whose `due_at` has passed, `0` when there is none. With the cron running it stays under a minute; when ticks stop it grows.
 
 ## Dashboard API
 
@@ -88,8 +113,8 @@ All need the session and a product of the session's account (`404` otherwise).
 
 | Route                                          | Does                                                                                                                                                                                                                                                                                                                                         |
 | ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/products/:id/rules`                  | `{ rules: [{ id, name, event_name, conditions, channel_id, channel, message, enabled, created_at, updated_at }] }`, oldest first. `channel` is `{ name, kind }`, or `null` when the channel was removed.                                                                                                                                     |
-| `POST /api/products/:id/rules`                 | `{ name, event_name, conditions?, channel_id, message?, enabled? }`. `201 { rule }`.                                                                                                                                                                                                                                                         |
+| `GET /api/products/:id/rules`                  | `{ rules: [{ id, name, event_name, conditions, wait_seconds, unless_event, channel_id, channel, message, enabled, created_at, updated_at }] }`, oldest first. `channel` is `{ name, kind }`, or `null` when the channel was removed.                                                                                                         |
+| `POST /api/products/:id/rules`                 | `{ name, event_name, conditions?, wait_seconds?, unless_event?, channel_id, message?, enabled? }`. `201 { rule }`.                                                                                                                                                                                                                           |
 | `GET /api/products/:id/rules/:ruleId`          | `{ rule }`.                                                                                                                                                                                                                                                                                                                                  |
 | `PATCH /api/products/:id/rules/:ruleId`        | Any of the fields; the rule is checked again. A rename or turning a rule off needs no channel, so a rule whose channel was removed can still be turned off; turning it on, or a new channel or message, checks the channel and the message.                                                                                                  |
 | `DELETE /api/products/:id/rules/:ruleId`       | Sets `deleted_at`. `{ ok: true }`.                                                                                                                                                                                                                                                                                                           |
@@ -105,6 +130,8 @@ Errors (`{ error: { code, message } }`):
 | ------ | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------- |
 | `400`  | `invalid_name`, `invalid_event_name` | Empty or too long.                                                                                                        |
 | `400`  | `invalid_conditions`                 | More than 10.                                                                                                             |
+| `400`  | `invalid_wait_seconds`               | Not a whole number of seconds, below 0, or over 30 days ("A wait is at most 30 days. Choose 30 days or less.").           |
+| `400`  | `invalid_unless_event`               | Not a string, or over 100 characters.                                                                                     |
 | `400`  | `invalid_conditions.<index>`         | That condition: a path not under `properties.` or `traits.`, an unknown op, a missing value, a non-number for `gt`…`lte`. |
 | `400`  | `invalid_channel_id`                 | No channel, one not in this product or removed, or one whose kind is no longer registered.                                |
 | `400`  | `invalid_message.<key>`              | A required field is missing, a value is not allowed, or a template does not parse (with its position).                    |
@@ -112,9 +139,9 @@ Errors (`{ error: { code, message } }`):
 
 ## Screens
 
-**Rules** (product menu): each rule with its name, event, number of conditions, channel and On or Off, with Edit, Turn off/on and Delete. With no rules it says what a rule is; with no channel it points to the Channels screen. The editor has the name, the event (suggestions from the events seen), the conditions builder (field, comparison, value and its type: text, number, true or false), the channel, the message fields of that channel's kind (the same form component as the Channels screen), a preview rendered with the latest event of that name that names each variable with no value, and the list of variables. A refused save shows the server's sentence at its field.
+**Rules** (product menu): each rule with its name, event, number of conditions, channel, wait ("at once", "after 2 hours"), "unless" event and On or Off, with Edit, Turn off/on and Delete. With no rules it says what a rule is; with no channel it points to the Channels screen. The editor has the name, the event (suggestions from the events seen), the conditions builder (field, comparison, value and its type: text, number, true or false), the wait (a number and minutes, hours or days), the "unless" event (the same suggestions as the trigger), the channel, the message fields of that channel's kind (the same form component as the Channels screen), a preview rendered with the latest event of that name that names each variable with no value, and the list of variables. A refused save shows the server's sentence at its field.
 
-**Activity** (product menu): deliveries newest first with time, rule, user, channel, a status label and one sentence for the reason. Filters by status and rule (kept in the URL), **Older** and **Refresh**. A row opens to show the rendered message, the address, the provider's id, the error, the attempts and a link to the event. With no deliveries it says what will appear there.
+**Activity** (product menu): deliveries newest first with time, rule, user, channel, a status label and one sentence for the reason. A waiting delivery says "Scheduled for <time>"; a retrying one says "Retrying at <time>, attempt N of 6" with the last error. Filters by status and rule (kept in the URL), **Older** and **Refresh**. A row opens to show the rendered message, the address, the provider's id, the error, the attempts and a link to the event. With no deliveries it says what will appear there.
 
 | `reason`                                                                                               | Sentence                                                                               |
 | ------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------- |
@@ -130,4 +157,5 @@ Errors (`{ error: { code, message } }`):
 ## When it breaks
 
 - **An event arrives but no delivery shows.** Check the rule is on, its event name is exactly the event's, its conditions hold for that event (a missing path fails every op but `neq` and `not_exists`), and the event is not more than 24 hours old. Worker logs: `queue_event_failed`.
-- **A delivery stays `queued` or `sending`.** The sends consumer failed: Worker logs `queue_delivery_failed`, and `/health` `queue_sends_age_seconds`. A row stuck in `sending` is repaired by the cron from stage 11.
+- **A delivery stays `queued` or `sending`.** The sends consumer failed: Worker logs `queue_delivery_failed`, and `/health` `queue_sends_age_seconds`. The cron repairs it once its lease runs out (10 minutes `queued`, 2 minutes `sending`).
+- **A delivery stays `scheduled` after its time.** The cron is not running or not keeping up: `/health` `cron_age_seconds` and `oldest_overdue_seconds` (both should stay under a minute or two). Worker logs `cron_tick` show what each tick did.

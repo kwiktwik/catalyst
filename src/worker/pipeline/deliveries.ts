@@ -9,7 +9,7 @@ export async function deliveryId(
   return `dlv_${(await sha256Hex(`${ruleId}:${eventId}`)).slice(0, 32)}`
 }
 
-/** What the events consumer (and, from stage 11, the cron) puts on `catalyst-sends`. */
+/** What the events consumer and the cron (`tick`) put on `catalyst-sends`. */
 export const deliveryMessage = z.object({
   type: z.literal('delivery'),
   id: z.string().min(1),

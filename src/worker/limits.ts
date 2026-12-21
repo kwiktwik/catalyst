@@ -32,6 +32,8 @@ export const limits = {
     2 * 60 * 60_000,
     6 * 60 * 60_000,
   ],
+  /** Attempts a delivery gets: the first and one after each step of `retryDelaysMs`. */
+  sendAttempts: 6,
   /** `deliveries.rendered`, the message as sent. */
   renderedBytes: 4 * 1024,
   /** One page of the Activity screen. */
@@ -39,6 +41,8 @@ export const limits = {
   leaseQueuedMs: 10 * 60_000,
   leaseSendingMs: 2 * 60_000,
   dueRowsPerTick: 1000,
+  /** One claim of due rows: one `UPDATE … RETURNING` and one `sendBatch`. */
+  dueRowsPerPage: 100,
   eventRetentionDays: 90,
   deliveryRetentionDays: 180,
 } as const

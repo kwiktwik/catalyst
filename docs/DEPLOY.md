@@ -59,7 +59,7 @@ Run bootstrap again. It changes nothing, prints `Nothing to change.`, and exits 
 
 `pnpm run deploy` is `vite build`, then `wrangler deploy`. When `PUBLIC_URL` in `wrangler.jsonc` is empty, the script sets it to the `workers.dev` host from the deploy output and deploys once more. Commit that `PUBLIC_URL` so later deploys keep it.
 
-The production `/health` body is `{ ok, sha, d1, cron_age_seconds, queue_events_age_seconds, queue_sends_age_seconds }`. `sha` is the git commit that was built. An age is `null` until the first write, then the whole number of seconds since that write. From two minutes after deploy, the cron age and both queue ages stay under 120 seconds. D1 not answering is `503` with `ok` and `d1` false.
+The production `/health` body is `{ ok, sha, d1, cron_age_seconds, queue_events_age_seconds, queue_sends_age_seconds, oldest_overdue_seconds }`. `sha` is the git commit that was built. An age is `null` until the first write, then the whole number of seconds since that write. From two minutes after deploy, the cron age and both queue ages stay under 120 seconds. `oldest_overdue_seconds` is the age of the oldest `scheduled` delivery whose `due_at` has passed, `0` when there is none: under a minute while the cron runs, growing when it stops (docs/RULES.md). D1 not answering is `503` with `ok` and `d1` false.
 
 ## 4. Deploys: Workers Builds and GitHub Actions
 

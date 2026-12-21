@@ -21,8 +21,8 @@ import { ownProduct } from './own-product'
 /**
  * `/api/products/:id/rules…`. A rule is checked whole on save: an event name,
  * up to 10 conditions, a channel of this product, and a message with the
- * fields that channel's kind declares and templates that parse.
- * Waits and "unless" are stage 11: not accepted yet, stored as 0 and `null`.
+ * fields that channel's kind declares and templates that parse, a wait of
+ * 0 to 30 days in seconds, and an optional "unless" event name.
  */
 
 type RuleRow = typeof rules.$inferSelect
@@ -58,6 +58,8 @@ function ruleJson(
     name: row.name,
     event_name: row.eventName,
     conditions: conditionsOf(row.conditions),
+    wait_seconds: row.waitSeconds,
+    unless_event: row.unlessEvent,
     channel_id: row.channelId,
     /** `null` when the channel was removed. */
     channel: channel ? { name: channel.name, kind: channel.kind } : null,
@@ -78,6 +80,8 @@ const createBody = z.object({
   conditions: z
     .array(z.unknown(), { error: 'Send the conditions as a list.' })
     .default([]),
+  wait_seconds: z.unknown().default(0),
+  unless_event: z.unknown().default(null),
   channel_id: z.string({ error: 'Choose a channel.' }),
   message: values.default({}),
   enabled: z.boolean({ error: 'Send enabled as true or false.' }).default(true),
@@ -91,6 +95,8 @@ const editBody = z.object({
   conditions: z
     .array(z.unknown(), { error: 'Send the conditions as a list.' })
     .optional(),
+  wait_seconds: z.unknown().optional(),
+  unless_event: z.unknown().optional(),
   channel_id: z.string({ error: 'Choose a channel.' }).optional(),
   message: values.optional(),
   enabled: z.boolean({ error: 'Send enabled as true or false.' }).optional(),
@@ -171,13 +177,78 @@ type Draft = {
   name: string
   event_name: string
   conditions: unknown[]
+  wait_seconds: unknown
+  unless_event: unknown
   channel_id: string
   message: Json
 }
 
 type Checked =
-  | { ok: true; name: string; eventName: string; conditions: Condition[] }
+  | {
+      ok: true
+      name: string
+      eventName: string
+      conditions: Condition[]
+      waitSeconds: number
+      unlessEvent: string | null
+    }
   | { ok: false; problem: Problem }
+
+const maxWaitDays = limits.waitSeconds.max / 86_400
+
+/** A whole number of seconds from 0 to 30 days, or the sentence for `invalid_wait_seconds`. */
+function checkWait(
+  raw: unknown,
+): { ok: true; seconds: number } | { ok: false; problem: Problem } {
+  const problem = (message: string) => ({
+    ok: false as const,
+    problem: { code: 'invalid_wait_seconds', message },
+  })
+  if (raw === null || raw === undefined) return { ok: true, seconds: 0 }
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) {
+    return problem('Enter the wait as a number.')
+  }
+  if (!Number.isInteger(raw)) {
+    return problem('Send the wait as a whole number of seconds.')
+  }
+  if (raw < limits.waitSeconds.min) {
+    return problem('A wait cannot be less than 0.')
+  }
+  if (raw > limits.waitSeconds.max) {
+    return problem(
+      `A wait is at most ${maxWaitDays} days. Choose ${maxWaitDays} days or less.`,
+    )
+  }
+  return { ok: true, seconds: raw }
+}
+
+/** One event name, or `null` for none (an empty string is none too). */
+function checkUnless(
+  raw: unknown,
+): { ok: true; name: string | null } | { ok: false; problem: Problem } {
+  if (raw === null || raw === undefined) return { ok: true, name: null }
+  if (typeof raw !== 'string') {
+    return {
+      ok: false,
+      problem: {
+        code: 'invalid_unless_event',
+        message: 'Enter the "unless" event as a name, or leave it empty.',
+      },
+    }
+  }
+  const name = raw.trim()
+  if (name === '') return { ok: true, name: null }
+  if (name.length > limits.eventName.max) {
+    return {
+      ok: false,
+      problem: {
+        code: 'invalid_unless_event',
+        message: `An event name is at most ${limits.eventName.max} characters.`,
+      },
+    }
+  }
+  return { ok: true, name }
+}
 
 /** Name, event and conditions: what needs no lookup. */
 function checkBasics(draft: Draft): Checked {
@@ -231,7 +302,18 @@ function checkBasics(draft: Draft): Checked {
     if (!checked.ok) return checked
     conditions.push(checked.condition)
   }
-  return { ok: true, name, eventName, conditions }
+  const wait = checkWait(draft.wait_seconds)
+  if (!wait.ok) return wait
+  const unless = checkUnless(draft.unless_event)
+  if (!unless.ok) return unless
+  return {
+    ok: true,
+    name,
+    eventName,
+    conditions,
+    waitSeconds: wait.seconds,
+    unlessEvent: unless.name,
+  }
 }
 
 async function findChannel(c: Context<AppEnv>, channelId: string) {
@@ -384,8 +466,8 @@ export const ruleRoutes = new Hono<AppEnv>()
       name: basics.name,
       eventName: basics.eventName,
       conditions: JSON.stringify(basics.conditions),
-      waitSeconds: 0,
-      unlessEvent: null,
+      waitSeconds: basics.waitSeconds,
+      unlessEvent: basics.unlessEvent,
       channelId: target.channel.id,
       message: JSON.stringify(target.message),
       enabled: body.enabled,
@@ -396,7 +478,7 @@ export const ruleRoutes = new Hono<AppEnv>()
     // One statement, so two saves at once cannot pass the limit together.
     const result = await getDb(c.env).run(sql`
       INSERT INTO rules (id, product_id, name, event_name, conditions, wait_seconds, unless_event, channel_id, message, enabled, created_at, updated_at, deleted_at)
-      SELECT ${row.id}, ${row.productId}, ${row.name}, ${row.eventName}, ${row.conditions}, 0, NULL, ${row.channelId}, ${row.message}, ${row.enabled ? 1 : 0}, ${now}, ${now}, NULL
+      SELECT ${row.id}, ${row.productId}, ${row.name}, ${row.eventName}, ${row.conditions}, ${row.waitSeconds}, ${row.unlessEvent}, ${row.channelId}, ${row.message}, ${row.enabled ? 1 : 0}, ${now}, ${now}, NULL
       WHERE (
         SELECT count(*) FROM rules
         WHERE product_id = ${row.productId} AND deleted_at IS NULL
@@ -501,6 +583,10 @@ export const ruleRoutes = new Hono<AppEnv>()
       name: body.name ?? row.name,
       event_name: body.event_name ?? row.eventName,
       conditions: body.conditions ?? conditionsOf(row.conditions),
+      wait_seconds:
+        body.wait_seconds === undefined ? row.waitSeconds : body.wait_seconds,
+      unless_event:
+        body.unless_event === undefined ? row.unlessEvent : body.unless_event,
       channel_id: body.channel_id ?? row.channelId,
       message: body.message ?? parseObject(row.message),
     }
@@ -510,6 +596,8 @@ export const ruleRoutes = new Hono<AppEnv>()
       name: basics.name,
       eventName: basics.eventName,
       conditions: JSON.stringify(basics.conditions),
+      waitSeconds: basics.waitSeconds,
+      unlessEvent: basics.unlessEvent,
       channelId: row.channelId,
       message: row.message,
       enabled: body.enabled ?? row.enabled,

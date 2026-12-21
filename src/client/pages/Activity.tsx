@@ -5,6 +5,7 @@ import {
 } from '@tanstack/react-query'
 import { Fragment, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
+import { limits } from '../../worker/limits'
 import { api, unwrap } from '../api'
 import { Button, EmptyState, ErrorLine, formValue } from '../ui'
 import { formatTime, userPath } from './Events'
@@ -31,6 +32,7 @@ type Delivery = {
   rendered: Record<string, unknown> | null
   provider_message_id: string | null
   last_error: string | null
+  due_at: string | null
   sent_at: string | null
   created_at: string
 }
@@ -52,6 +54,9 @@ const statusLooks: Record<Status, string> = {
   skipped: 'bg-[#f3e8c8] text-[#7a5a12]',
   failed: 'bg-[#f6dcd5] text-[#a8321f]',
 }
+
+/** Attempts a delivery gets before it ends `failed: retries_exhausted`. */
+const sendAttempts = limits.sendAttempts
 
 /**
  * One sentence per reason in PRD section 5. `last_error` names the variable
@@ -95,8 +100,14 @@ export function reasonSentence(delivery: Delivery): string {
   switch (delivery.status) {
     case 'sent':
       return 'The provider accepted the message.'
-    case 'scheduled':
-      return 'Waiting for its time to send.'
+    case 'scheduled': {
+      const at = delivery.due_at ? formatTime(delivery.due_at) : 'soon'
+      if (delivery.attempts === 0) return `Scheduled for ${at}.`
+      const next = `Retrying at ${at}, attempt ${delivery.attempts + 1} of ${sendAttempts}.`
+      return delivery.last_error
+        ? `${next} Last error: ${delivery.last_error}`
+        : next
+    }
     case 'queued':
     case 'sending':
       return 'Being sent now.'
@@ -113,8 +124,11 @@ function Detail({
   delivery: Delivery
 }) {
   const rendered = delivery.rendered
-  // For a skip the detail is already in the sentence; the error line is for failures.
-  const error = delivery.status === 'failed' ? delivery.last_error : null
+  // For a skip the detail is already in the sentence; the error line is for failures and retries.
+  const error =
+    delivery.status === 'failed' || delivery.status === 'scheduled'
+      ? delivery.last_error
+      : null
   return (
     <dl className="grid grid-cols-[9rem_1fr] gap-x-4 gap-y-2 text-sm">
       <dt className="text-[#6d6458]">Message</dt>
@@ -161,7 +175,15 @@ function Detail({
         )}
       </dd>
       <dt className="text-[#6d6458]">Attempts</dt>
-      <dd>{delivery.attempts}</dd>
+      <dd>
+        {delivery.attempts} of {sendAttempts}
+      </dd>
+      {delivery.status === 'scheduled' && delivery.due_at ? (
+        <>
+          <dt className="text-[#6d6458]">Due</dt>
+          <dd>{formatTime(delivery.due_at)}</dd>
+        </>
+      ) : null}
       <dt className="text-[#6d6458]">Event</dt>
       <dd className="font-mono break-all">
         <Link
