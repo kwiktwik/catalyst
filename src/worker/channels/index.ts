@@ -8,6 +8,8 @@
 
 // One line per kind.
 import './webhook'
+import './whatsapp-cloud'
+import './email-resend'
 
 export { getChannel, listChannels, registerChannel } from './registry'
 export type { ChannelAdapter, EventRow, Field, SendResult } from './types'

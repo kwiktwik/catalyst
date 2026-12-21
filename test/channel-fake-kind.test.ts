@@ -45,8 +45,13 @@ it('T8: a kind added in one file and one line is listed, connected and test-sent
   const { kinds: list } = (await kinds.json()) as {
     kinds: Array<Record<string, unknown>>
   }
-  expect(list.map((kind) => kind.kind)).toEqual(['webhook', 'fake'])
-  expect(list[1]).toEqual({
+  expect(list.map((kind) => kind.kind)).toEqual([
+    'webhook',
+    'whatsapp_cloud',
+    'email_resend',
+    'fake',
+  ])
+  expect(list.at(-1)).toEqual({
     kind: 'fake',
     label: 'Fake channel',
     medium: 'fake',

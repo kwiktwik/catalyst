@@ -75,7 +75,12 @@ test('T1: the connect list shows the registry kinds and the webhook form shows i
   const { kinds } = (await response.json()) as {
     kinds: Array<{ kind: string; label: string }>
   }
-  expect(kinds.map((kind) => kind.kind)).toEqual(['webhook', 'fake'])
+  expect(kinds.map((kind) => kind.kind)).toEqual([
+    'webhook',
+    'whatsapp_cloud',
+    'email_resend',
+    'fake',
+  ])
 
   await page.getByRole('button', { name: 'Connect a channel' }).click()
   const choices = page.getByRole('listitem').getByRole('button')
