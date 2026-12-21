@@ -1,6 +1,7 @@
 import type { Bindings } from './env'
 import { recordCronTick } from './pipeline/heartbeat'
 import { pingMessage } from './pipeline/ping'
+import { tick } from './pipeline/tick'
 
 const nightlyCron = '0 3 * * *'
 
@@ -15,4 +16,9 @@ export async function handleScheduled(
   const ping = pingMessage.parse({ type: 'ping' })
   await env.EVENTS.send(ping)
   await env.SENDS.send(ping)
+
+  const result = await tick(env, now)
+  if (result.requeued + result.retried + result.ended + result.published > 0) {
+    console.log(JSON.stringify({ event: 'cron_tick', ...result }))
+  }
 }

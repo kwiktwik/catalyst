@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "16782edb-0129-4ea5-a25b-54064e9ab247",
+  "id": "c640f0c8-ca9d-484f-a8a3-7720bb84dac9",
   "prevId": "269724db-967c-43df-9e6b-2ebadc6de916",
   "tables": {
     "accounts": {
@@ -16,6 +16,13 @@
         },
         "email": {
           "name": "email",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "password_hash": {
+          "name": "password_hash",
           "type": "text",
           "primaryKey": false,
           "notNull": true,
@@ -41,60 +48,139 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
-    "identities": {
-      "name": "identities",
+    "event_names": {
+      "name": "event_names",
       "columns": {
-        "provider": {
-          "name": "provider",
+        "product_id": {
+          "name": "product_id",
           "type": "text",
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false
         },
-        "subject": {
-          "name": "subject",
+        "name": {
+          "name": "name",
           "type": "text",
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false
         },
-        "account_id": {
-          "name": "account_id",
-          "type": "text",
+        "first_seen_at": {
+          "name": "first_seen_at",
+          "type": "integer",
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false
         },
-        "created_at": {
-          "name": "created_at",
+        "last_seen_at": {
+          "name": "last_seen_at",
           "type": "integer",
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false
         }
       },
-      "indexes": {
-        "identities_account_id": {
-          "name": "identities_account_id",
-          "columns": ["account_id"],
-          "isUnique": false
-        }
-      },
+      "indexes": {},
       "foreignKeys": {
-        "identities_account_id_accounts_id_fk": {
-          "name": "identities_account_id_accounts_id_fk",
-          "tableFrom": "identities",
-          "tableTo": "accounts",
-          "columnsFrom": ["account_id"],
+        "event_names_product_id_products_id_fk": {
+          "name": "event_names_product_id_products_id_fk",
+          "tableFrom": "event_names",
+          "tableTo": "products",
+          "columnsFrom": ["product_id"],
           "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
-        "identities_provider_subject_pk": {
-          "columns": ["provider", "subject"],
-          "name": "identities_provider_subject_pk"
+        "event_names_product_id_name_pk": {
+          "columns": ["product_id", "name"],
+          "name": "event_names_product_id_name_pk"
+        }
+      },
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "events": {
+      "name": "events",
+      "columns": {
+        "product_id": {
+          "name": "product_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "event_id": {
+          "name": "event_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "occurred_at": {
+          "name": "occurred_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "received_at": {
+          "name": "received_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "properties": {
+          "name": "properties",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "events_product_received": {
+          "name": "events_product_received",
+          "columns": ["product_id", "received_at"],
+          "isUnique": false
+        },
+        "events_product_user_name_occurred": {
+          "name": "events_product_user_name_occurred",
+          "columns": ["product_id", "user_id", "name", "occurred_at"],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "events_product_id_products_id_fk": {
+          "name": "events_product_id_products_id_fk",
+          "tableFrom": "events",
+          "tableTo": "products",
+          "columnsFrom": ["product_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "events_product_id_event_id_pk": {
+          "columns": ["product_id", "event_id"],
+          "name": "events_product_id_event_id_pk"
         }
       },
       "uniqueConstraints": {},
@@ -196,6 +282,66 @@
         }
       },
       "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "profiles": {
+      "name": "profiles",
+      "columns": {
+        "product_id": {
+          "name": "product_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "traits": {
+          "name": "traits",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "profiles_product_id_products_id_fk": {
+          "name": "profiles_product_id_products_id_fk",
+          "tableFrom": "profiles",
+          "tableTo": "products",
+          "columnsFrom": ["product_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "profiles_product_id_user_id_pk": {
+          "columns": ["product_id", "user_id"],
+          "name": "profiles_product_id_user_id_pk"
+        }
+      },
       "uniqueConstraints": {},
       "checkConstraints": {}
     },

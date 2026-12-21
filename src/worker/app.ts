@@ -2,12 +2,17 @@ import type { Context } from 'hono'
 import { Hono } from 'hono'
 import { createMiddleware } from 'hono/factory'
 import { HTTPException } from 'hono/http-exception'
+import { channelKindRoutes, channelRoutes } from './api/channels'
+import { deliveryRoutes } from './api/deliveries'
+import { eventRoutes } from './api/events'
 import { productRoutes } from './api/products'
+import { ruleRoutes } from './api/rules'
 import { authRoutes } from './auth/routes'
 import { requireSession } from './auth/session'
 import { readMeta } from './db/meta'
 import { type AppEnv, apiError } from './http'
 import { ingestRoutes } from './ingest'
+import { oldestOverdueSeconds } from './pipeline/tick'
 import { gitSha } from './sha'
 
 const app = new Hono<AppEnv>()
@@ -34,7 +39,10 @@ function ageSeconds(now: number, raw: string | undefined): number | null {
 app.get('/health', async (c) => {
   const now = Date.now()
   try {
-    const rows = await readMeta(c.env)
+    const [rows, overdue] = await Promise.all([
+      readMeta(c.env),
+      oldestOverdueSeconds(c.env, now),
+    ])
     return c.json({
       ok: true,
       sha: gitSha,
@@ -48,6 +56,7 @@ app.get('/health', async (c) => {
         now,
         rows.get('queue_sends_last_ping_at'),
       ),
+      oldest_overdue_seconds: overdue,
     })
   } catch (error) {
     console.log(
@@ -64,6 +73,7 @@ app.get('/health', async (c) => {
         cron_age_seconds: null,
         queue_events_age_seconds: null,
         queue_sends_age_seconds: null,
+        oldest_overdue_seconds: null,
       },
       503,
     )
@@ -107,6 +117,11 @@ const api = new Hono<AppEnv>()
   })
   .route('/auth', authRoutes)
   .route('/products', productRoutes)
+  .route('/products/:id', eventRoutes)
+  .route('/products/:id', channelRoutes)
+  .route('/products/:id', ruleRoutes)
+  .route('/products/:id', deliveryRoutes)
+  .route('/channel-kinds', channelKindRoutes)
 
 api.all('*', notFound)
 

@@ -6,7 +6,13 @@ import { Button, ErrorLine, errorFor, Field, formValue } from '../ui'
 import { productsKey } from './Products'
 
 /** One entry per stage that adds a screen to a product. */
-const menu = [{ to: 'keys', label: 'Keys' }]
+const menu = [
+  { to: 'keys', label: 'Keys' },
+  { to: 'events', label: 'Events' },
+  { to: 'channels', label: 'Channels' },
+  { to: 'rules', label: 'Rules' },
+  { to: 'activity', label: 'Activity' },
+]
 
 export function productKey(id: string) {
   return ['product', id] as const

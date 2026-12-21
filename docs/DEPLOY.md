@@ -31,7 +31,7 @@ pnpm dev
 
 `.dev.vars.example` holds a local `ENCRYPTION_KEY` (32 bytes, base64). It is not the production key. Local state is in `.wrangler/state`.
 
-Open the printed URL. The app opens on the Log in screen; Sign up makes a local account. `GET /health` answers `200` with `"d1": true`.
+Open the printed URL. The app opens on the Log in screen; with `LOGIN_PROVIDERS=dev` from `.dev.vars`, typing any email logs in and the first login makes a local account. `GET /health` answers `200` with `"d1": true`.
 
 Cron does not fire by itself locally. Fire the minute cron once:
 
@@ -40,7 +40,7 @@ curl "http://localhost:5173/cdn-cgi/handler/scheduled?cron=*+*+*+*+*"
 curl http://localhost:5173/health
 ```
 
-The health body then has a cron age and both queue ping ages, in seconds. The nightly cron `0 3 * * *` does nothing yet.
+The health body then has a cron age, both queue ping ages and `oldest_overdue_seconds`, in seconds. The every-minute cron also runs `tick` (waits, retries, repair: docs/RULES.md). The nightly cron `0 3 * * *` does nothing yet.
 
 ## 3. An empty account, production
 
@@ -59,7 +59,7 @@ Run bootstrap again. It changes nothing, prints `Nothing to change.`, and exits 
 
 `pnpm run deploy` is `vite build`, then `wrangler deploy`. When `PUBLIC_URL` in `wrangler.jsonc` is empty, the script sets it to the `workers.dev` host from the deploy output and deploys once more. Commit that `PUBLIC_URL` so later deploys keep it. This deployment serves `catalyst.kwiktwik.com` (the custom-domain `routes` entry in `wrangler.jsonc`), and `PUBLIC_URL` is that host. Your own deployment can drop the `routes` entry or use its own domain, and set `PUBLIC_URL` to match. The `kwiktwik` login provider needs the `thecurio-auth` Worker to have the `CatalystAuth` entrypoint, deployed before Catalyst. Another deployment drops the `services` entry and picks its own `LOGIN_PROVIDERS`.
 
-The production `/health` body is `{ ok, sha, d1, cron_age_seconds, queue_events_age_seconds, queue_sends_age_seconds }`. `sha` is the git commit that was built. An age is `null` until the first write, then the whole number of seconds since that write. From two minutes after deploy, the cron age and both queue ages stay under 120 seconds. D1 not answering is `503` with `ok` and `d1` false.
+The production `/health` body is `{ ok, sha, d1, cron_age_seconds, queue_events_age_seconds, queue_sends_age_seconds, oldest_overdue_seconds }`. `sha` is the git commit that was built. An age is `null` until the first write, then the whole number of seconds since that write. From two minutes after deploy, the cron age and both queue ages stay under 120 seconds. `oldest_overdue_seconds` is the age of the oldest `scheduled` delivery whose `due_at` has passed, `0` when there is none: under a minute while the cron runs, growing when it stops (docs/RULES.md). D1 not answering is `503` with `ok` and `d1` false.
 
 ## 4. Deploys: Workers Builds and GitHub Actions
 
@@ -76,7 +76,7 @@ Cloudflare Workers Builds deploys every push to `main`. The trigger on the `cata
 
 `pnpm run deploy:ci` applies the pending D1 migrations (`pnpm db:migrate:remote`) and then runs `wrangler deploy` on what the build command produced, without building again. A failed migration stops the deploy. The `/health` `sha` comes from `WORKERS_CI_COMMIT_SHA`. A build runs only after section 3 has been done once: the production `ENCRYPTION_KEY` is a Worker secret, not a build variable.
 
-GitHub Actions only checks. A pull request runs `pnpm check` (type checks, Biome, and the script tests `node --test scripts/*.test.mjs`), `pnpm build`, `pnpm test` (Vitest inside workerd, with a local D1 and local queues), and `pnpm test:e2e` (Playwright against `pnpm dev` on port 5173, plus a second dev server on port 5174 with `ALLOW_SIGNUP` set to `"false"` and in-memory state, from `test/e2e/signup-closed.vite.config.ts`), on Node 26 and pnpm. Each Playwright test sends its own `cf-connecting-ip`, so `AUTH_LIMITER` does not stop the suite. It has no Cloudflare secrets.
+GitHub Actions only checks. A pull request runs `pnpm check` (type checks, Biome, and the script tests `node --test scripts/*.test.mjs`), `pnpm build`, `pnpm test` (Vitest inside workerd, with a local D1 and local queues), and `pnpm test:e2e` (Playwright against `pnpm dev` on port 5173, plus a second dev server on port 5174 with `ALLOW_SIGNUP` set to `"false"` and in-memory state, from `test/e2e/signup-closed.vite.config.ts`, and a third on port 5175 for `channels.spec.ts`, `rules.spec.ts` and `activity.spec.ts`, from `test/e2e/channels.vite.config.ts`: its Worker entry `test/e2e/channels-worker.ts` adds the fake channel kind and routes `https://r-<port>.catalyst.test` to a receiver the spec starts, and its D1 state is `.wrangler/e2e-channels`, where `activity.spec.ts` also writes seeded deliveries with `wrangler d1 execute --persist-to`), on Node 26 and pnpm. Each Playwright test sends its own `cf-connecting-ip`, so `AUTH_LIMITER` does not stop the suite. The Vitest channel tests register the fake kind `test/fixtures/fake-channel.ts` from `test/register-fake-channel.ts` and stub `fetch` with the receiver in `test/receiver.ts`. The Vitest event intake tests swap the `EVENTS` producer for a recording queue (`test/ingest.ts`) and hand its messages to the Worker's own `queue` handler, so they count what was queued and never wait on the local queue; the rule and send tests do the same with `SENDS` too (`test/rules.ts`), so a test drains both queues in order; the Playwright event specs go through the real local queue. It has no Cloudflare secrets.
 
 Merged is live once the Workers Builds build of the merge commit has passed and `/health` reports that `sha`.
 

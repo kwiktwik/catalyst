@@ -44,15 +44,18 @@ export default defineConfig({
         test: {
           name: 'workers',
           include: ['test/*.test.ts'],
-          exclude: ['test/config.test.ts'],
-          setupFiles: ['./test/apply-migrations.ts'],
+          exclude: ['test/config.test.ts', 'test/channel-seam.test.ts'],
+          setupFiles: [
+            './test/apply-migrations.ts',
+            './test/register-fake-channel.ts',
+          ],
         },
       },
       {
         test: {
           name: 'config',
           environment: 'node',
-          include: ['test/config.test.ts'],
+          include: ['test/config.test.ts', 'test/channel-seam.test.ts'],
         },
       },
     ],

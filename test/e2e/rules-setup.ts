@@ -1,0 +1,160 @@
+import { execFileSync } from 'node:child_process'
+import { createServer, type IncomingMessage, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import type { Page } from '@playwright/test'
+import { createProduct, expect, logIn } from './helpers'
+
+/**
+ * Shared by `rules.spec.ts` and `activity.spec.ts`. Both run on the dev
+ * server of `channels-worker.ts` (port 5175), whose Worker routes
+ * `https://r-<port>.catalyst.test/...` to a receiver the spec starts here.
+ */
+
+export type Arrived = { headers: IncomingMessage['headers']; body: string }
+
+export type LocalReceiver = {
+  url: string
+  arrived: Arrived[]
+  close(): Promise<void>
+}
+
+/** A local HTTP receiver that answers 200 and keeps every request. */
+export async function startLocalReceiver(): Promise<LocalReceiver> {
+  const arrived: Arrived[] = []
+  const server: Server = createServer((request, response) => {
+    let body = ''
+    request.on('data', (chunk) => {
+      body += chunk
+    })
+    request.on('end', () => {
+      arrived.push({ headers: request.headers, body })
+      response.writeHead(200, { 'content-type': 'text/plain' })
+      response.end('ok')
+    })
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const { port } = server.address() as AddressInfo
+  return {
+    url: `https://r-${port}.catalyst.test/hook`,
+    arrived,
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  }
+}
+
+/** The dashboard API with the page's session, as the screens call it. */
+export async function api<T>(
+  page: Page,
+  method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+  path: string,
+  data?: unknown,
+): Promise<{ status: number; body: T }> {
+  const origin = new URL(page.url()).origin
+  const response = await page.request.fetch(path, {
+    method,
+    headers: method === 'GET' ? {} : { origin },
+    data,
+  })
+  return { status: response.status(), body: (await response.json()) as T }
+}
+
+export type Product = { productId: string; channelId: string }
+
+/** Signs up, creates a product and connects the webhook kind to `receiverUrl`. */
+export async function productWithWebhook(
+  page: Page,
+  receiverUrl: string,
+  channelName = 'Orders hook',
+): Promise<Product> {
+  await logIn(page)
+  const productId = await createProduct(page, 'Demo shop')
+  const connected = await api<{ channel: { id: string } }>(
+    page,
+    'POST',
+    `/api/products/${productId}/channels`,
+    {
+      kind: 'webhook',
+      name: channelName,
+      config: { url: receiverUrl, secret: 'whsec_e2e_0123456789abcdef' },
+    },
+  )
+  expect(connected.status).toBe(201)
+  return { productId, channelId: connected.body.channel.id }
+}
+
+export async function writeKey(page: Page, productId: string) {
+  const created = await api<{ secret: string }>(
+    page,
+    'POST',
+    `/api/products/${productId}/keys`,
+    { name: 'Server' },
+  )
+  expect(created.status).toBe(201)
+  return created.body.secret
+}
+
+export type RuleJson = {
+  id: string
+  name: string
+  event_name: string
+  channel_id: string
+  enabled: boolean
+  conditions: unknown[]
+  message: Record<string, unknown>
+}
+
+export async function listRules(page: Page, productId: string) {
+  const listed = await api<{ rules: RuleJson[] }>(
+    page,
+    'GET',
+    `/api/products/${productId}/rules`,
+  )
+  expect(listed.status).toBe(200)
+  return listed.body.rules
+}
+
+export async function createRule(
+  page: Page,
+  productId: string,
+  body: Record<string, unknown>,
+) {
+  const created = await api<{ rule: RuleJson }>(
+    page,
+    'POST',
+    `/api/products/${productId}/rules`,
+    body,
+  )
+  expect(created.status).toBe(201)
+  return created.body.rule
+}
+
+/** One SQL statement on the D1 state of the port 5175 dev server, the way an operator would run it. */
+export function d1(sql: string): Array<Record<string, unknown>> {
+  const out = execFileSync(
+    'pnpm',
+    [
+      'exec',
+      'wrangler',
+      'd1',
+      'execute',
+      'catalyst',
+      '--local',
+      '--persist-to',
+      '.wrangler/e2e-channels',
+      '--json',
+      '--command',
+      sql,
+    ],
+    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+  )
+  const parsed = JSON.parse(out) as Array<{
+    results: Array<Record<string, unknown>>
+  }>
+  return parsed[0]?.results ?? []
+}
+
+/** A SQL string literal. */
+export function q(value: string | number | null): string {
+  if (value === null) return 'NULL'
+  if (typeof value === 'number') return String(value)
+  return `'${value.replaceAll("'", "''")}'`
+}

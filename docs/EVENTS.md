@@ -1,0 +1,77 @@
+# Events in
+
+A customer's server sends an event with one HTTP call. Catalyst puts it on the `catalyst-events` queue, the events consumer stores it in D1, and it shows on the Events screen. `identify` writes a user's traits straight to D1.
+
+## Where the code is
+
+| Part                                                           | File                                                                      |
+| -------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| Tables `events`, `event_names`, `profiles`                     | `src/worker/db/schema.ts`, `migrations/0003_events_profiles.sql`          |
+| `POST /v1/track`, `POST /v1/identify`, `INGEST_LIMITER`, 32 KB | `src/worker/ingest/index.ts`                                              |
+| The queue message and the `occurred_at` rule                   | `src/worker/pipeline/event-message.ts`                                    |
+| Trait merge (one SQL statement)                                | `src/worker/pipeline/profiles.ts`                                         |
+| The events consumer (store, then match rules: docs/RULES.md)   | `src/worker/pipeline/process-event.ts`, called from `src/worker/queue.ts` |
+| `GET /api/products/:id/events`, `event-names`, `users/:userId` | `src/worker/api/events.ts`                                                |
+| Screens                                                        | `src/client/pages/Events.tsx`, `src/client/pages/User.tsx`                |
+
+## `POST /v1/track`
+
+```sh
+curl -X POST https://<host>/v1/track \
+  -H "Authorization: Bearer ck_…" \
+  -H "Content-Type: application/json" \
+  -d '{"event": "order_paid", "user_id": "u_42", "event_id": "order_paid:981"}'
+# 202 {"ok":true,"event_id":"order_paid:981"}
+```
+
+Body: `event` (1 to 100 characters) and `user_id` (1 to 200) are required. Optional: `event_id` (1 to 200), `occurred_at` (ISO 8601 with `Z` or an offset), `properties` and `traits` (JSON objects). The body is read as JSON whatever its `Content-Type`.
+
+In order:
+
+1. The write key (`401 invalid_key`, see `docs/ACCOUNTS.md`).
+2. `INGEST_LIMITER`, keyed by the write key's id: 1000 calls a minute on every `/v1` route, then `429 rate_limited`.
+3. A body over 32 KB answers `413 body_too_large`. Any other problem answers `400 invalid_body`, and the message names the field.
+4. `event_id` is a new UUID when the call sent none. `received_at` is stamped. `occurred_at` missing, or later than `received_at`, becomes `received_at`.
+5. The event goes on `catalyst-events` and the answer is `202 { "ok": true, "event_id" }`. If the queue refuses it, `503 queue_unavailable`: send it again with the same `event_id`.
+
+**Send your own `event_id`**, built from the fact (`order_paid:<order id>`). The same `event_id` twice in one product is stored once, and the second call still answers `202`. Without one, a retry of a timed-out call becomes a second event. The same `event_id` in two products is two events.
+
+## `POST /v1/identify`
+
+`{ "user_id": "u_42", "traits": { "email": "asha@example.com", "plan": null } }` answers `200 { "ok": true, "user_id" }` after the profile is written. It does not use the queue, so a `track` sent after it finds the address, and the User page shows it at once.
+
+## Traits
+
+`traits` on `track` and on `identify` merge into the profile key by key at the top level: a key sent replaces the stored value (a nested object is replaced whole), `null` removes the key, keys not sent stay. The merge is one SQL statement, so two writers at once do not lose each other's keys. `track` traits land when the consumer stores the event, a second or so later; queues can deliver out of order, so `identify` is the call that always wins the race.
+
+Every stored event makes sure its user has a profile row, with `{}` when no traits were ever sent.
+
+## The events consumer
+
+For each `event` message, one `db.batch()`:
+
+- insert-or-ignore the `events` row on `(product_id, event_id)`;
+- upsert the profile and merge `traits` when the event carried any;
+- upsert `event_names` from the stored event row: `first_seen_at` is the smallest and `last_seen_at` the largest `received_at`, so a replay changes neither.
+
+Every statement is safe to run twice. On an error the message is retried (not acked); after `max_retries` (5, `wrangler.jsonc`) Cloudflare moves it to `catalyst-dlq`. A message that is not a valid `event` is logged and acked. After the store, `processEvent` matches the product's rules and publishes deliveries (docs/RULES.md); an event more than 24 hours old starts no rule.
+
+## Dashboard API
+
+All need the session and a product of the session's account (`404` otherwise).
+
+- `GET /api/products/:id/events`: newest first by `received_at` (then `event_id`), 50 a page. Filters `name`, `user_id` and `event_id` (exact). `next_before` is the cursor for the next page (`?before=…`), `null` on the last page.
+- `GET /api/products/:id/event-names`: each name once with `first_seen_at` and `last_seen_at`, by name.
+- `GET /api/products/:id/users/:userId`: `profile` (`traits`, `created_at`, `updated_at`, or `null` for an unknown user) and that user's latest 50 `events`. An unknown user answers `200` with `profile: null` and no events.
+
+## Screens
+
+**Events** (product menu): received time, event name and user id; a row opens to show `event_id`, both times and the properties. Filter by event name and user id (kept in the URL), **Older** loads the next 50, **Refresh** loads the newest. With no events it shows a ready `curl` for this host.
+
+**User**: reached by clicking a user id. Traits, then that user's latest 50 events. An unknown user id says so instead of an error.
+
+## When it breaks
+
+- **`202` but the event never shows.** The consumer is failing. Check the Worker logs for `queue_event_failed`, and `/health` `queue_events_age_seconds` (the consumer is alive when it stays under two minutes). Messages that failed 5 times are in `catalyst-dlq`.
+- **A trait sent with `track` is missing right after `identify`.** Queue order: the `track` traits may be merged after the `identify`. Send traits that must be there with `identify`.
+- **`429 rate_limited`.** One key sent over 1000 calls in a minute. Spread the calls or use a second key.

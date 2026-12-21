@@ -1,6 +1,6 @@
 Catalyst sends a WhatsApp, an email, or another message when an event from a customer's app matches a rule.
 
-One Worker holds the app, the database, the queues, and the schedule. Today a person can log in, create a product, and create write keys for it. A server checks a key with:
+One Worker holds the app, the database, the queues, and the schedule. Today a person can log in, create a product, create write keys for it, and send events that show on the Events screen. A server checks a key with:
 
 ```sh
 curl https://<host>/v1/ping -H "Authorization: Bearer ck_…"
@@ -13,4 +13,14 @@ Log in is pluggable: the var `LOGIN_PROVIDERS` in `wrangler.jsonc` names the log
 
 Sign-up is open while the var `ALLOW_SIGNUP` in `wrangler.jsonc` is `"true"`. Any other value closes it; people who already have an account still log in.
 
-Local setup and deploy: [docs/DEPLOY.md](docs/DEPLOY.md). Accounts and write keys: [docs/ACCOUNTS.md](docs/ACCOUNTS.md).
+A server sends an event with:
+
+```sh
+curl -X POST https://<host>/v1/track -H "Authorization: Bearer ck_…" \
+  -d '{"event": "order_paid", "user_id": "u_42", "event_id": "order_paid:981"}'
+# 202 {"ok":true,"event_id":"order_paid:981"}
+```
+
+The same `event_id` twice is stored once. `POST /v1/identify` writes a user's traits.
+
+Local setup and deploy: [docs/DEPLOY.md](docs/DEPLOY.md). Accounts and write keys: [docs/ACCOUNTS.md](docs/ACCOUNTS.md). Events, traits and the events consumer: [docs/EVENTS.md](docs/EVENTS.md).

@@ -8,7 +8,12 @@ export type SessionAccount = { id: string; email: string }
 
 export type AppEnv = {
   Bindings: Bindings
-  Variables: { account: SessionAccount; productId: string }
+  Variables: {
+    account: SessionAccount
+    productId: string
+    /** Set by the `/v1` write-key check. */
+    writeKeyId: string
+  }
 }
 
 export type ApiError = { error: { code: string; message: string } }
