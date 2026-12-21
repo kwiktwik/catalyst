@@ -101,7 +101,8 @@ export function reasonSentence(delivery: Delivery): string {
     case 'sent':
       return 'The provider accepted the message.'
     case 'scheduled': {
-      const at = delivery.due_at ? formatTime(delivery.due_at) : 'soon'
+      if (!delivery.due_at) return 'Waiting for its time to send.'
+      const at = formatTime(delivery.due_at)
       if (delivery.attempts === 0) return `Scheduled for ${at}.`
       const next = `Retrying at ${at}, attempt ${delivery.attempts + 1} of ${sendAttempts}.`
       return delivery.last_error
@@ -175,9 +176,7 @@ function Detail({
         )}
       </dd>
       <dt className="text-[#6d6458]">Attempts</dt>
-      <dd>
-        {delivery.attempts} of {sendAttempts}
-      </dd>
+      <dd>{delivery.attempts}</dd>
       {delivery.status === 'scheduled' && delivery.due_at ? (
         <>
           <dt className="text-[#6d6458]">Due</dt>
