@@ -1,9 +1,9 @@
-import { createProduct, expect, signUp, test } from './helpers'
+import { createProduct, expect, logIn, test } from './helpers'
 
 test('R9: a product URL opened while logged out shows Log in', async ({
   page,
 }) => {
-  await signUp(page)
+  await logIn(page)
   const id = await createProduct(page, 'Shop')
   await page.getByRole('button', { name: 'Log out' }).click()
   await expect(

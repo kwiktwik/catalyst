@@ -1,17 +1,17 @@
 import { Navigate, type RouteObject } from 'react-router'
 import { GuestOnly, RequireAuth } from './auth'
 import { KeysPage } from './pages/Keys'
-import { LoginPage } from './pages/Login'
+import { LoginPage, LoginReturnPage } from './pages/Login'
 import { ProductLayout } from './pages/Product'
 import { ProductsPage } from './pages/Products'
-import { SignupPage } from './pages/Signup'
 
 export const routes: RouteObject[] = [
   {
     element: <GuestOnly />,
     children: [
       { path: '/login', element: <LoginPage /> },
-      { path: '/signup', element: <SignupPage /> },
+      { path: '/login/return/:provider', element: <LoginReturnPage /> },
+      { path: '/signup', element: <Navigate to="/login" replace /> },
     ],
   },
   {

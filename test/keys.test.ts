@@ -1,20 +1,13 @@
 import { env } from 'cloudflare:test'
 import { afterEach, expect, it, vi } from 'vitest'
-import {
-  call,
-  createKey,
-  createKeyOk,
-  createProduct,
-  ping,
-  signup,
-} from './api'
+import { call, createKey, createKeyOk, createProduct, login, ping } from './api'
 
 afterEach(() => {
   vi.useRealTimers()
 })
 
 it('R4: the key is returned once; the list and D1 never hold it', async () => {
-  const { session } = await signup()
+  const { session } = await login()
   const productId = await createProduct(session)
   const key = await createKeyOk(session, productId)
   expect(key.secret).toMatch(/^ck_[A-Za-z0-9_-]{43}$/)
@@ -42,7 +35,7 @@ it('R4: the key is returned once; the list and D1 never hold it', async () => {
 
 it('R6: a revoked key is listed with revoked_at and answers 401 once 60 seconds have passed', async () => {
   vi.useFakeTimers({ toFake: ['Date'] })
-  const { session } = await signup()
+  const { session } = await login()
   const productId = await createProduct(session)
   const key = await createKeyOk(session, productId)
 
@@ -72,7 +65,7 @@ it('R6: a revoked key is listed with revoked_at and answers 401 once 60 seconds 
 })
 
 it('R6: a sixth active key is refused with 409 key_limit and a sentence; after a revoke it is allowed', async () => {
-  const { session } = await signup()
+  const { session } = await login()
   const productId = await createProduct(session)
   const first = await createKeyOk(session, productId, 'Key 1')
   for (let i = 2; i <= 5; i++) await createKeyOk(session, productId, `Key ${i}`)

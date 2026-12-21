@@ -1,9 +1,6 @@
 /** Every limit from the plan, in one place. Later issues import these instead of writing the numbers again. */
 export const limits = {
   requestBodyBytes: 32 * 1024,
-  password: { min: 10, max: 200 },
-  pbkdf2Rounds: 100_000,
-  pbkdf2SaltBytes: 16,
   sessionTtlMs: 30 * 24 * 60 * 60 * 1000,
   productName: { min: 1, max: 100 },
   writeKeyName: { min: 1, max: 100 },

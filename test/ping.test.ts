@@ -1,8 +1,8 @@
 import { expect, it } from 'vitest'
-import { createKeyOk, createProduct, ping, signup } from './api'
+import { createKeyOk, createProduct, login, ping } from './api'
 
 it('R5: a live key answers 200 with its own product id', async () => {
-  const { session } = await signup()
+  const { session } = await login()
   const productId = await createProduct(session)
   const other = await createProduct(session, 'Other')
   const key = await createKeyOk(session, productId)

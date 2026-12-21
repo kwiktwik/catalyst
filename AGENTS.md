@@ -1,8 +1,10 @@
 # Catalyst
 
+Catalyst is open source. Anyone should be able to run it on their own Cloudflare account. Build every feature generically: put an interface in the core, then make each company or service a plug-in adapter behind it, chosen by a var (the login providers in `src/worker/auth/providers/` and `LOGIN_PROVIDERS` are the model). KwikTwik-specific code (common auth, `kwiktwik.com` hosts, our account ids) lives only in its own adapter file or in `wrangler.jsonc`. Core code never depends on it. Never hard-code a host, brand, or secret outside them, and write docs so an outsider can set up their own adapter.
+
 One Cloudflare Worker named `catalyst`. The React shell is Workers Static Assets from the same Worker. Hono answers `/api`, `/v1`, `/u`, and `/health`.
 
-Setup, the local cron, and deploy: [docs/DEPLOY.md](docs/DEPLOY.md). Cloudflare Workers Builds deploys every push to `main`; never deploy production by hand. Accounts, sessions, products and write keys: [docs/ACCOUNTS.md](docs/ACCOUNTS.md). Channel kinds: [docs/CHANNELS.md](docs/CHANNELS.md).
+Setup, the local cron, and deploy: [docs/DEPLOY.md](docs/DEPLOY.md). Cloudflare Workers Builds deploys every push to `main`; never deploy production by hand. Accounts, login providers, sessions, products and write keys: [docs/ACCOUNTS.md](docs/ACCOUNTS.md). Channel kinds: [docs/CHANNELS.md](docs/CHANNELS.md).
 
 Functions in `src/worker/pipeline/` take `now` (UTC milliseconds) from the caller. They do not read the clock.
 

@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url'
 // this repo's compatibility date (2026-12-19).
 import { cloudflareTest, readD1Migrations } from '@cloudflare/vitest-plugin'
 import { defineConfig } from 'vitest/config'
+import { fakeAuth } from './test/fake-auth'
 
 const root = path.dirname(fileURLToPath(import.meta.url))
 
@@ -29,7 +30,13 @@ export default defineConfig({
               remoteBindings: false,
               wrangler: { configPath: './wrangler.jsonc' },
               miniflare: {
-                bindings: { TEST_MIGRATIONS: migrations },
+                bindings: {
+                  TEST_MIGRATIONS: migrations,
+                  // The production value, whatever .dev.vars says for local work.
+                  LOGIN_PROVIDERS: 'kwiktwik',
+                },
+                // KwikTwik common auth, faked in Node (test/fake-auth.ts).
+                serviceBindings: { AUTH: fakeAuth },
               },
             }
           }),

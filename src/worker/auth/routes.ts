@@ -1,45 +1,25 @@
-import { eq } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { createMiddleware } from 'hono/factory'
 import { z } from 'zod'
 import { getDb } from '../db/client'
-import { accounts } from '../db/schema'
-import { type AppEnv, apiError, jsonBody } from '../http'
-import { limits } from '../limits'
-import { burnPasswordCheck, hashPassword, verifyPassword } from './password'
+import { accounts, identities } from '../db/schema'
+import type { Bindings } from '../env'
+import { type AppEnv, apiError, jsonBody, type SessionAccount } from '../http'
+import {
+  enabledProviders,
+  type LoginContext,
+  LoginFailed,
+  type LoginIdentity,
+} from './providers'
 import { createSession, endSession, setSessionCookie } from './session'
 
-const email = z
-  .string({ error: 'Enter your email address.' })
-  .trim()
-  .toLowerCase()
-  .pipe(
-    z
-      .email({ error: 'Enter a valid email address.' })
-      .max(254, { error: 'Enter a valid email address.' }),
-  )
-
-const signupBody = z.object({
-  email,
-  password: z
-    .string({ error: 'Enter a password.' })
-    .min(limits.password.min, {
-      error: `Use a password of at least ${limits.password.min} characters.`,
-    })
-    .max(limits.password.max, {
-      error: `Use a password of at most ${limits.password.max} characters.`,
-    }),
-})
-
 const loginBody = z.object({
-  email,
-  password: z
-    .string({ error: 'Enter your password.' })
-    .min(1, { error: 'Enter your password.' })
-    .max(limits.password.max, { error: 'The email or password is wrong.' }),
+  /** `redirect` providers: every query and fragment parameter of the return URL. `email`: `{ email }`. */
+  params: z.record(z.string().max(100), z.string().max(4096)),
 })
 
-/** `AUTH_LIMITER`, keyed by the caller's IP: 10 signup or login attempts a minute. */
+/** `AUTH_LIMITER`, keyed by the caller's IP: 10 login attempts a minute. */
 const authLimit = createMiddleware<AppEnv>(async (c, next) => {
   const ip = c.req.header('cf-connecting-ip') ?? 'unknown'
   const { success } = await c.env.AUTH_LIMITER.limit({ key: ip })
@@ -61,82 +41,134 @@ function isUniqueViolation(error: unknown): boolean {
   return false
 }
 
-function signupOpen(allow: string): boolean {
-  return allow === 'true'
+function signupOpen(env: Bindings): boolean {
+  return env.ALLOW_SIGNUP === 'true'
 }
 
-/** `/api/auth`. `app.ts` puts every route but signup and login behind the session check. */
-export const authRoutes = new Hono<AppEnv>()
-  /** Whether the Sign up screen may offer the form. */
-  .get('/signup', (c) => c.json({ open: signupOpen(c.env.ALLOW_SIGNUP) }))
-  .post('/signup', authLimit, jsonBody(signupBody), async (c) => {
-    if (!signupOpen(c.env.ALLOW_SIGNUP)) {
-      return apiError(
-        c,
-        403,
-        'signup_closed',
-        'Sign-up is closed. Ask the owner of this Catalyst for an account.',
-      )
-    }
-    const body = c.req.valid('json')
-    const db = getDb(c.env)
-    const [taken] = await db
-      .select({ id: accounts.id })
-      .from(accounts)
-      .where(eq(accounts.email, body.email))
-      .limit(1)
-    if (taken) {
-      return apiError(
-        c,
-        409,
-        'email_taken',
-        'An account with this email already exists. Log in instead.',
-      )
-    }
-    const now = Date.now()
+const signupClosed = new LoginFailed(
+  403,
+  'signup_closed',
+  'Sign-up is closed. Ask the owner of this Catalyst for an account.',
+)
+
+/**
+ * The account of this person: the one their identity already points to, else the one with
+ * their verified email (an account from before this provider), else a new one while
+ * sign-up is open.
+ */
+async function accountFor(
+  env: Bindings,
+  provider: string,
+  identity: LoginIdentity,
+  now: number,
+): Promise<SessionAccount> {
+  const db = getDb(env)
+  const [linked] = await db
+    .select({ id: accounts.id, email: accounts.email })
+    .from(identities)
+    .innerJoin(accounts, eq(accounts.id, identities.accountId))
+    .where(
+      and(
+        eq(identities.provider, provider),
+        eq(identities.subject, identity.subject),
+      ),
+    )
+    .limit(1)
+  if (linked) return linked
+
+  const [byEmail] = await db
+    .select({ id: accounts.id, email: accounts.email })
+    .from(accounts)
+    .where(eq(accounts.email, identity.email))
+    .limit(1)
+  let account = byEmail
+  if (!account) {
+    if (!signupOpen(env)) throw signupClosed
     const id = `acct_${crypto.randomUUID()}`
-    const passwordHash = await hashPassword(body.password)
     try {
       await db
         .insert(accounts)
-        .values({ id, email: body.email, passwordHash, createdAt: now })
+        .values({ id, email: identity.email, createdAt: now })
+      account = { id, email: identity.email }
     } catch (error) {
-      // Only the unique index on email means "taken" (two signups with one
-      // email at once). Any other failure is a 500 from app.onError.
+      // Two first logins with one email at once: the other one made the account.
       if (!isUniqueViolation(error)) throw error
-      return apiError(
-        c,
-        409,
-        'email_taken',
-        'An account with this email already exists. Log in instead.',
-      )
+      const [raced] = await db
+        .select({ id: accounts.id, email: accounts.email })
+        .from(accounts)
+        .where(eq(accounts.email, identity.email))
+        .limit(1)
+      if (!raced) throw error
+      account = raced
     }
-    setSessionCookie(c, await createSession(c.env, id, now))
-    return c.json({ account: { id, email: body.email } }, 201)
+  }
+  await db
+    .insert(identities)
+    .values({
+      provider,
+      subject: identity.subject,
+      accountId: account.id,
+      createdAt: now,
+    })
+    .onConflictDoNothing()
+  return account
+}
+
+/** `/api/auth`. `app.ts` puts every route but `providers` and `login/:provider` behind the session check. */
+export const authRoutes = new Hono<AppEnv>()
+  /** The ways to log in on this host, for the Log in screen. */
+  .get('/providers', (c) => {
+    const context: LoginContext = {
+      env: c.env,
+      url: new URL(c.req.url),
+      waitUntil: (promise) => c.executionCtx.waitUntil(promise),
+    }
+    const providers = enabledProviders(c.env).flatMap((provider) => {
+      const start = provider.start(context)
+      if (!start) return []
+      return [
+        {
+          id: provider.id,
+          label: provider.label,
+          kind: provider.kind,
+          startUrl: start.startUrl,
+        },
+      ]
+    })
+    return c.json({ providers, signupOpen: signupOpen(c.env) })
   })
-  .post('/login', authLimit, jsonBody(loginBody), async (c) => {
-    const body = c.req.valid('json')
-    const [account] = await getDb(c.env)
-      .select()
-      .from(accounts)
-      .where(eq(accounts.email, body.email))
-      .limit(1)
-    let ok = false
-    if (account) {
-      ok = await verifyPassword(body.password, account.passwordHash)
-    } else {
-      await burnPasswordCheck(body.password)
-    }
-    if (!account || !ok) {
+  .post('/login/:provider', authLimit, jsonBody(loginBody), async (c) => {
+    const provider = enabledProviders(c.env).find(
+      (p) => p.id === c.req.param('provider'),
+    )
+    if (!provider) {
       return apiError(
         c,
-        401,
-        'invalid_credentials',
-        'The email or password is wrong.',
+        404,
+        'unknown_provider',
+        'This way to log in is not set up on this Catalyst.',
       )
     }
-    setSessionCookie(c, await createSession(c.env, account.id, Date.now()))
-    return c.json({ account: { id: account.id, email: account.email } })
+    const context: LoginContext = {
+      env: c.env,
+      url: new URL(c.req.url),
+      waitUntil: (promise) => c.executionCtx.waitUntil(promise),
+    }
+    try {
+      const identity = await provider.finish(
+        context,
+        c.req.valid('json').params,
+      )
+      const now = Date.now()
+      const account = await accountFor(c.env, provider.id, identity, now)
+      setSessionCookie(c, await createSession(c.env, account.id, now))
+      return c.json({ account })
+    } catch (error) {
+      if (error instanceof LoginFailed) {
+        return apiError(c, error.status, error.code, error.message)
+      }
+      throw error
+    }
   })
   .post('/logout', async (c) => {
     await endSession(c)

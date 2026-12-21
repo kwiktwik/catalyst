@@ -66,10 +66,8 @@ export async function unwrap<R extends ClientResponse<unknown, number>>(
 /** Which form field an error code belongs next to. Codes not listed go under the form's button. */
 export function errorField(error: ApiError): string | null {
   if (error.code.startsWith('invalid_') && error.code !== 'invalid_body') {
-    if (error.code === 'invalid_credentials') return 'password'
     return error.code.slice('invalid_'.length)
   }
-  if (error.code === 'email_taken') return 'email'
   if (error.code === 'key_limit') return 'name'
   return null
 }

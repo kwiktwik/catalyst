@@ -3,7 +3,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { test as base, expect, type Page } from '@playwright/test'
 
 /**
- * Every test calls from its own IP. `AUTH_LIMITER` allows 10 signups or logins
+ * Every test calls from its own IP. `AUTH_LIMITER` allows 10 logins
  * a minute per IP, and the specs together make more than that.
  */
 export const test = base.extend({
@@ -14,8 +14,6 @@ export const test = base.extend({
 })
 
 export { expect }
-
-export const password = 'correct horse battery'
 
 export function newEmail(): string {
   return `${randomUUID()}@example.com`
@@ -45,21 +43,16 @@ export function countAccounts(email: string): number {
   return n
 }
 
-export async function fillAuthForm(
-  page: Page,
-  email: string,
-  pass: string,
-  button: 'Create account' | 'Log in',
-): Promise<void> {
+/** Logs in with the `dev` provider (.dev.vars: LOGIN_PROVIDERS=dev). */
+export async function fillLogin(page: Page, email: string): Promise<void> {
   await page.getByLabel('Email').fill(email)
-  await page.getByLabel('Password').fill(pass)
-  await page.getByRole('button', { name: button }).click()
+  await page.getByRole('button', { name: 'Continue' }).click()
 }
 
-/** Signs up through the screen and waits for Products. */
-export async function signUp(page: Page, email = newEmail()): Promise<string> {
-  await page.goto('/signup')
-  await fillAuthForm(page, email, password, 'Create account')
+/** Logs in through the screen (the first login makes the account) and waits for Products. */
+export async function logIn(page: Page, email = newEmail()): Promise<string> {
+  await page.goto('/login')
+  await fillLogin(page, email)
   await expect(
     page.getByRole('heading', { name: 'Products', exact: true }),
   ).toBeVisible()
