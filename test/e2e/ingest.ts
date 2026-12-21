@@ -4,9 +4,9 @@ import { expect } from './helpers'
 /** Creates a write key on the Keys screen and returns it, as a person copies it. */
 export async function createWriteKey(page: Page, productId: string) {
   await page.goto(`/products/${productId}/keys`)
-  await page.getByRole('button', { name: 'Create key' }).click()
+  await page.getByRole('button', { name: 'Create key', exact: true }).click()
   await page.getByLabel('Key name').fill('Server')
-  await page.getByRole('button', { name: 'Create key' }).click()
+  await page.getByRole('button', { name: 'Create key', exact: true }).click()
   const shown = page.locator('code', { hasText: /^ck_/ })
   await expect(shown).toBeVisible()
   return (await shown.textContent()) ?? ''

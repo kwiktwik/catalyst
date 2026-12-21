@@ -22,7 +22,7 @@ function CreateProductForm({ onCancel }: { onCancel: () => void }) {
       unwrap(api.products.$post({ json: { name } })),
     onSuccess: async ({ product }) => {
       await queryClient.invalidateQueries({ queryKey: productsKey })
-      navigate(`/products/${product.id}/keys`)
+      navigate(`/products/${product.id}/setup`)
     },
   })
   return (
@@ -87,7 +87,7 @@ export function ProductsPage() {
             {list.data.products.map((product) => (
               <li key={product.id}>
                 <Link
-                  to={`/products/${product.id}/keys`}
+                  to={`/products/${product.id}/setup`}
                   className="flex items-center justify-between px-5 py-4 hover:bg-[#e8e1d4]"
                 >
                   <span className="font-medium">{product.name}</span>

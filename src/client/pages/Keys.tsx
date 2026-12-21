@@ -1,64 +1,99 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link } from 'react-router'
+import { limits } from '../../worker/limits'
+import { buildSetupPrompt } from '../agent-prompt'
 import { api, unwrap } from '../api'
 import {
   Button,
+  CopyButton,
+  copyToClipboard,
   EmptyState,
   ErrorLine,
   errorFor,
   Field,
   formatDate,
   formValue,
+  nextAgentKeyName,
 } from '../ui'
-import { useProductId } from './Product'
+import { productKey, useProductId } from './Product'
 
 function keysKey(id: string) {
   return ['keys', id] as const
 }
 
-/** The new key, shown once. It lives only in this screen's state. */
+/** The new key and its ready-to-paste agent prompt, shown once. Lives only in this screen's state. */
 function NewKey({
   productId,
   secret,
+  autoCopied,
   onDone,
 }: {
   productId: string
   secret: string
+  autoCopied: boolean
   onDone: () => void
 }) {
-  const [copied, setCopied] = useState(false)
+  const product = useQuery({
+    queryKey: productKey(productId),
+    queryFn: () =>
+      unwrap(api.products[':id'].$get({ param: { id: productId } })),
+  })
+  const channels = useQuery({
+    queryKey: ['channels', productId],
+    queryFn: () =>
+      unwrap(api.products[':id'].channels.$get({ param: { id: productId } })),
+  })
+  const kinds = useQuery({
+    queryKey: ['channel-kinds'],
+    queryFn: () => unwrap(api['channel-kinds'].$get()),
+  })
+  const rules = useQuery({
+    queryKey: ['rules', productId],
+    queryFn: () =>
+      unwrap(api.products[':id'].rules.$get({ param: { id: productId } })),
+  })
+
+  const prompt = buildSetupPrompt({
+    origin: window.location.origin,
+    productId,
+    productName: product.data?.product.name,
+    writeKey: secret,
+    channels: channels.data?.channels ?? [],
+    channelKinds: kinds.data?.kinds ?? [],
+    rules: rules.data?.rules ?? [],
+  })
+
   return (
-    <div className="rounded-lg border border-[#1c1915] bg-white p-6">
-      <h2 className="font-medium">Your new write key</h2>
-      <p className="mt-1 text-sm text-[#3f3830]">
-        Copy it now. It will not be shown again. After this, the list keeps only
-        the last 4 characters.
-      </p>
-      <div className="mt-4 flex items-center gap-3">
+    <div className="space-y-4 rounded-lg border border-[#1c1915] bg-white p-6">
+      <div>
+        <h2 className="font-medium">
+          {autoCopied
+            ? 'Prompt copied with your new write key'
+            : 'Your new write key'}
+        </h2>
+        <p className="mt-1 text-sm text-[#3f3830]">
+          Copy it now. It will not be shown again — after this, the list keeps
+          only the last 4 characters.
+        </p>
+      </div>
+      <div className="flex items-center gap-3">
         <code className="min-w-0 flex-1 overflow-x-auto rounded-md bg-[#f3efe6] px-3 py-2 font-mono text-sm">
           {secret}
         </code>
-        <Button
-          onClick={async () => {
-            await navigator.clipboard.writeText(secret)
-            setCopied(true)
-          }}
-        >
-          {copied ? 'Copied' : 'Copy'}
-        </Button>
+        <CopyButton text={secret} label="Copy key" variant="quiet" />
       </div>
-      <p className="mt-4 text-sm text-[#3f3830]">
-        Put this value in <code className="font-mono">CATALYST_WRITE_KEY</code>{' '}
-        on your server. Never commit it, and never put it in a browser or an
-        app. Then open Events and paste the guide into your coding agent. Where
-        the guide says <code className="font-mono">YOUR_WRITE_KEY</code>, send
-        this value.
-      </p>
-      <div className="mt-4 flex gap-3">
+      <div>
+        <p className="text-sm font-medium">Paste into your coding agent</p>
+        <pre className="mt-2 max-h-80 overflow-auto whitespace-pre-wrap rounded-md bg-[#1c1915] px-4 py-3 font-mono text-xs leading-relaxed text-[#f3efe6]">
+          {prompt}
+        </pre>
+      </div>
+      <div className="flex flex-wrap gap-3">
+        <CopyButton text={prompt} label="Copy prompt" />
         <Link
           to={`/products/${productId}/events`}
-          className="rounded-md bg-[#1c1915] px-4 py-2 text-sm font-medium text-[#f3efe6] hover:bg-[#3f3830]"
+          className="rounded-md border border-[#cfc6b8] px-4 py-2 text-sm font-medium hover:bg-[#e8e1d4]"
         >
           Open Events
         </Link>
@@ -76,7 +111,7 @@ function CreateKeyForm({
   onCancel,
 }: {
   productId: string
-  onCreated: (secret: string) => void
+  onCreated: (secret: string, autoCopied: boolean) => void
   onCancel: () => void
 }) {
   const queryClient = useQueryClient()
@@ -89,7 +124,7 @@ function CreateKeyForm({
         }),
       ),
     onSuccess: async ({ secret }) => {
-      onCreated(secret)
+      onCreated(secret, false)
       await queryClient.invalidateQueries({ queryKey: keysKey(productId) })
     },
   })
@@ -105,10 +140,8 @@ function CreateKeyForm({
       <div>
         <h2 className="font-medium">New write key</h2>
         <p className="mt-1 text-sm text-[#3f3830]">
-          Your server sends this with each event, as{' '}
-          <code className="font-mono">Authorization: Bearer ck_…</code>. Name it
-          after the server that will use it, so you can tell keys apart. The
-          secret is shown once, on the next screen.
+          Name it after the server that will use it. The secret is embedded in
+          an agent prompt on the next screen and shown once.
         </p>
       </div>
       <Field
@@ -134,10 +167,55 @@ export function KeysPage() {
   const queryClient = useQueryClient()
   const [creating, setCreating] = useState(false)
   const [secret, setSecret] = useState<string | null>(null)
+  const [autoCopied, setAutoCopied] = useState(false)
   const list = useQuery({
     queryKey: keysKey(productId),
     queryFn: () =>
       unwrap(api.products[':id'].keys.$get({ param: { id: productId } })),
+  })
+  const product = useQuery({
+    queryKey: productKey(productId),
+    queryFn: () =>
+      unwrap(api.products[':id'].$get({ param: { id: productId } })),
+  })
+  const channels = useQuery({
+    queryKey: ['channels', productId],
+    queryFn: () =>
+      unwrap(api.products[':id'].channels.$get({ param: { id: productId } })),
+  })
+  const kinds = useQuery({
+    queryKey: ['channel-kinds'],
+    queryFn: () => unwrap(api['channel-kinds'].$get()),
+  })
+  const rules = useQuery({
+    queryKey: ['rules', productId],
+    queryFn: () =>
+      unwrap(api.products[':id'].rules.$get({ param: { id: productId } })),
+  })
+  const quickCreate = useMutation({
+    mutationFn: () =>
+      unwrap(
+        api.products[':id'].keys.$post({
+          param: { id: productId },
+          json: { name: nextAgentKeyName(list.data?.keys ?? []) },
+        }),
+      ),
+    onSuccess: async ({ secret: newSecret }) => {
+      const prompt = buildSetupPrompt({
+        origin: window.location.origin,
+        productId,
+        productName: product.data?.product.name,
+        writeKey: newSecret,
+        channels: channels.data?.channels ?? [],
+        channelKinds: kinds.data?.kinds ?? [],
+        rules: rules.data?.rules ?? [],
+      })
+      const copied = await copyToClipboard(prompt)
+      setCreating(false)
+      setAutoCopied(copied)
+      setSecret(newSecret)
+      await queryClient.invalidateQueries({ queryKey: keysKey(productId) })
+    },
   })
   const revoke = useMutation({
     mutationFn: (keyId: string) =>
@@ -151,10 +229,14 @@ export function KeysPage() {
   })
 
   const keys = list.data?.keys ?? []
+  const activeCount = keys.filter((key) => !key.revoked_at).length
+  const atKeyLimit = activeCount >= limits.activeWriteKeysPerProduct
   const createButton = (
     <Button
+      variant="quiet"
       onClick={() => {
         setSecret(null)
+        setAutoCopied(false)
         setCreating(true)
       }}
     >
@@ -164,31 +246,62 @@ export function KeysPage() {
 
   return (
     <section>
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="font-serif text-2xl">Keys</h2>
-        {keys.length > 0 && !creating && !secret ? createButton : null}
+        {keys.length > 0 && !creating && !secret ? (
+          <div className="flex gap-2">
+            <Button
+              disabled={atKeyLimit || quickCreate.isPending}
+              onClick={() => quickCreate.mutate()}
+            >
+              {quickCreate.isPending ? 'Creating…' : 'Create key & copy prompt'}
+            </Button>
+            {createButton}
+          </div>
+        ) : null}
       </div>
       <div className="mt-6 space-y-6">
         {list.isError ? <ErrorLine message={list.error.message} /> : null}
+        <ErrorLine message={errorFor(quickCreate.error, null)} />
         {secret ? (
           <NewKey
             productId={productId}
             secret={secret}
-            onDone={() => setSecret(null)}
+            autoCopied={autoCopied}
+            onDone={() => {
+              setSecret(null)
+              setAutoCopied(false)
+            }}
           />
         ) : creating ? (
           <CreateKeyForm
             productId={productId}
-            onCreated={(value) => {
+            onCreated={(value, copied) => {
               setCreating(false)
+              setAutoCopied(copied)
               setSecret(value)
             }}
             onCancel={() => setCreating(false)}
           />
         ) : list.data && keys.length === 0 ? (
-          <EmptyState title="No write keys yet" action={createButton}>
-            A write key is how your server sends events to this product. Create
-            one and copy the secret on the next screen. It is shown only once.
+          <EmptyState
+            title="No write keys yet"
+            action={
+              <div className="flex flex-wrap justify-center gap-3">
+                <Button
+                  disabled={quickCreate.isPending}
+                  onClick={() => quickCreate.mutate()}
+                >
+                  {quickCreate.isPending
+                    ? 'Creating…'
+                    : 'Create key & copy prompt'}
+                </Button>
+                {createButton}
+              </div>
+            }
+          >
+            Generate a key with a ready-to-paste agent prompt, or name a key for
+            a specific server. Each secret is shown only once.
           </EmptyState>
         ) : null}
         {keys.length > 0 ? (

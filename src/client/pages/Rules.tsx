@@ -2,9 +2,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import type { Field } from '../../worker/channels/types'
+import { buildRulePrompt } from '../agent-prompt'
 import { api, unwrap } from '../api'
 import { FieldInputs, readFields } from '../fields'
-import { Button, EmptyState, ErrorLine, errorFor } from '../ui'
+import { Button, CopyButton, EmptyState, ErrorLine, errorFor } from '../ui'
 import { useProductId } from './Product'
 
 /**
@@ -842,6 +843,20 @@ export function RulesPage() {
                   </span>
                 </div>
                 <div className="mt-3 flex flex-wrap gap-2">
+                  <CopyButton
+                    variant="quiet"
+                    label="Copy for agent"
+                    text={buildRulePrompt({
+                      origin: window.location.origin,
+                      productId,
+                      rule,
+                      kind: rule.channel
+                        ? kindList.find(
+                            (item) => item.kind === rule.channel?.kind,
+                          )
+                        : undefined,
+                    })}
+                  />
                   <Button variant="quiet" onClick={() => setEditing(rule)}>
                     Edit
                   </Button>

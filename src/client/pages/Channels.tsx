@@ -1,10 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import type { Field } from '../../worker/channels/types'
+import { buildChannelPrompt } from '../agent-prompt'
 import { api, unwrap } from '../api'
 import { FieldInputs, readFields } from '../fields'
 import {
   Button,
+  CopyButton,
   EmptyState,
   ErrorLine,
   errorFor,
@@ -406,6 +408,16 @@ export function ChannelsPage() {
                     </div>
                   ) : null}
                   <div className="mt-3 flex flex-wrap gap-2">
+                    <CopyButton
+                      variant="quiet"
+                      label="Copy for agent"
+                      text={buildChannelPrompt({
+                        origin: window.location.origin,
+                        productId,
+                        channel,
+                        kind,
+                      })}
+                    />
                     {kind ? (
                       <>
                         <Button

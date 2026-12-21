@@ -8,6 +8,7 @@ import { LoginPage, LoginReturnPage } from './pages/Login'
 import { ProductLayout } from './pages/Product'
 import { ProductsPage } from './pages/Products'
 import { RulesPage } from './pages/Rules'
+import { SetupPage } from './pages/Setup'
 import { UserPage } from './pages/User'
 
 export const routes: RouteObject[] = [
@@ -28,7 +29,8 @@ export const routes: RouteObject[] = [
         path: '/products/:productId',
         element: <ProductLayout />,
         children: [
-          { index: true, element: <Navigate to="keys" replace /> },
+          { index: true, element: <Navigate to="setup" replace /> },
+          { path: 'setup', element: <SetupPage /> },
           { path: 'keys', element: <KeysPage /> },
           { path: 'events', element: <EventsPage /> },
           { path: 'channels', element: <ChannelsPage /> },
