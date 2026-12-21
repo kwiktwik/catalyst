@@ -168,11 +168,16 @@ test('T7, T8: the fake kind connects and test-sends from its own fields; channel
   // T7: a send that returns channelBroken.
   await page.getByLabel('Outcome').selectOption('broken')
   await submitTest(page)
-  await expect(page.getByRole('alert')).toContainText('token revoked')
+  // The form's own result; the channel row below shows its reason as an alert too.
+  await expect(page.locator('form').getByRole('alert')).toContainText(
+    'Not sent: token revoked',
+  )
   await page.getByRole('button', { name: 'Close' }).click()
 
   await expect(page.getByText('Error', { exact: true })).toBeVisible()
-  await expect(page.getByRole('alert')).toHaveText('token revoked')
+  await expect(page.getByRole('listitem').getByRole('alert')).toHaveText(
+    'token revoked',
+  )
   const reconnect = page.getByRole('button', { name: 'Reconnect' })
   await expect(reconnect).toBeVisible()
   await page.screenshot({ path: 'test-results/channel-error.png' })
