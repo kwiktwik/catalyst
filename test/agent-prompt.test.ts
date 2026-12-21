@@ -108,6 +108,24 @@ describe('agent-prompt', () => {
     })
   })
 
+  it("puts the connected channels' recipient traits in the identify sample", () => {
+    const prompt = buildSetupPrompt({
+      origin: 'https://catalyst.example.com',
+      productId: 'prod_123',
+      channels: [
+        { id: 'ch_1', name: 'Main SMS', kind: 'sms_x', kind_label: 'SMS' },
+      ],
+      channelKinds: [{ kind: 'sms_x', label: 'SMS', recipientTrait: 'phone' }],
+    })
+    expect(prompt).toContain('"traits": { "phone": "<phone>" }')
+
+    const none = buildSetupPrompt({
+      origin: 'https://catalyst.example.com',
+      productId: 'prod_123',
+    })
+    expect(none).toContain('"traits": { "email": "<email>" }')
+  })
+
   it('builds generic channel prompts with and without recipient traits', () => {
     const withTrait = buildChannelPrompt({
       origin: 'https://catalyst.example.com',
@@ -135,6 +153,9 @@ describe('agent-prompt', () => {
       kind: { kind: 'custom', label: 'Custom', recipientTrait: null },
     })
     expect(fixed).toContain('Idempotency-Key')
+    expect(fixed).toContain('X-Catalyst-Timestamp')
+    expect(fixed).toContain('X-Catalyst-Signature: sha256=')
+    expect(fixed).toContain('timestamp + "." + raw body')
     expect(fixed).not.toContain('/v1/identify')
   })
 

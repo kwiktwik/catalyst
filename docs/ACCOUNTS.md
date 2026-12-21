@@ -4,18 +4,18 @@ A person logs in through a login provider, creates products, and creates write k
 
 ## Where the code is
 
-| Part                                                                  | File                                                                                |
-| --------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| Tables `accounts`, `identities`, `sessions`, `products`, `write_keys` | `src/worker/db/schema.ts`, `migrations/`                                            |
-| `/api/auth` routes and `AUTH_LIMITER`                                 | `src/worker/auth/routes.ts`                                                         |
-| Login providers                                                       | `src/worker/auth/providers/`                                                        |
-| Session cookie and the session check                                  | `src/worker/auth/session.ts`                                                        |
-| Write-key check of `/v1` and its cache                                | `src/worker/auth/write-keys.ts`                                                     |
-| `/api/products` and the key routes                                    | `src/worker/api/products.ts`, the ownership check `src/worker/api/own-product.ts`   |
-| Origin check, which routes need a session                             | `src/worker/app.ts`                                                                 |
-| `GET /v1/ping` (and `track`, `identify`: `docs/EVENTS.md`)            | `src/worker/ingest/index.ts`                                                        |
-| Every number (30 days, 60 s, 5 keys)                                  | `src/worker/limits.ts`                                                              |
-| Screens                                                               | `src/client/pages/` (`Login`, `Products`, `Product`, `Keys`), `src/client/auth.tsx` |
+| Part                                                                  | File                                                                                         |
+| --------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| Tables `accounts`, `identities`, `sessions`, `products`, `write_keys` | `src/worker/db/schema.ts`, `migrations/`                                                     |
+| `/api/auth` routes and `AUTH_LIMITER`                                 | `src/worker/auth/routes.ts`                                                                  |
+| Login providers                                                       | `src/worker/auth/providers/`                                                                 |
+| Session cookie and the session check                                  | `src/worker/auth/session.ts`                                                                 |
+| Write-key check of `/v1` and its cache                                | `src/worker/auth/write-keys.ts`                                                              |
+| `/api/products` and the key routes                                    | `src/worker/api/products.ts`, the ownership check `src/worker/api/own-product.ts`            |
+| Origin check, which routes need a session                             | `src/worker/app.ts`                                                                          |
+| `GET /v1/ping` (and `track`, `identify`: `docs/EVENTS.md`)            | `src/worker/ingest/index.ts`                                                                 |
+| Every number (30 days, 60 s, 5 keys)                                  | `src/worker/limits.ts`                                                                       |
+| Screens                                                               | `src/client/pages/` (`Login`, `Products`, `Product`, `Setup`, `Keys`), `src/client/auth.tsx` |
 
 ## Login providers
 

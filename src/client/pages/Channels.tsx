@@ -11,6 +11,7 @@ import {
   ErrorLine,
   errorFor,
   formValue,
+  MissingKindNote,
   Field as TextField,
 } from '../ui'
 import { useProductId } from './Product'
@@ -408,18 +409,18 @@ export function ChannelsPage() {
                     </div>
                   ) : null}
                   <div className="mt-3 flex flex-wrap gap-2">
-                    <CopyButton
-                      variant="quiet"
-                      label="Copy for agent"
-                      text={buildChannelPrompt({
-                        origin: window.location.origin,
-                        productId,
-                        channel,
-                        kind,
-                      })}
-                    />
                     {kind ? (
                       <>
+                        <CopyButton
+                          variant="quiet"
+                          label="Copy for agent"
+                          text={buildChannelPrompt({
+                            origin: window.location.origin,
+                            productId,
+                            channel,
+                            kind,
+                          })}
+                        />
                         <Button
                           variant="quiet"
                           onClick={() =>
@@ -437,7 +438,9 @@ export function ChannelsPage() {
                           Send test
                         </Button>
                       </>
-                    ) : null}
+                    ) : (
+                      <MissingKindNote loading={kinds.isPending} />
+                    )}
                     <Button
                       variant="quiet"
                       disabled={remove.isPending}

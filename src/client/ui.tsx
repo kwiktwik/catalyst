@@ -161,6 +161,17 @@ export function CopyButton({
   )
 }
 
+/** Stands in for Copy for agent while a channel's kind is unknown, so no prompt is built without it. */
+export function MissingKindNote({ loading }: { loading: boolean }) {
+  return (
+    <span className="self-center text-sm text-[#6d6458]">
+      {loading
+        ? 'Loading channel kinds…'
+        : "Copy for agent needs this channel's kind, which did not load. Reload the page."}
+    </span>
+  )
+}
+
 /** Picks a short, readable default name for a key created from the one-click agent setup flow. */
 export function nextAgentKeyName(existing: { name: string }[]): string {
   const used = new Set(existing.map((key) => key.name))

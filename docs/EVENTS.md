@@ -4,15 +4,15 @@ A customer's server sends an event with one HTTP call. Catalyst puts it on the `
 
 ## Where the code is
 
-| Part                                                           | File                                                                      |
-| -------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| Tables `events`, `event_names`, `profiles`                     | `src/worker/db/schema.ts`, `migrations/0003_events_profiles.sql`          |
-| `POST /v1/track`, `POST /v1/identify`, `INGEST_LIMITER`, 32 KB | `src/worker/ingest/index.ts`                                              |
-| The queue message and the `occurred_at` rule                   | `src/worker/pipeline/event-message.ts`                                    |
-| Trait merge (one SQL statement)                                | `src/worker/pipeline/profiles.ts`                                         |
-| The events consumer (store, then match rules: docs/RULES.md)   | `src/worker/pipeline/process-event.ts`, called from `src/worker/queue.ts` |
-| `GET /api/products/:id/events`, `event-names`, `users/:userId` | `src/worker/api/events.ts`                                                |
-| Screens                                                        | `src/client/pages/Events.tsx`, `src/client/pages/User.tsx`                |
+| Part                                                           | File                                                                                     |
+| -------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| Tables `events`, `event_names`, `profiles`                     | `src/worker/db/schema.ts`, `migrations/0003_events_profiles.sql`                         |
+| `POST /v1/track`, `POST /v1/identify`, `INGEST_LIMITER`, 32 KB | `src/worker/ingest/index.ts`                                                             |
+| The queue message and the `occurred_at` rule                   | `src/worker/pipeline/event-message.ts`                                                   |
+| Trait merge (one SQL statement)                                | `src/worker/pipeline/profiles.ts`                                                        |
+| The events consumer (store, then match rules: docs/RULES.md)   | `src/worker/pipeline/process-event.ts`, called from `src/worker/queue.ts`                |
+| `GET /api/products/:id/events`, `event-names`, `users/:userId` | `src/worker/api/events.ts`                                                               |
+| Screens                                                        | `src/client/pages/Events.tsx`, `src/client/pages/User.tsx`, `src/client/pages/Setup.tsx` |
 
 ## `POST /v1/track`
 

@@ -120,7 +120,7 @@ test('T2: a delivery waiting on a 1 hour rule reads "Scheduled for <time>" on Ac
   expect(delivery.due_at).not.toBeNull()
   const at = await shownTime(page, delivery.due_at as string)
 
-  await page.getByRole('link', { name: 'Activity' }).click()
+  await page.getByRole('link', { name: 'Activity', exact: true }).click()
   await expect(page).toHaveURL(new RegExp(`/products/${productId}/activity$`))
   const row = rowOf(page, 'u_wait')
   await expect(row.locator('td:nth-child(5)')).toHaveText('Scheduled')
@@ -150,7 +150,7 @@ test('T5: a retrying delivery shows the next time, "attempt 2 of 6" and the erro
   expect(delivery.last_error).toContain('503')
   const at = await shownTime(page, delivery.due_at as string)
 
-  await page.getByRole('link', { name: 'Activity' }).click()
+  await page.getByRole('link', { name: 'Activity', exact: true }).click()
   const row = rowOf(page, 'u_retry')
   await expect(row.locator('td:nth-child(5)')).toHaveText('Scheduled')
   const sentence = sentenceOf(row)

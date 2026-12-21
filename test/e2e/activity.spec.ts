@@ -238,7 +238,7 @@ test('T9: Activity lists deliveries newest first with a sentence for each status
   })
 
   // An empty product says what will appear.
-  await page.getByRole('link', { name: 'Activity' }).click()
+  await page.getByRole('link', { name: 'Activity', exact: true }).click()
   await expect(page).toHaveURL(new RegExp(`/products/${productId}/activity$`))
   await expect(
     page.getByRole('heading', { name: 'No messages yet' }),

@@ -41,7 +41,7 @@ const secret = 'whsec_e2e_0123456789abcdef'
 async function openChannels(page: Page): Promise<string> {
   await logIn(page)
   const productId = await createProduct(page, 'Shop')
-  await page.getByRole('link', { name: 'Channels' }).click()
+  await page.getByRole('link', { name: 'Channels', exact: true }).click()
   await expect(page).toHaveURL(new RegExp(`/products/${productId}/channels$`))
   await expect(
     page.getByRole('heading', { name: 'No channels yet' }),

@@ -24,7 +24,7 @@ test.afterAll(async () => {
 })
 
 async function openRules(page: Page, productId: string) {
-  await page.getByRole('link', { name: 'Rules' }).click()
+  await page.getByRole('link', { name: 'Rules', exact: true }).click()
   await expect(page).toHaveURL(new RegExp(`/products/${productId}/rules$`))
 }
 

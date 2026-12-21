@@ -180,6 +180,22 @@ export function buildSetupPrompt({
   rules?: PromptRule[]
 }): string {
   const kindOf = new Map(channelKinds.map((kind) => [kind.kind, kind]))
+  const traitChannels = channels
+    .map((channel) => ({
+      channel,
+      recipientTrait: kindOf.get(channel.kind)?.recipientTrait ?? null,
+    }))
+    .filter(
+      (entry): entry is { channel: PromptChannel; recipientTrait: string } =>
+        Boolean(entry.recipientTrait),
+    )
+  const sampleTraits = [
+    ...new Set(traitChannels.map((entry) => entry.recipientTrait)),
+  ]
+  // The identify sample shows the traits the connected channels need, or email when none do.
+  const identifyTraits = (sampleTraits.length > 0 ? sampleTraits : ['email'])
+    .map((trait) => `"${trait}": "<${trait}>"`)
+    .join(', ')
   const header = authHeader(writeKey)
   const productLine = productName
     ? `Product: ${productName} (${productId})`
@@ -221,19 +237,9 @@ export function buildSetupPrompt({
     'Content-Type: application/json',
     '{',
     '  "user_id": "<this app\'s user id>",',
-    '  "traits": { "email": "<email>" }',
+    `  "traits": { ${identifyTraits} }`,
     '}',
   ]
-
-  const traitChannels = channels
-    .map((channel) => ({
-      channel,
-      recipientTrait: kindOf.get(channel.kind)?.recipientTrait ?? null,
-    }))
-    .filter(
-      (entry): entry is { channel: PromptChannel; recipientTrait: string } =>
-        Boolean(entry.recipientTrait),
-    )
 
   if (traitChannels.length > 0) {
     lines.push('', 'Connected channels and required user traits:')
@@ -287,9 +293,9 @@ export function buildChannelPrompt({
   origin: string
   productId: string
   channel: PromptChannel
-  kind: PromptChannelKind | undefined
+  kind: PromptChannelKind
 }): string {
-  const recipientTrait = kind?.recipientTrait ?? null
+  const recipientTrait = kind.recipientTrait
   if (recipientTrait) {
     return [
       `Make sure this app sends the "${recipientTrait}" user trait to Catalyst so the "${channel.name}" (${channel.kind_label}) channel can reach users.`,
@@ -323,9 +329,15 @@ export function buildChannelPrompt({
     `Product: ${productId}`,
     '',
     'This channel delivers to one fixed endpoint of yours (it needs no per-user address trait).',
+    'Each delivery is a POST with these headers:',
+    'X-Catalyst-Timestamp: <unix seconds>',
+    'X-Catalyst-Signature: sha256=<hex HMAC-SHA256(secret, timestamp + "." + raw body)>',
+    'Idempotency-Key: <delivery id>',
+    '',
     'Make sure the configured endpoint:',
+    '- Reads the raw request body before parsing it, recomputes HMAC-SHA256 over X-Catalyst-Timestamp + "." + raw body with the channel secret, and compares it in constant time with the hex after "sha256=" in X-Catalyst-Signature. An HMAC over the body alone never matches.',
+    '- Refuses a timestamp more than 5 minutes from its own clock (a replayed request).',
     '- Answers 2xx quickly for both delivery calls and verification pings.',
-    '- Verifies any request signature against the raw request body using your configured secret before trusting the payload.',
     '- Deduplicates repeated deliveries using the Idempotency-Key header (or delivery_id in the JSON body).',
   ].join('\n')
 }
@@ -340,7 +352,8 @@ export function buildRulePrompt({
   origin: string
   productId: string
   rule: PromptRule
-  kind: PromptChannelKind | undefined
+  /** The kind of the rule's channel; null only when the rule's channel was removed. */
+  kind: PromptChannelKind | null
 }): string {
   const req = extractRuleRequirements(rule)
   const recipientTrait = kind?.recipientTrait ?? null
