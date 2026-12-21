@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
+import { Link } from 'react-router'
 import { api, unwrap } from '../api'
 import {
   Button,
@@ -17,13 +18,22 @@ function keysKey(id: string) {
 }
 
 /** The new key, shown once. It lives only in this screen's state. */
-function NewKey({ secret, onDone }: { secret: string; onDone: () => void }) {
+function NewKey({
+  productId,
+  secret,
+  onDone,
+}: {
+  productId: string
+  secret: string
+  onDone: () => void
+}) {
   const [copied, setCopied] = useState(false)
   return (
     <div className="rounded-lg border border-[#1c1915] bg-white p-6">
       <h2 className="font-medium">Your new write key</h2>
       <p className="mt-1 text-sm text-[#3f3830]">
-        Copy it now and keep it on your server. It will not be shown again.
+        Copy it now. It will not be shown again. After this, the list keeps only
+        the last 4 characters.
       </p>
       <div className="mt-4 flex items-center gap-3">
         <code className="min-w-0 flex-1 overflow-x-auto rounded-md bg-[#f3efe6] px-3 py-2 font-mono text-sm">
@@ -38,7 +48,20 @@ function NewKey({ secret, onDone }: { secret: string; onDone: () => void }) {
           {copied ? 'Copied' : 'Copy'}
         </Button>
       </div>
-      <div className="mt-4">
+      <p className="mt-4 text-sm text-[#3f3830]">
+        Put this value in <code className="font-mono">CATALYST_WRITE_KEY</code>{' '}
+        on your server. Never commit it, and never put it in a browser or an
+        app. Then open Events and paste the guide into your coding agent. Where
+        the guide says <code className="font-mono">YOUR_WRITE_KEY</code>, send
+        this value.
+      </p>
+      <div className="mt-4 flex gap-3">
+        <Link
+          to={`/products/${productId}/events`}
+          className="rounded-md bg-[#1c1915] px-4 py-2 text-sm font-medium text-[#f3efe6] hover:bg-[#3f3830]"
+        >
+          Open Events
+        </Link>
         <Button variant="quiet" onClick={onDone}>
           Done
         </Button>
@@ -79,6 +102,15 @@ function CreateKeyForm({
         create.mutate(formValue(event.currentTarget, 'name'))
       }}
     >
+      <div>
+        <h2 className="font-medium">New write key</h2>
+        <p className="mt-1 text-sm text-[#3f3830]">
+          Your server sends this with each event, as{' '}
+          <code className="font-mono">Authorization: Bearer ck_…</code>. Name it
+          after the server that will use it, so you can tell keys apart. The
+          secret is shown once, on the next screen.
+        </p>
+      </div>
       <Field
         label="Key name"
         name="name"
@@ -139,7 +171,11 @@ export function KeysPage() {
       <div className="mt-6 space-y-6">
         {list.isError ? <ErrorLine message={list.error.message} /> : null}
         {secret ? (
-          <NewKey secret={secret} onDone={() => setSecret(null)} />
+          <NewKey
+            productId={productId}
+            secret={secret}
+            onDone={() => setSecret(null)}
+          />
         ) : creating ? (
           <CreateKeyForm
             productId={productId}
@@ -151,11 +187,8 @@ export function KeysPage() {
           />
         ) : list.data && keys.length === 0 ? (
           <EmptyState title="No write keys yet" action={createButton}>
-            A write key lets your server send events to this product with{' '}
-            <code className="font-mono text-sm">
-              Authorization: Bearer ck_…
-            </code>
-            . Keep it on your server, never in a browser or an app.
+            A write key is how your server sends events to this product. Create
+            one and copy the secret on the next screen. It is shown only once.
           </EmptyState>
         ) : null}
         {keys.length > 0 ? (

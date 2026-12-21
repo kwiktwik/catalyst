@@ -22,7 +22,11 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it('T11: 200 deliveries that became due while ticks were stopped for a day are each sent once after ticks resume, oldest first', async () => {
+// 200 tracks and 200 sends. A quiet runner finishes in about 2s. A busy one
+// exceeds the default 5s limit.
+it('T11: 200 deliveries that became due while ticks were stopped for a day are each sent once after ticks resume, oldest first', {
+  timeout: 30_000,
+}, async () => {
   const setup = await newWebhookSetup()
   await createRuleOk(setup, {
     event_name: 'cart_abandoned',
