@@ -1,6 +1,6 @@
 import { env } from 'cloudflare:test'
 import { afterEach, expect, it, vi } from 'vitest'
-import { call, createProduct, signup } from './api'
+import { call, createProduct, login } from './api'
 import { channelsPath, connectWebhookOk, secret } from './channels'
 import { receiverUrl, startReceiver } from './receiver'
 
@@ -13,7 +13,7 @@ const otherKey = btoa('1'.repeat(32))
 
 it('T10: with a changed ENCRYPTION_KEY the list still answers 200 and a test send fails with a clear reason, no secret', async () => {
   const receiver = startReceiver(200)
-  const { session } = await signup()
+  const { session } = await login()
   const productId = await createProduct(session)
   const channel = await connectWebhookOk(session, productId)
   receiver.received.length = 0

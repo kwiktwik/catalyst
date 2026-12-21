@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { call, createProduct, signup } from './api'
+import { call, createProduct, login } from './api'
 import { channelsPath, connectWebhookOk, secret } from './channels'
 import { type Reply, startReceiver } from './receiver'
 
@@ -53,7 +53,7 @@ async function expectedSignature(
 
 it('T4: a test send delivers one signed POST that verifies as docs/CHANNELS.md says', async () => {
   const receiver = startReceiver(200)
-  const { session } = await signup()
+  const { session } = await login()
   const productId = await createProduct(session)
   const channel = await connectWebhookOk(session, productId)
   receiver.received.length = 0 // forget the connect ping
@@ -122,7 +122,7 @@ it.each(cases)(
   { timeout: 20_000 },
   async ({ reply, ok, retryable, code }) => {
     const receiver = startReceiver(200)
-    const { session } = await signup()
+    const { session } = await login()
     const productId = await createProduct(session)
     const channel = await connectWebhookOk(session, productId)
     receiver.received.length = 0

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { call, createProduct, signup } from './api'
+import { call, createProduct, login } from './api'
 import { drain, eventRows, identify, newIngest, track } from './ingest'
 
 it("events of product A never appear in product B: B's events API for A's product is 404 and B's own list stays empty", async () => {
@@ -9,7 +9,7 @@ it("events of product A never appear in product B: B's events API for A's produc
   await drain(a)
   expect(await eventRows(a.productId)).toHaveLength(1)
 
-  const b = await signup()
+  const b = await login()
   const bProduct = await createProduct(b.session, 'B shop')
 
   for (const path of [

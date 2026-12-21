@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { createServer, type IncomingMessage, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import type { Page } from '@playwright/test'
-import { createProduct, expect, signUp } from './helpers'
+import { createProduct, expect, logIn } from './helpers'
 
 /**
  * Shared by `rules.spec.ts` and `activity.spec.ts`. Both run on the dev
@@ -65,7 +65,7 @@ export async function productWithWebhook(
   receiverUrl: string,
   channelName = 'Orders hook',
 ): Promise<Product> {
-  await signUp(page)
+  await logIn(page)
   const productId = await createProduct(page, 'Demo shop')
   const connected = await api<{ channel: { id: string } }>(
     page,

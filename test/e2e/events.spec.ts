@@ -1,11 +1,11 @@
 import { execFileSync } from 'node:child_process'
-import { createProduct, expect, signUp, test } from './helpers'
+import { createProduct, expect, logIn, test } from './helpers'
 import { createWriteKey, eventRows } from './ingest'
 
 test('R1: the curl on the empty Events screen, with a real key, answers 202 and the event shows after Refresh within 10 seconds', async ({
   page,
 }) => {
-  await signUp(page)
+  await logIn(page)
   const productId = await createProduct(page, 'Shop')
   const key = await createWriteKey(page, productId)
 

@@ -1,4 +1,4 @@
-import { createProduct, expect, signUp, test } from './helpers'
+import { createProduct, expect, logIn, test } from './helpers'
 import {
   createWriteKey,
   eventRows,
@@ -11,7 +11,7 @@ test('R6: with 120 events the screen shows 50, Older shows 100, and each filter 
   page,
 }) => {
   test.setTimeout(90_000)
-  await signUp(page)
+  await logIn(page)
   const productId = await createProduct(page, 'Busy shop')
   const key = await createWriteKey(page, productId)
 
@@ -74,7 +74,7 @@ test('R6: with 120 events the screen shows 50, Older shows 100, and each filter 
 test("R6: a product with no events shows the curl with the page's own host", async ({
   page,
 }) => {
-  await signUp(page)
+  await logIn(page)
   const productId = await createProduct(page, 'Quiet shop')
   await page.goto(`/products/${productId}/events`)
   await expect(

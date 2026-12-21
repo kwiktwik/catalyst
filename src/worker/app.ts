@@ -105,12 +105,12 @@ const sameOrigin = createMiddleware<AppEnv>(async (c, next) => {
   )
 })
 
-/** `/api`: the dashboard, with the session cookie. Only signup and login go without a session. */
+/** `/api`: the dashboard, with the session cookie. Only the login routes go without a session. */
 const api = new Hono<AppEnv>()
   .use(sameOrigin)
   .use(async (c, next) => {
     const path = c.req.path
-    if (path === '/api/auth/signup' || path === '/api/auth/login') {
+    if (path === '/api/auth/providers' || path.startsWith('/api/auth/login/')) {
       return next()
     }
     return requireSession(c, next)

@@ -6,6 +6,10 @@ declare namespace Cloudflare {
     AUTH_LIMITER: RateLimit
     INGEST_LIMITER: RateLimit
     ALLOW_SIGNUP: string
+    /** Comma-separated login provider ids (src/worker/auth/providers). */
+    LOGIN_PROVIDERS: string
+    /** KwikTwik common auth, entrypoint CatalystAuth. Absent on a Catalyst without it. */
+    AUTH?: Fetcher
     PUBLIC_URL: string
     EVENT_RETENTION_DAYS: string
     DELIVERY_RETENTION_DAYS: string

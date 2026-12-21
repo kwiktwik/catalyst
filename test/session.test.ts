@@ -1,12 +1,11 @@
 import { expect, it } from 'vitest'
 import { app } from '../src/worker/app'
-import { call, createProduct, signup } from './api'
+import { call, createProduct, login } from './api'
 
 /** Routes that answer without a session (docs/ACCOUNTS.md). */
 const open = new Set([
-  'GET /api/auth/signup',
-  'POST /api/auth/signup',
-  'POST /api/auth/login',
+  'GET /api/auth/providers',
+  'POST /api/auth/login/:provider',
 ])
 
 /** Every `/api` route the app registers, read from the Hono app itself. */
@@ -46,7 +45,7 @@ it('R9: the route list covers products and keys', () => {
   )
 })
 
-it('R9: every /api route but signup and login answers 401 without a cookie', async () => {
+it('R9: every /api route but the login routes answers 401 without a cookie', async () => {
   const routes = apiRoutes()
   expect(routes.length).toBeGreaterThan(0)
   for (const route of routes) {
@@ -61,7 +60,7 @@ it('R9: every /api route but signup and login answers 401 without a cookie', asy
 })
 
 it('R9: after Log out the old cookie answers 401', async () => {
-  const { session } = await signup()
+  const { session } = await login()
   const productId = await createProduct(session)
   expect((await call('GET', '/api/auth/me', { session })).status).toBe(200)
 

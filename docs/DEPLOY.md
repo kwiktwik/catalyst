@@ -31,7 +31,7 @@ pnpm dev
 
 `.dev.vars.example` holds a local `ENCRYPTION_KEY` (32 bytes, base64). It is not the production key. Local state is in `.wrangler/state`.
 
-Open the printed URL. The app opens on the Log in screen; Sign up makes a local account. `GET /health` answers `200` with `"d1": true`.
+Open the printed URL. The app opens on the Log in screen; with `LOGIN_PROVIDERS=dev` from `.dev.vars`, typing any email logs in and the first login makes a local account. `GET /health` answers `200` with `"d1": true`.
 
 Cron does not fire by itself locally. Fire the minute cron once:
 
@@ -57,7 +57,7 @@ Run bootstrap again. It changes nothing, prints `Nothing to change.`, and exits 
 
 **Keep a copy of `ENCRYPTION_KEY` in the team's password manager.** The script prints it once and does not rotate it. Losing it makes every stored channel credential unreadable.
 
-`pnpm run deploy` is `vite build`, then `wrangler deploy`. When `PUBLIC_URL` in `wrangler.jsonc` is empty, the script sets it to the `workers.dev` host from the deploy output and deploys once more. Commit that `PUBLIC_URL` so later deploys keep it.
+`pnpm run deploy` is `vite build`, then `wrangler deploy`. When `PUBLIC_URL` in `wrangler.jsonc` is empty, the script sets it to the `workers.dev` host from the deploy output and deploys once more. Commit that `PUBLIC_URL` so later deploys keep it. This deployment serves `catalyst.kwiktwik.com` (the custom-domain `routes` entry in `wrangler.jsonc`), and `PUBLIC_URL` is that host. Your own deployment can drop the `routes` entry or use its own domain, and set `PUBLIC_URL` to match. The `kwiktwik` login provider needs the `thecurio-auth` Worker to have the `CatalystAuth` entrypoint, deployed before Catalyst. Another deployment drops the `services` entry and picks its own `LOGIN_PROVIDERS`.
 
 The production `/health` body is `{ ok, sha, d1, cron_age_seconds, queue_events_age_seconds, queue_sends_age_seconds, oldest_overdue_seconds }`. `sha` is the git commit that was built. An age is `null` until the first write, then the whole number of seconds since that write. From two minutes after deploy, the cron age and both queue ages stay under 120 seconds. `oldest_overdue_seconds` is the age of the oldest `scheduled` delivery whose `due_at` has passed, `0` when there is none: under a minute while the cron runs, growing when it stops (docs/RULES.md). D1 not answering is `503` with `ok` and `d1` false.
 

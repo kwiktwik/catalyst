@@ -1,9 +1,9 @@
-import { createProduct, expect, signUp, test } from './helpers'
+import { createProduct, expect, logIn, test } from './helpers'
 
 test('R4: the new key is shown once; after a reload only its last 4 are on the page', async ({
   page,
 }) => {
-  await signUp(page)
+  await logIn(page)
   await createProduct(page, 'Shop')
   await expect(
     page.getByRole('heading', { name: 'No write keys yet' }),

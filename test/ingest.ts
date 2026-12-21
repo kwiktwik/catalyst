@@ -4,7 +4,7 @@ import {
   env,
   getQueueResult,
 } from 'cloudflare:test'
-import { call, createKeyOk, createProduct, signup } from './api'
+import { call, createKeyOk, createProduct, login } from './api'
 import worker from './worker-entry'
 
 /**
@@ -40,7 +40,7 @@ export type Ingest = {
 
 /** A new account with one product, one live write key and a recording queue. */
 export async function newIngest(): Promise<Ingest> {
-  const { session } = await signup()
+  const { session } = await login()
   const productId = await createProduct(session)
   const key = await createKeyOk(session, productId)
   const queue = new RecordingQueue()

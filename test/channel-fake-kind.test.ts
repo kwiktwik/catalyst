@@ -1,5 +1,5 @@
 import { beforeEach, expect, it } from 'vitest'
-import { call, createProduct, signup } from './api'
+import { call, createProduct, login } from './api'
 import { type ChannelJson, channelRows, channelsPath } from './channels'
 import { fakeCalls, fakeChannel } from './fixtures/fake-channel'
 
@@ -39,7 +39,7 @@ async function sendTest(
 }
 
 it('T8: a kind added in one file and one line is listed, connected and test-sent through its own verify and send', async () => {
-  const { session } = await signup()
+  const { session } = await login()
   const kinds = await call('GET', '/api/channel-kinds', { session })
   expect(kinds.status).toBe(200)
   const { kinds: list } = (await kinds.json()) as {
@@ -100,7 +100,7 @@ it('T8: a kind added in one file and one line is listed, connected and test-sent
 })
 
 it('T7: a send that returns channelBroken puts the channel in error with the reason; a successful verify returns it to ok', async () => {
-  const { session } = await signup()
+  const { session } = await login()
   const productId = await createProduct(session)
   const connected = await connectFake(session, productId)
   const { channel } = (await connected.json()) as { channel: ChannelJson }
@@ -138,7 +138,7 @@ it('T7: a send that returns channelBroken puts the channel in error with the rea
 })
 
 it('T9: a kind whose verify says "token expired" cannot be connected and saves no row', async () => {
-  const { session } = await signup()
+  const { session } = await login()
   const productId = await createProduct(session)
   const response = await connectFake(session, productId, {
     account: 'Acme',

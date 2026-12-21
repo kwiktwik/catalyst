@@ -54,10 +54,22 @@
     }
   ],
   "secrets": { "required": ["ENCRYPTION_KEY"] },
+  // KwikTwik common auth (thecurio-auth in kwiktwik/thecurious, app `catalyst`), for the
+  // `kwiktwik` login provider. A Catalyst without it drops this binding and that provider.
+  "services": [
+    {
+      "binding": "AUTH",
+      "service": "thecurio-auth",
+      "entrypoint": "CatalystAuth"
+    }
+  ],
+  "routes": [{ "pattern": "catalyst.kwiktwik.com", "custom_domain": true }],
   "vars": {
     "ALLOW_SIGNUP": "true",
-    // Filled with the workers.dev host when the Worker is deployed.
-    "PUBLIC_URL": "https://catalyst.kwiktwik-ai.workers.dev",
+    // Login providers, comma separated (src/worker/auth/providers, docs/ACCOUNTS.md).
+    // .dev.vars sets "dev" for local work.
+    "LOGIN_PROVIDERS": "kwiktwik",
+    "PUBLIC_URL": "https://catalyst.kwiktwik.com",
     "EVENT_RETENTION_DAYS": "90",
     "DELIVERY_RETENTION_DAYS": "180"
   },

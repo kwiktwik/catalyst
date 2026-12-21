@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { createProduct, signup } from './api'
+import { createProduct, login } from './api'
 import {
   type ChannelJson,
   channelRows,
@@ -15,7 +15,7 @@ afterEach(() => {
 
 it('T2: a webhook whose URL answers 2xx to the signed ping is saved with status ok', async () => {
   const receiver = startReceiver(204)
-  const { session } = await signup()
+  const { session } = await login()
   const productId = await createProduct(session)
 
   const response = await connectWebhook(session, productId)
@@ -93,7 +93,7 @@ it.each(refusals)(
   { timeout: 20_000 },
   async ({ url, reply, says, pinged }) => {
     const receiver = startReceiver(reply)
-    const { session } = await signup()
+    const { session } = await login()
     const productId = await createProduct(session)
 
     const response = await connectWebhook(session, productId, { url, secret })

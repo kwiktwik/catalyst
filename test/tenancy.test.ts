@@ -1,9 +1,9 @@
 import { expect, it } from 'vitest'
-import { call, createKeyOk, createProduct, signup } from './api'
+import { call, createKeyOk, createProduct, login } from './api'
 
 it('R3: account B gets 404 on everything under account A product, and an empty list', async () => {
-  const a = await signup()
-  const b = await signup()
+  const a = await login()
+  const b = await login()
   const productId = await createProduct(a.session, 'A shop')
   const key = await createKeyOk(a.session, productId)
 

@@ -145,6 +145,7 @@ it('declares the Worker, D1, queues, crons, rate limiters, secret and vars', () 
   expect(config.secrets.required).toEqual(['ENCRYPTION_KEY'])
   expect(config.vars).toMatchObject({
     ALLOW_SIGNUP: 'true',
+    LOGIN_PROVIDERS: 'kwiktwik',
     EVENT_RETENTION_DAYS: '90',
     DELIVERY_RETENTION_DAYS: '180',
   })

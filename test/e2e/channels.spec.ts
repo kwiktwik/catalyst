@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import type { Page } from '@playwright/test'
-import { createProduct, expect, signUp, test } from './helpers'
+import { createProduct, expect, logIn, test } from './helpers'
 
 /**
  * The Channels screen against a local receiver this spec starts. The Worker
@@ -39,7 +39,7 @@ test.afterAll(async () => {
 const secret = 'whsec_e2e_0123456789abcdef'
 
 async function openChannels(page: Page): Promise<string> {
-  await signUp(page)
+  await logIn(page)
   const productId = await createProduct(page, 'Shop')
   await page.getByRole('link', { name: 'Channels' }).click()
   await expect(page).toHaveURL(new RegExp(`/products/${productId}/channels$`))

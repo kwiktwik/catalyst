@@ -1,17 +1,16 @@
 import {
   countAccounts,
   expect,
-  fillAuthForm,
+  fillLogin,
+  logIn,
   newEmail,
-  password,
-  signUp,
   test,
 } from './helpers'
 
-test('R1: sign up lands on an empty Products screen with one Create product button', async ({
+test('R1: the first login lands on an empty Products screen with one Create product button', async ({
   page,
 }) => {
-  const email = await signUp(page)
+  const email = await logIn(page)
   await expect(page).toHaveURL(/\/products$/)
   await expect(
     page.getByRole('heading', { name: 'No products yet' }),
@@ -26,57 +25,22 @@ test('R1: sign up lands on an empty Products screen with one Create product butt
   expect(countAccounts(email)).toBe(1)
 })
 
-test('R1: a 9-character password shows its sentence under Password and creates no account', async ({
-  page,
-}) => {
-  const email = newEmail()
-  await page.goto('/signup')
-  await fillAuthForm(page, email, '123456789', 'Create account')
-  await expect(page.locator('#field-password-error')).toHaveText(
-    'Use a password of at least 10 characters.',
-  )
-  await expect(page.locator('#field-email-error')).toHaveText('')
-  await expect(
-    page.getByRole('heading', { name: 'Sign up', exact: true }),
-  ).toBeVisible()
-  expect(countAccounts(email)).toBe(0)
-})
-
 test('R1: not-an-email shows its sentence under Email and creates no account', async ({
   page,
 }) => {
-  await page.goto('/signup')
-  await fillAuthForm(page, 'not-an-email', password, 'Create account')
+  await page.goto('/login')
+  await fillLogin(page, 'not-an-email')
   await expect(page.locator('#field-email-error')).toHaveText(
     'Enter a valid email address.',
   )
   await expect(
-    page.getByRole('heading', { name: 'Sign up', exact: true }),
+    page.getByRole('heading', { name: 'Log in', exact: true }),
   ).toBeVisible()
   expect(countAccounts('not-an-email')).toBe(0)
 })
 
-test('R1: a second sign-up with the same email shows its sentence under Email and creates no account', async ({
-  page,
-}) => {
-  const email = await signUp(page)
-  await page.getByRole('button', { name: 'Log out' }).click()
-  await expect(
-    page.getByRole('heading', { name: 'Log in', exact: true }),
-  ).toBeVisible()
-
+test('R1: /signup opens Log in', async ({ page }) => {
   await page.goto('/signup')
-  await fillAuthForm(
-    page,
-    email.toUpperCase(),
-    'another good password',
-    'Create account',
-  )
-  await expect(page.locator('#field-email-error')).toHaveText(
-    'An account with this email already exists. Log in instead.',
-  )
-  await expect(
-    page.getByRole('heading', { name: 'Sign up', exact: true }),
-  ).toBeVisible()
-  expect(countAccounts(email)).toBe(1)
+  await expect(page).toHaveURL(/\/login$/)
+  expect(countAccounts(newEmail())).toBe(0)
 })

@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { call, createProduct, signup } from './api'
+import { call, createProduct, login } from './api'
 import {
   channelRows,
   channelsPath,
@@ -16,7 +16,7 @@ afterEach(() => {
 
 it('T6: a channel can be renamed, edited and removed; a removed one leaves the list', async () => {
   const receiver = startReceiver(200)
-  const { session } = await signup()
+  const { session } = await login()
   const productId = await createProduct(session)
   const channel = await connectWebhookOk(session, productId)
   receiver.received.length = 0
@@ -68,7 +68,7 @@ it('T6: a channel can be renamed, edited and removed; a removed one leaves the l
 
 it('T6: the 21st channel on one product is refused with a sentence', async () => {
   const receiver = startReceiver(200)
-  const { session } = await signup()
+  const { session } = await login()
   const productId = await createProduct(session)
   for (let i = 0; i < 20; i++) {
     await connectWebhookOk(session, productId)
@@ -95,8 +95,8 @@ it('T6: the 21st channel on one product is refused with a sentence', async () =>
 
 it("T6: account B gets 404 on every route of account A's channel", async () => {
   startReceiver(200)
-  const a = await signup()
-  const b = await signup()
+  const a = await login()
+  const b = await login()
   const productId = await createProduct(a.session, 'A shop')
   const channel = await connectWebhookOk(a.session, productId)
   // B's own product does not open A's channel either.

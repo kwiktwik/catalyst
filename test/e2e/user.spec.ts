@@ -1,10 +1,10 @@
-import { createProduct, expect, signUp, test } from './helpers'
+import { createProduct, expect, logIn, test } from './helpers'
 import { createWriteKey, eventRows, sendEvents, waitForStored } from './ingest'
 
 test('R7: clicking a user id opens that user with traits and events', async ({
   page,
 }) => {
-  await signUp(page)
+  await logIn(page)
   const productId = await createProduct(page, 'Shop')
   const key = await createWriteKey(page, productId)
 
@@ -40,7 +40,7 @@ test('R7: clicking a user id opens that user with traits and events', async ({
 test('R7: an unknown user id shows the empty state, not an error', async ({
   page,
 }) => {
-  await signUp(page)
+  await logIn(page)
   const productId = await createProduct(page, 'Shop')
   await page.goto(`/products/${productId}/users/nobody_here`)
   await expect(

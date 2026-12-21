@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:test'
 import { afterEach, expect, it, vi } from 'vitest'
 import { decryptString } from '../src/worker/crypto'
-import { call, createProduct, signup } from './api'
+import { call, createProduct, login } from './api'
 import {
   type ChannelJson,
   channelRows,
@@ -24,7 +24,7 @@ async function storedConfig(productId: string, channelId: string) {
 
 it('T3: the secret is stored only encrypted, no channels response contains it, and an empty secret on edit keeps it', async () => {
   startReceiver(200)
-  const { session } = await signup()
+  const { session } = await login()
   const productId = await createProduct(session)
 
   // Every response of the channels routes, read as text.

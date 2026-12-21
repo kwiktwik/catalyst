@@ -3,6 +3,7 @@ import {
   env,
   waitOnExecutionContext,
 } from 'cloudflare:test'
+import { testLoginCode } from './fake-auth'
 import worker from './worker-entry'
 
 export const origin = 'https://catalyst.test'
@@ -27,6 +28,8 @@ type CallOptions = {
   headers?: Record<string, string>
   ip?: string
   env?: Cloudflare.Env
+  /** Where the request goes. Default `origin`. */
+  host?: string
 }
 
 /** One request through the Worker's own `fetch`, as the browser or a customer's server sends it. */
@@ -35,8 +38,9 @@ export async function call(
   path: string,
   options: CallOptions = {},
 ): Promise<Response> {
+  const base = options.host ?? origin
   const headers = new Headers(options.headers)
-  if (!headers.has('origin') && method !== 'GET') headers.set('origin', origin)
+  if (!headers.has('origin') && method !== 'GET') headers.set('origin', base)
   headers.set('cf-connecting-ip', options.ip ?? newIp())
   if (options.session) {
     headers.set('cookie', `catalyst_session=${options.session}`)
@@ -48,7 +52,7 @@ export async function call(
   }
   const ctx = createExecutionContext()
   const response = await worker.fetch(
-    new Request(`${origin}${path}`, { method, headers, body }),
+    new Request(`${base}${path}`, { method, headers, body }),
     options.env ?? env,
     ctx,
   )
@@ -65,21 +69,24 @@ export function sessionFrom(response: Response): string | null {
   return null
 }
 
-export type Account = { email: string; password: string; session: string }
+export type Account = { email: string; session: string }
 
-export async function signup(
-  email = newEmail(),
-  password = 'correct horse battery',
-): Promise<Account> {
-  const response = await call('POST', '/api/auth/signup', {
-    body: { email, password },
+/** Logs in through the `kwiktwik` provider (the fake common auth). The first login makes the account. */
+export function loginWith(code: string, options: CallOptions = {}) {
+  return call('POST', '/api/auth/login/kwiktwik', {
+    ...options,
+    body: { params: { thecurio_code: code } },
   })
-  if (response.status !== 201) {
-    throw new Error(`signup answered ${response.status}`)
+}
+
+export async function login(email = newEmail()): Promise<Account> {
+  const response = await loginWith(testLoginCode(email))
+  if (response.status !== 200) {
+    throw new Error(`login answered ${response.status}`)
   }
   const session = sessionFrom(response)
-  if (!session) throw new Error('signup set no session cookie')
-  return { email, password, session }
+  if (!session) throw new Error('login set no session cookie')
+  return { email, session }
 }
 
 export async function createProduct(

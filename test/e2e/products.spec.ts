@@ -1,9 +1,9 @@
-import { createProduct, expect, signUp, test } from './helpers'
+import { createProduct, expect, logIn, test } from './helpers'
 
 test('R3: create a product, rename it, and see the new name in the list', async ({
   page,
 }) => {
-  await signUp(page)
+  await logIn(page)
   const id = await createProduct(page, 'Blue kettle shop')
   await expect(
     page.getByRole('heading', { name: 'Blue kettle shop' }),

@@ -4,11 +4,10 @@ import { ActivityPage } from './pages/Activity'
 import { ChannelsPage } from './pages/Channels'
 import { EventsPage } from './pages/Events'
 import { KeysPage } from './pages/Keys'
-import { LoginPage } from './pages/Login'
+import { LoginPage, LoginReturnPage } from './pages/Login'
 import { ProductLayout } from './pages/Product'
 import { ProductsPage } from './pages/Products'
 import { RulesPage } from './pages/Rules'
-import { SignupPage } from './pages/Signup'
 import { UserPage } from './pages/User'
 
 export const routes: RouteObject[] = [
@@ -16,7 +15,8 @@ export const routes: RouteObject[] = [
     element: <GuestOnly />,
     children: [
       { path: '/login', element: <LoginPage /> },
-      { path: '/signup', element: <SignupPage /> },
+      { path: '/login/return/:provider', element: <LoginReturnPage /> },
+      { path: '/signup', element: <Navigate to="/login" replace /> },
     ],
   },
   {

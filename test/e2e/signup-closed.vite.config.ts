@@ -16,7 +16,7 @@ export default defineConfig({
       viteEnvironment: { name: 'worker' },
       persistState: false,
       inspectorPort: false,
-      config: { vars: { ALLOW_SIGNUP: 'false' } },
+      config: { vars: { ALLOW_SIGNUP: 'false', LOGIN_PROVIDERS: 'dev' } },
     }),
   ],
   define: {
