@@ -8,6 +8,7 @@ import {
   getChannel,
   listChannels,
   type SendResult,
+  type TemplateListProblem,
 } from '../channels'
 import { decryptString, encryptString } from '../crypto'
 import { getDb } from '../db/client'
@@ -33,6 +34,8 @@ function kindJson(adapter: ChannelAdapter) {
     recipientTrait: adapter.recipientTrait,
     configFields: adapter.configFields,
     messageFields: adapter.messageFields,
+    // Only on kinds that have them, so the screens know what to offer.
+    ...(adapter.listTemplates ? { templates: true } : {}),
   }
 }
 
@@ -93,7 +96,7 @@ async function openConfig(
 }
 
 /** For lists: a value that no longer opens (a lost `ENCRYPTION_KEY`) shows no hint instead of failing the list. */
-async function openConfigOrNull(
+export async function openConfigOrNull(
   c: Context<AppEnv>,
   row: ChannelRow,
 ): Promise<Config | null> {
@@ -118,6 +121,7 @@ function isEmpty(value: unknown): boolean {
 /**
  * Checks values against an adapter's declared fields and keeps only those keys.
  * With `stored`, an empty `secret` field keeps the stored value.
+ * A templated list is read by position, so a blank inside it stays.
  */
 export function checkFields(
   fields: Field[],
@@ -148,7 +152,9 @@ export function checkFields(
           message: `${field.label} must be a list of text values.`,
         }
       }
-      const list = items.map((item) => item.trim()).filter(Boolean)
+      const trimmed = items.map((item) => item.trim())
+      const list = field.templated ? trimmed : trimmed.filter(Boolean)
+      while (list.at(-1) === '') list.pop()
       if (list.length > limits.channelListItems) {
         return {
           ok: false,
@@ -228,6 +234,13 @@ function kindUnavailable(c: Context<AppEnv>) {
 /** The stored config no longer opens: `ENCRYPTION_KEY` changed or was lost. Only typing every field again helps. */
 const configUnreadableMessage =
   "This channel's saved credentials can no longer be read: ENCRYPTION_KEY changed. Reconnect it and enter every field again, secrets included."
+
+export const configUnreadableProblem: TemplateListProblem = {
+  title: "This channel's saved credentials can no longer be read.",
+  next: ['Edit the channel and enter every field again, secrets included.'],
+  action: 'edit_channel',
+  detail: null,
+}
 
 const channelLimitMessage = `A product can have ${limits.channelsPerProduct} channels. Remove one before you connect another.`
 
@@ -447,6 +460,38 @@ export const channelRoutes = new Hono<AppEnv>()
       .set({ deletedAt: now, updatedAt: now })
       .where(eq(channels.id, row.id))
     return c.json({ ok: true })
+  })
+  /**
+   * The provider's templates, read now. When they cannot be read the list is
+   * empty and `problem` says why and what to do, which the screens show as it is.
+   */
+  .get('/channels/:channelId/templates', ownProduct, async (c) => {
+    const row = await findChannel(c, c.req.param('channelId'))
+    if (!row) return channelNotFound(c)
+    const adapter = getChannel(row.kind)
+    if (!adapter) return kindUnavailable(c)
+    if (!adapter.listTemplates) {
+      return apiError(c, 404, 'not_found', 'This channel has no templates.')
+    }
+    const config = await openConfigOrNull(c, row)
+    const list = config
+      ? await adapter.listTemplates(config)
+      : { ok: false as const, problem: configUnreadableProblem }
+    return c.json(
+      list.ok
+        ? {
+            templates: list.templates,
+            truncated: list.truncated,
+            manage_url: list.manageUrl,
+            problem: null,
+          }
+        : {
+            templates: [],
+            truncated: false,
+            manage_url: null,
+            problem: list.problem,
+          },
+    )
   })
   /**
    * Calls the adapter's `send` once with a sample event and user, and records

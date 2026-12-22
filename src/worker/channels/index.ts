@@ -18,4 +18,13 @@ export {
   messagesName,
   registerChannel,
 } from './registry'
-export type { ChannelAdapter, EventRow, Field, SendResult } from './types'
+export type {
+  ChannelAdapter,
+  ChannelTemplate,
+  EventRow,
+  Field,
+  SendResult,
+  TemplateInput,
+  TemplateList,
+  TemplateListProblem,
+} from './types'

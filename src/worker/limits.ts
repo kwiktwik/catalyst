@@ -16,6 +16,9 @@ export const limits = {
   channelFieldChars: 4000,
   /** Values in one `list` field. */
   channelListItems: 50,
+  /** One page of a provider's list (templates, an account's numbers), and the pages read before it is cut. */
+  templatesPerPage: 100,
+  templatePages: 10,
   rulesPerProduct: 100,
   ruleName: { min: 1, max: 100 },
   conditionsPerRule: 10,

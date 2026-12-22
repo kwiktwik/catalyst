@@ -1,9 +1,21 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { useSearchParams } from 'react-router'
 import type { Field } from '../../worker/channels/types'
 import { buildChannelPrompt } from '../agent-prompt'
 import { api, unwrap } from '../api'
-import { FieldInputs, readFields } from '../fields'
+import { FieldInputs, inputLook, readFields } from '../fields'
+import {
+  type Message,
+  MessageEditor,
+  messageProblem,
+  NoTemplatesNudge,
+  readMessage,
+  TemplateNudge,
+  TemplatePreview,
+  TemplateStatus,
+  templatesQuery,
+} from '../message-editor'
 import {
   Button,
   CopyButton,
@@ -28,6 +40,8 @@ type Kind = {
   recipientTrait: string | null
   configFields: Field[]
   messageFields: Field[]
+  /** The provider's templates can be listed. */
+  templates?: boolean
 }
 
 type Channel = {
@@ -51,6 +65,7 @@ type Mode =
   | { type: 'connect'; kind: Kind }
   | { type: 'edit'; channel: Channel; kind: Kind }
   | { type: 'test'; channel: Channel; kind: Kind }
+  | { type: 'templates'; channel: Channel }
 
 const kindsKey = ['channel-kinds'] as const
 
@@ -122,6 +137,11 @@ function ChannelForm({
           ),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: channelsKey(productId) })
+      if (channel) {
+        void queryClient.invalidateQueries({
+          queryKey: templatesQuery(productId, channel.id).queryKey,
+        })
+      }
       onDone()
     },
   })
@@ -202,6 +222,15 @@ function TestForm({
 }) {
   const queryClient = useQueryClient()
   const [result, setResult] = useState<SendResult | null>(null)
+  const [message, setMessage] = useState<Message>({})
+  const [problem, setProblem] = useState<{
+    name: string
+    message: string
+  } | null>(null)
+  const templates = useQuery({
+    ...templatesQuery(productId, channel.id),
+    enabled: kind.templates === true,
+  })
   const send = useMutation({
     mutationFn: (body: { to?: string; message: Record<string, unknown> }) =>
       unwrap(
@@ -220,13 +249,29 @@ function TestForm({
       <form
         noValidate
         className={panel}
+        onChange={(event) => {
+          const form = event.currentTarget
+          setProblem(null)
+          setMessage((current) =>
+            readMessage(form, kind.messageFields, current),
+          )
+        }}
         onSubmit={(event) => {
           event.preventDefault()
           const form = event.currentTarget
           setResult(null)
+          const whole = readMessage(form, kind.messageFields, message)
+          const found = messageProblem(
+            templates.data,
+            kind.messageFields,
+            whole,
+            true,
+          )
+          setProblem(found)
+          if (found) return
           send.mutate({
             ...(kind.recipientTrait ? { to: formValue(form, 'to') } : {}),
-            message: readFields(form, 'message', kind.messageFields),
+            message: whole,
           })
         }}
       >
@@ -242,10 +287,18 @@ function TestForm({
             error={errorFor(send.error, 'to')}
           />
         ) : null}
-        <FieldInputs
-          group="message"
+        <MessageEditor
+          productId={productId}
+          channelId={channel.id}
           fields={kind.messageFields}
-          errorFor={(name) => errorFor(send.error, name)}
+          hasTemplates={kind.templates === true}
+          message={message}
+          errorFor={(name) =>
+            problem?.name === name
+              ? problem.message
+              : errorFor(send.error, name)
+          }
+          onChange={setMessage}
         />
         <div className="flex gap-3">
           <Button type="submit" disabled={send.isPending}>
@@ -280,6 +333,108 @@ function TestForm({
           up rules. Test sends skip Activity logs and retries.
         </p>
       </aside>
+    </div>
+  )
+}
+
+/** The provider's templates, read only: they are written and approved there. */
+function TemplatesPanel({
+  productId,
+  channel,
+  onClose,
+}: {
+  productId: string
+  channel: Channel
+  onClose: () => void
+}) {
+  const [search, setSearch] = useState('')
+  const list = useQuery(templatesQuery(productId, channel.id))
+  const wanted = search.trim().toLowerCase()
+  const shown =
+    list.data?.templates.filter((item) =>
+      item.name.toLowerCase().includes(wanted),
+    ) ?? []
+  return (
+    <div className={panel}>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h3 className="font-medium">Templates of {channel.name}</h3>
+        <div className="flex gap-2">
+          <Button
+            variant="quiet"
+            disabled={list.isFetching}
+            onClick={() => list.refetch()}
+          >
+            {list.isFetching ? 'Loading…' : 'Refresh'}
+          </Button>
+          <Button variant="quiet" onClick={onClose}>
+            Close
+          </Button>
+        </div>
+      </div>
+      {list.isError ? <ErrorLine message={list.error.message} /> : null}
+      {list.data?.problem ? (
+        <TemplateNudge
+          problem={list.data.problem}
+          productId={productId}
+          channelId={channel.id}
+          sameTab
+          loading={list.isFetching}
+          onRetry={() => list.refetch()}
+        />
+      ) : null}
+      {list.data && !list.data.problem ? (
+        <>
+          <NoTemplatesNudge list={list.data} />
+          <p className="text-sm text-[#3f3830]">
+            To use one, choose it in a rule.{' '}
+            {list.data.manage_url ? (
+              <a
+                href={list.data.manage_url}
+                target="_blank"
+                rel="noreferrer"
+                className="underline underline-offset-2"
+              >
+                Create or edit templates at the provider
+              </a>
+            ) : null}
+          </p>
+          {list.data.templates.length === 0 ? null : (
+            <input
+              aria-label="Search templates"
+              placeholder="Search by name"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              className={inputLook}
+            />
+          )}
+          {list.data.truncated ? (
+            <p className="text-sm text-[#6d6458]">
+              Only the first {list.data.templates.length} are shown.
+            </p>
+          ) : null}
+          <ul className="divide-y divide-[#ddd4c5]">
+            {shown.map((template) => (
+              <li key={template.id} className="space-y-2 py-4">
+                <div className="flex items-center justify-between gap-4">
+                  <p className="min-w-0 break-words">
+                    <span className="font-mono text-sm">{template.name}</span>{' '}
+                    <span className="text-sm text-[#6d6458]">
+                      {[template.language, template.category]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </span>
+                  </p>
+                  <TemplateStatus status={template.status} />
+                </div>
+                {template.problem ? (
+                  <p className="text-sm text-[#a8321f]">{template.problem}</p>
+                ) : null}
+                <TemplatePreview template={template} />
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : null}
     </div>
   )
 }
@@ -349,6 +504,16 @@ export function ChannelsPage() {
   const kindOf = (name: string) => kindList.find((kind) => kind.kind === name)
   const channels: Channel[] = list.data?.channels ?? []
   const back = () => setMode({ type: 'list' })
+  // `?edit=<channel>`: a nudge on another screen sent the person here to fix it.
+  const [params, setParams] = useSearchParams()
+  const editId = params.get('edit')
+  const wanted = channels.find((channel) => channel.id === editId)
+  const wantedKind = wanted && kindOf(wanted.kind)
+  useEffect(() => {
+    if (!wanted || !wantedKind) return
+    setMode({ type: 'edit', channel: wanted, kind: wantedKind })
+    setParams({}, { replace: true })
+  }, [wanted, wantedKind, setParams])
   const connectButton = (
     <Button onClick={() => setMode({ type: 'pick' })}>Connect a channel</Button>
   )
@@ -395,6 +560,13 @@ export function ChannelsPage() {
             key={mode.channel.id}
             productId={productId}
             kind={mode.kind}
+            channel={mode.channel}
+            onClose={back}
+          />
+        ) : mode.type === 'templates' ? (
+          <TemplatesPanel
+            key={mode.channel.id}
+            productId={productId}
             channel={mode.channel}
             onClose={back}
           />
@@ -481,6 +653,16 @@ export function ChannelsPage() {
                         >
                           Send test
                         </Button>
+                        {kind.templates ? (
+                          <Button
+                            variant="quiet"
+                            onClick={() =>
+                              setMode({ type: 'templates', channel })
+                            }
+                          >
+                            Templates
+                          </Button>
+                        ) : null}
                       </>
                     ) : (
                       <MissingKindNote loading={kinds.isPending} />

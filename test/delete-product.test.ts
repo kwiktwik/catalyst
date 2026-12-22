@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { app } from '../src/worker/app'
 import { prune } from '../src/worker/pipeline/prune'
 import { call, createKeyOk, ping } from './api'
+import { connect, startGraph } from './graph'
 import { eventRows, track } from './ingest'
 import { productCounts, productTables } from './retention'
 import {
@@ -56,6 +57,11 @@ it('T6: a deleted product leaves the list, its /api routes answer 404 and its ke
   await trackOk(setup, { event: 'cart_abandoned', user_id: 'u_1' })
   await drainAll(setup)
   const delivery = await onlyDelivery(productId)
+  // Only a kind that lists templates has a templates route to read.
+  startGraph()
+  const connected = await connect(setup)
+  expect(connected.status).toBe(201)
+  const { channel } = (await connected.json()) as { channel: { id: string } }
 
   // Every route the app has under a product, with real ids in the path.
   const params: Record<string, string> = {
@@ -77,7 +83,10 @@ it('T6: a deleted product leaves the list, its /api routes answer 404 and its ke
   ].map((route) => {
     const [method = '', pattern = ''] = route.split(' ')
     const path = pattern.replace(/:(\w+)/g, (_, name: string) => {
-      const value = params[name]
+      const value =
+        name === 'channelId' && pattern.endsWith('/templates')
+          ? channel.id
+          : params[name]
       if (!value) throw new Error(`no test value for :${name} in ${pattern}`)
       return value
     })
