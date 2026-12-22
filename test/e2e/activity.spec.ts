@@ -118,7 +118,8 @@ const seeds: Seed[] = [
     status: 'skipped',
     label: 'Skipped',
     reason: 'unsubscribed',
-    sentence: 'This user unsubscribed from messages of this kind.',
+    lastError: 'email',
+    sentence: 'This person unsubscribed from email.',
   },
   {
     user: 'u_s10',

@@ -3,10 +3,12 @@ import { bodyLimit } from 'hono/body-limit'
 import { createMiddleware } from 'hono/factory'
 import { z } from 'zod'
 import { requireWriteKey } from '../auth/write-keys'
+import { listMediums } from '../channels'
 import { type AppEnv, apiError } from '../http'
 import { limits } from '../limits'
 import { type EventMessage, eventTimes } from '../pipeline/event-message'
 import { upsertProfile } from '../pipeline/profiles'
+import { suppress, unsuppress } from '../suppressions'
 
 /** A JSON object: not an array, not `null`. */
 function jsonObject(field: string) {
@@ -47,6 +49,22 @@ const identifyBody = z.object(
   {
     user_id: text('user_id', limits.userId),
     traits: jsonObject('traits'),
+  },
+  { error: 'Send the body as one JSON object.' },
+)
+
+const mediumBody = z.object(
+  {
+    user_id: text('user_id', limits.userId),
+    medium: z.unknown().transform((value, context) => {
+      const mediums = listMediums()
+      if (typeof value === 'string' && mediums.includes(value)) return value
+      context.addIssue({
+        code: 'custom',
+        message: `"medium" must be one of: ${mediums.join(', ')}.`,
+      })
+      return z.NEVER
+    }),
   },
   { error: 'Send the body as one JSON object.' },
 )
@@ -167,4 +185,20 @@ export const ingestRoutes = new Hono<AppEnv>()
       Date.now(),
     ).run()
     return c.json({ ok: true as const, user_id: input.user_id })
+  })
+  /** For a customer whose own app has the preference switch. Safe to repeat. */
+  .post('/unsubscribe', sizeLimit, body(mediumBody), async (c) => {
+    const { user_id, medium } = c.var.body
+    const recipient = { productId: c.var.productId, medium, userId: user_id }
+    await suppress(c.env, recipient, 'api', Date.now())
+    return c.json({ ok: true as const, user_id, medium })
+  })
+  .post('/resubscribe', sizeLimit, body(mediumBody), async (c) => {
+    const { user_id, medium } = c.var.body
+    await unsuppress(c.env, {
+      productId: c.var.productId,
+      medium,
+      userId: user_id,
+    })
+    return c.json({ ok: true as const, user_id, medium })
   })

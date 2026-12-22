@@ -3,3 +3,5 @@
 ENCRYPTION_KEY=MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=
 # Log in by typing any email. Works on localhost only (src/worker/auth/providers/dev.ts).
 LOGIN_PROVIDERS=dev
+# Unsubscribe links in local messages open this dev server, not the PUBLIC_URL of wrangler.jsonc.
+PUBLIC_URL=http://localhost:5173

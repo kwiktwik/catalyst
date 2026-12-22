@@ -21,6 +21,6 @@ curl -X POST https://<host>/v1/track -H "Authorization: Bearer ck_…" \
 # 202 {"ok":true,"event_id":"order_paid:981"}
 ```
 
-The same `event_id` twice is stored once. `POST /v1/identify` writes a user's traits.
+The same `event_id` twice is stored once. `POST /v1/identify` writes a user's traits. `POST /v1/unsubscribe` and `POST /v1/resubscribe` (`{"user_id": "u_42", "medium": "email"}`) stop and allow messages to a user: [docs/UNSUBSCRIBE.md](docs/UNSUBSCRIBE.md).
 
 Local setup and deploy: [docs/DEPLOY.md](docs/DEPLOY.md). Accounts and write keys: [docs/ACCOUNTS.md](docs/ACCOUNTS.md). Events, traits and the events consumer: [docs/EVENTS.md](docs/EVENTS.md).

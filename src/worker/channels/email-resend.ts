@@ -156,9 +156,35 @@ export function resultOf(answer: Answer): SendResult {
   return { ok: false, retryable: false, reason, detail }
 }
 
+/**
+ * The unsubscribe footer on the HTML and the text. None when the rule's own
+ * HTML already shows the link (`{{ unsubscribe_url }}`, rendered by now).
+ */
+function withFooter(
+  html: string,
+  text: string,
+  url: string,
+): { html: string; text: string } {
+  if (html.includes(url)) return { html, text }
+  const line = `<p style="margin:24px 0 0;font-size:12px;color:#6b6b6b">Don't want these emails? <a href="${url}" style="color:#6b6b6b">Unsubscribe</a></p>`
+  const bodyEnd = html.toLowerCase().lastIndexOf('</body>')
+  return {
+    html:
+      bodyEnd === -1
+        ? `${html}\n${line}`
+        : `${html.slice(0, bodyEnd)}${line}\n${html.slice(bodyEnd)}`,
+    // An empty text stays empty: Resend then writes it from the HTML, footer included.
+    text:
+      text.trim() === '' || text.includes(url)
+        ? text
+        : `${text}\n\nDon't want these emails? Unsubscribe: ${url}`,
+  }
+}
+
 export const emailResend: ChannelAdapter = {
   kind: 'email_resend',
   medium: 'email',
+  messagesName: 'emails',
   label: 'Email',
   recipientTrait: 'email',
   idempotent: true,
@@ -240,7 +266,7 @@ export const emailResend: ChannelAdapter = {
     return { ok: false, reason: resendSentence(answer.status, error.message) }
   },
 
-  async send({ deliveryId, config: raw, to, message }) {
+  async send({ deliveryId, config: raw, to, message, unsubscribeUrl }) {
     const config = readConfig(raw)
     const address = to?.trim() ?? ''
     if (!isEmailAddress(address)) {
@@ -252,13 +278,24 @@ export const emailResend: ChannelAdapter = {
       }
     }
     const text = (value: unknown) => (typeof value === 'string' ? value : '')
+    const written = { html: text(message.html), text: text(message.text) }
+    const content = unsubscribeUrl
+      ? withFooter(written.html, written.text, unsubscribeUrl)
+      : written
     const body: Record<string, unknown> = {
       from: config.from,
       to: [address],
       subject: text(message.subject),
-      html: text(message.html),
+      html: content.html,
     }
-    if (text(message.text).trim() !== '') body.text = text(message.text)
+    if (content.text.trim() !== '') body.text = content.text
+    if (unsubscribeUrl) {
+      // RFC 8058: the mail app's own Unsubscribe button posts to the link.
+      body.headers = {
+        'List-Unsubscribe': `<${unsubscribeUrl}>`,
+        'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+      }
+    }
     if (config.replyTo !== '') body.reply_to = config.replyTo
     const answer = await call('/emails', config.apiKey, {
       method: 'POST',

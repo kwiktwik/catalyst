@@ -11,5 +11,11 @@ import './webhook'
 import './whatsapp-cloud'
 import './email-resend'
 
-export { getChannel, listChannels, registerChannel } from './registry'
+export {
+  getChannel,
+  listChannels,
+  listMediums,
+  messagesName,
+  registerChannel,
+} from './registry'
 export type { ChannelAdapter, EventRow, Field, SendResult } from './types'

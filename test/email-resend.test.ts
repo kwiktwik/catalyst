@@ -151,8 +151,15 @@ it('T7: a matching event sends one email with the rendered subject, the escaped 
     from: resendConfig.from,
     to: ['ravi@example.com'],
     subject: 'Order A-1042 has shipped',
-    html: '<p>Hi Ravi, your note: &lt;b&gt;x&lt;/b&gt;</p>',
-    text: 'Hi Ravi, your note: <b>x</b>',
+    // The unsubscribe footer comes after the rule's own content (KWIK-1731).
+    html: expect.stringMatching(
+      /^<p>Hi Ravi, your note: &lt;b&gt;x&lt;\/b&gt;<\/p>\n<p /,
+    ),
+    text: expect.stringMatching(/^Hi Ravi, your note: <b>x<\/b>\n\n/),
+    headers: {
+      'List-Unsubscribe': expect.stringMatching(/^<https:\/\/.+\/u\/.+>$/),
+      'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+    },
   })
 
   const [row] = await deliveryRows(setup.productId)

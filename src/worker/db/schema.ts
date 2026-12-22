@@ -208,6 +208,29 @@ export const rules = sqliteTable(
   ],
 )
 
+export const suppressionSources = ['link', 'api', 'dashboard'] as const
+
+export type SuppressionSource = (typeof suppressionSources)[number]
+
+/** A row stops every later send to this user on this medium of this product (`src/worker/suppressions.ts`). */
+export const suppressions = sqliteTable(
+  'suppressions',
+  {
+    productId: text('product_id')
+      .notNull()
+      .references(() => products.id),
+    /** A channel kind's `medium`: `email`, `whatsapp`. */
+    medium: text('medium').notNull(),
+    userId: text('user_id').notNull(),
+    /** How the person unsubscribed: the link in a message, `/v1/unsubscribe`, or the User page. */
+    source: text('source', { enum: suppressionSources }).notNull(),
+    createdAt: integer('created_at', { mode: 'number' }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.productId, table.medium, table.userId] }),
+  ],
+)
+
 export const deliveryStatuses = [
   'scheduled',
   'queued',
@@ -243,7 +266,7 @@ export const deliveries = sqliteTable(
     /** JSON object of the rendered message fields, at most 4 KB. */
     rendered: text('rendered'),
     providerMessageId: text('provider_message_id'),
-    /** The adapter's detail; for `missing_variable` the path, for `no_address` the trait. */
+    /** The adapter's detail; for `missing_variable` the path, for `no_address` the trait, for `unsubscribed` the medium. */
     lastError: text('last_error'),
     sentAt: integer('sent_at', { mode: 'number' }),
     createdAt: integer('created_at', { mode: 'number' }).notNull(),

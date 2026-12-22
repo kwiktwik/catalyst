@@ -39,7 +39,7 @@ export type SendInput = {
   config: Record<string, unknown>
   to: string | null
   message: Record<string, unknown> // already rendered
-  unsubscribeUrl: string | null
+  unsubscribeUrl: string | null // this user's link for the kind's medium; null when `recipientTrait` is null
   context: {
     product: { id: string; name: string }
     rule: { id: string; name: string }
@@ -51,6 +51,8 @@ export type SendInput = {
 export interface ChannelAdapter {
   kind: string // 'whatsapp_cloud'
   medium: string // 'whatsapp': what a person unsubscribes from
+  /** What the medium's messages are called on the unsubscribe page: 'emails'. Default: '<medium> messages'. */
+  messagesName?: string
   label: string // shown in the connect list
   recipientTrait: string | null // 'phone', 'email'; null when the channel has no per-user address
   idempotent: boolean // the provider dedupes on the delivery id

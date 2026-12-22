@@ -7,7 +7,9 @@ import {
 import { decryptString } from '../crypto'
 import type { Bindings } from '../env'
 import { limits } from '../limits'
+import { isSuppressed } from '../suppressions'
 import type { TemplateValues } from '../template'
+import { unsubscribeUrlFor } from '../unsubscribe/token'
 import { cappedJson, renderMessage } from './message'
 
 /**
@@ -16,7 +18,7 @@ import { cappedJson, renderMessage } from './message'
  *
  * A retryable failure goes back to `scheduled` on the retry ladder
  * (`resultUpdate`, the one place that decides); the cron sends it again when
- * it is due. Stage 15 adds the `unsubscribed` check where the code says so.
+ * it is due.
  */
 
 /** The skip reasons this stage writes. The Activity screen has a sentence for each (docs/RULES.md). */
@@ -25,6 +27,7 @@ export type SkipReason =
   | 'channel_removed'
   | 'unless_event_happened'
   | 'no_address'
+  | 'unsubscribed'
   | 'missing_variable'
 
 type DeliveryRow = {
@@ -167,6 +170,9 @@ async function fail(
 const configUnreadable =
   "This channel's saved credentials can no longer be read: ENCRYPTION_KEY changed. Reconnect it and enter every field again, secrets included."
 
+const noUnsubscribeUrl =
+  'No unsubscribe link could be made, so nothing was sent: the var PUBLIC_URL is not the address of this app.'
+
 /** The adapter's sentence, with its detail when it gave one: what `last_error` keeps between attempts. */
 function errorText(result: Extract<SendResult, { ok: false }>): string {
   return result.detail ? `${result.reason} (${result.detail})` : result.reason
@@ -294,7 +300,9 @@ export async function dispatch(
 
   const traits = parseObject(profile?.traits)
 
+  // Only a kind with a per-user address has something to unsubscribe from.
   let to: string | null = null
+  let unsubscribeUrl: string | null = null
   if (adapter.recipientTrait) {
     to = addressOf(traits, adapter.recipientTrait)
     if (to === null) {
@@ -302,16 +310,29 @@ export async function dispatch(
         channelId: channel.id,
       })
     }
+    const recipient = {
+      productId: row.product_id,
+      medium: adapter.medium,
+      userId: row.user_id,
+    }
+    if (await isSuppressed(env, recipient)) {
+      return skip(writer, 'unsubscribed', adapter.medium, {
+        channelId: channel.id,
+        toAddress: to,
+      })
+    }
+    unsubscribeUrl = await unsubscribeUrlFor(env, recipient)
+    if (unsubscribeUrl === null) {
+      return fail(writer, noUnsubscribeUrl, null, channel.id)
+    }
   }
-
-  // Stage 15: `unsubscribed` goes here.
 
   const properties = parseObject(event.properties)
   const values: TemplateValues = {
     event: { name: event.name, properties },
     user: { id: row.user_id, traits },
     product: { name: product.name },
-    unsubscribe_url: null,
+    unsubscribe_url: unsubscribeUrl,
   }
   let rendered: ReturnType<typeof renderMessage>
   try {
@@ -377,7 +398,7 @@ export async function dispatch(
     config,
     to,
     message: rendered.message,
-    unsubscribeUrl: null,
+    unsubscribeUrl,
     context: {
       product: { id: product.id, name: product.name },
       rule: { id: rule.id, name: rule.name },
