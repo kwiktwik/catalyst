@@ -62,15 +62,17 @@ function Header({ account }: { account: Account }) {
     },
   })
   return (
-    <header className="flex items-center justify-between border-b border-[#ddd4c5] px-8 py-4">
-      <Link
-        to="/products"
-        className="text-xs tracking-[0.22em] text-[#6d6458] uppercase"
-      >
-        Catalyst
-      </Link>
+    <header className="sticky top-0 z-20 flex h-14 items-center justify-between border-b border-[#ddd4c5] bg-[#f3efe6]/95 px-6 backdrop-blur-sm lg:px-8">
+      <div className="flex items-center gap-3">
+        <Link
+          to="/products"
+          className="text-xs font-medium tracking-[0.22em] text-[#1c1915] uppercase hover:opacity-75"
+        >
+          Catalyst
+        </Link>
+      </div>
       <div className="flex items-center gap-4 text-sm">
-        <span className="text-[#3f3830]">{account.email}</span>
+        <span className="hidden text-[#3f3830] sm:inline">{account.email}</span>
         <Button
           variant="quiet"
           disabled={logout.isPending}

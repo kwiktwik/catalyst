@@ -176,12 +176,28 @@ test('T1: a rule saved with no channel chosen shows the sentence at the channel 
     ).status,
   ).toBe(200)
 
+  // With no channel left, the banner, the row and the editor all link to
+  // Channels instead of offering an empty picker.
   await openRules(page, productId)
-  await ruleItem(page, 'Orphan').getByRole('button', { name: 'Edit' }).click()
+  const channelsPath = `/products/${productId}/channels`
+  const main = page.getByRole('main')
+  await expect(main.getByText('No channel is connected.')).toBeVisible()
+  await expect(
+    main.getByRole('link', { name: 'Connect a channel' }),
+  ).toHaveAttribute('href', channelsPath)
+  const orphan = ruleItem(page, 'Orphan')
+  await expect(
+    orphan.getByRole('link', { name: 'Open Channels' }),
+  ).toHaveAttribute('href', channelsPath)
+  await expect(
+    orphan.getByRole('button', { name: 'Choose channel' }),
+  ).toHaveCount(0)
+
+  await orphan.getByRole('button', { name: 'Edit' }).click()
   await expect(page.getByLabel('Send through')).toHaveValue('')
   await expect(
-    page.getByText('The channel this rule used was removed. Choose another.'),
-  ).toBeVisible()
+    main.getByRole('link', { name: 'Connect one on Channels' }),
+  ).toHaveAttribute('href', channelsPath)
   await page.getByRole('button', { name: 'Save' }).click()
   await expect(
     page.getByLabel('Send through').locator('..').getByRole('alert'),
@@ -190,6 +206,24 @@ test('T1: a rule saved with no channel chosen shows the sentence at the channel 
   expect(rules.map((rule) => [rule.name, rule.channel_id])).toEqual([
     ['Orphan', channelId],
   ])
+
+  // Once another channel is connected, the row offers it.
+  expect(
+    (
+      await api(page, 'POST', `/api${channelsPath}`, {
+        kind: 'webhook',
+        name: 'Second hook',
+        config: { url: receiver.url, secret: 'whsec_e2e_0123456789abcdef' },
+      })
+    ).status,
+  ).toBe(201)
+  await page.reload()
+  await ruleItem(page, 'Orphan')
+    .getByRole('button', { name: 'Choose channel' })
+    .click()
+  await expect(
+    page.getByText('The channel this rule used was removed. Choose another.'),
+  ).toBeVisible()
 })
 
 test('T11: the preview renders the latest event of that name and names a variable it lacks; with no such event it says so', async ({

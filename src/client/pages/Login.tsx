@@ -9,13 +9,35 @@ const providersKey = ['login-providers'] as const
 
 function Shell({ children }: { children: React.ReactNode }) {
   return (
-    <main className="mx-auto flex min-h-screen max-w-sm flex-col justify-center px-6">
-      <p className="text-xs tracking-[0.22em] text-[#6d6458] uppercase">
-        Catalyst
-      </p>
-      <h1 className="mt-3 font-serif text-4xl font-normal">Log in</h1>
-      {children}
-    </main>
+    <div className="grid min-h-screen lg:grid-cols-[1.15fr_1fr]">
+      <div className="hidden flex-col justify-between bg-[#1c1915] p-12 text-[#f3efe6] lg:flex">
+        <div aria-hidden="true" className="h-4" />
+        <div className="max-w-lg space-y-5">
+          <h2 className="font-serif text-4xl font-normal leading-tight">
+            Turn server events into timely messages.
+          </h2>
+          <p className="text-sm leading-relaxed text-[#cfc6b8]">
+            Send plain HTTP events from your app, connect your own delivery
+            channels, write rules with optional waits and conditions, and
+            inspect every delivery in one place.
+          </p>
+        </div>
+        <p className="text-xs text-[#8f8577]">
+          Open source · Runs on your own Cloudflare account
+        </p>
+      </div>
+      <main className="flex flex-col justify-center px-6 py-12 sm:px-12 lg:px-16">
+        <div className="mx-auto w-full max-w-sm">
+          <p className="text-xs font-medium tracking-[0.22em] text-[#6d6458] uppercase lg:fixed lg:top-12 lg:left-12 lg:text-[#b9afa0]">
+            Catalyst
+          </p>
+          <h1 className="mt-3 font-serif text-4xl font-normal lg:mt-0">
+            Log in
+          </h1>
+          {children}
+        </div>
+      </main>
+    </div>
   )
 }
 

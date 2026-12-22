@@ -126,44 +126,65 @@ function ChannelForm({
     },
   })
   return (
-    <form
-      noValidate
-      className={panel}
-      onSubmit={(event) => {
-        event.preventDefault()
-        const form = event.currentTarget
-        save.mutate({
-          name: formValue(form, 'name'),
-          config: readFields(form, 'config', kind.configFields),
-        })
-      }}
-    >
-      <h3 className="font-medium">
-        {channel ? `Edit ${channel.name}` : `Connect ${kind.label}`}
-      </h3>
-      <TextField
-        label="Name"
-        name="name"
-        defaultValue={channel?.name ?? kind.label}
-        error={errorFor(save.error, 'name')}
-      />
-      <FieldInputs
-        group="config"
-        fields={kind.configFields}
-        values={channel?.config}
-        last4={channel?.secret_last4}
-        errorFor={(name) => errorFor(save.error, name)}
-      />
-      <div className="flex gap-3">
-        <Button type="submit" disabled={save.isPending}>
-          {save.isPending ? 'Checking…' : channel ? 'Save' : 'Connect'}
-        </Button>
-        <Button variant="quiet" onClick={onCancel}>
-          Cancel
-        </Button>
-      </div>
-      <ErrorLine message={errorFor(save.error, null)} />
-    </form>
+    <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_22rem] xl:items-start">
+      <form
+        noValidate
+        className={panel}
+        onSubmit={(event) => {
+          event.preventDefault()
+          const form = event.currentTarget
+          save.mutate({
+            name: formValue(form, 'name'),
+            config: readFields(form, 'config', kind.configFields),
+          })
+        }}
+      >
+        <h3 className="font-medium">
+          {channel ? `Edit ${channel.name}` : `Connect ${kind.label}`}
+        </h3>
+        <TextField
+          label="Name"
+          name="name"
+          defaultValue={channel?.name ?? kind.label}
+          error={errorFor(save.error, 'name')}
+        />
+        <FieldInputs
+          group="config"
+          fields={kind.configFields}
+          values={channel?.config}
+          last4={channel?.secret_last4}
+          errorFor={(name) => errorFor(save.error, name)}
+        />
+        <div className="flex gap-3">
+          <Button type="submit" disabled={save.isPending}>
+            {save.isPending ? 'Checking…' : channel ? 'Save' : 'Connect'}
+          </Button>
+          <Button variant="quiet" onClick={onCancel}>
+            Cancel
+          </Button>
+        </div>
+        <ErrorLine message={errorFor(save.error, null)} />
+      </form>
+      <aside className="space-y-3 rounded-lg border border-[#ddd4c5] bg-white/50 p-5 text-sm text-[#3f3830]">
+        <h4 className="font-medium text-[#1c1915]">About {kind.label}</h4>
+        <p>
+          {kind.recipientTrait ? (
+            <>
+              Messages are sent to each user's{' '}
+              <code className="font-mono">{kind.recipientTrait}</code> trait.
+              Send it via <code className="font-mono">/v1/identify</code> before
+              triggering events.
+            </>
+          ) : (
+            'Messages are delivered to the single endpoint you configure here.'
+          )}
+        </p>
+        <p className="text-xs text-[#6d6458]">
+          Secrets are encrypted at rest and never shown again after saving.
+          Catalyst verifies your credentials before storing this channel.
+        </p>
+      </aside>
+    </div>
   )
 }
 
@@ -195,62 +216,71 @@ function TestForm({
       queryClient.invalidateQueries({ queryKey: channelsKey(productId) }),
   })
   return (
-    <form
-      noValidate
-      className={panel}
-      onSubmit={(event) => {
-        event.preventDefault()
-        const form = event.currentTarget
-        setResult(null)
-        send.mutate({
-          ...(kind.recipientTrait ? { to: formValue(form, 'to') } : {}),
-          message: readFields(form, 'message', kind.messageFields),
-        })
-      }}
-    >
-      <h3 className="font-medium">Send a test with {channel.name}</h3>
-      <p className="text-sm text-[#3f3830]">
-        Sends one message with a sample event and user. It is not recorded as a
-        delivery.
-      </p>
-      {kind.recipientTrait ? (
-        <TextField
-          label={`To (${kind.recipientTrait})`}
-          name="to"
-          error={errorFor(send.error, 'to')}
+    <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_22rem] xl:items-start">
+      <form
+        noValidate
+        className={panel}
+        onSubmit={(event) => {
+          event.preventDefault()
+          const form = event.currentTarget
+          setResult(null)
+          send.mutate({
+            ...(kind.recipientTrait ? { to: formValue(form, 'to') } : {}),
+            message: readFields(form, 'message', kind.messageFields),
+          })
+        }}
+      >
+        <h3 className="font-medium">Send a test with {channel.name}</h3>
+        <p className="text-sm text-[#3f3830]">
+          Sends one message with a sample event and user. It is not recorded as
+          a delivery.
+        </p>
+        {kind.recipientTrait ? (
+          <TextField
+            label={`To (${kind.recipientTrait})`}
+            name="to"
+            error={errorFor(send.error, 'to')}
+          />
+        ) : null}
+        <FieldInputs
+          group="message"
+          fields={kind.messageFields}
+          errorFor={(name) => errorFor(send.error, name)}
         />
-      ) : null}
-      <FieldInputs
-        group="message"
-        fields={kind.messageFields}
-        errorFor={(name) => errorFor(send.error, name)}
-      />
-      <div className="flex gap-3">
-        <Button type="submit" disabled={send.isPending}>
-          {send.isPending ? 'Sending…' : 'Send test'}
-        </Button>
-        <Button variant="quiet" onClick={onClose}>
-          Close
-        </Button>
-      </div>
-      <ErrorLine message={errorFor(send.error, null)} />
-      {result ? (
-        result.ok ? (
-          <p role="status" className="text-sm font-medium text-[#2f6b3a]">
-            Sent.
-          </p>
-        ) : (
-          <div role="alert" className="text-sm text-[#a8321f]">
-            <p className="font-medium">Not sent: {result.reason}</p>
-            {result.detail ? (
-              <pre className="mt-1 overflow-x-auto font-mono text-xs whitespace-pre-wrap">
-                {result.detail}
-              </pre>
-            ) : null}
-          </div>
-        )
-      ) : null}
-    </form>
+        <div className="flex gap-3">
+          <Button type="submit" disabled={send.isPending}>
+            {send.isPending ? 'Sending…' : 'Send test'}
+          </Button>
+          <Button variant="quiet" onClick={onClose}>
+            Close
+          </Button>
+        </div>
+        <ErrorLine message={errorFor(send.error, null)} />
+        {result ? (
+          result.ok ? (
+            <p role="status" className="text-sm font-medium text-[#2f6b3a]">
+              Sent.
+            </p>
+          ) : (
+            <div role="alert" className="text-sm text-[#a8321f]">
+              <p className="font-medium">Not sent: {result.reason}</p>
+              {result.detail ? (
+                <pre className="mt-1 overflow-x-auto font-mono text-xs whitespace-pre-wrap">
+                  {result.detail}
+                </pre>
+              ) : null}
+            </div>
+          )
+        ) : null}
+      </form>
+      <aside className="space-y-3 rounded-lg border border-[#ddd4c5] bg-white/50 p-5 text-sm text-[#3f3830]">
+        <h4 className="font-medium text-[#1c1915]">Test delivery</h4>
+        <p className="text-xs text-[#6d6458]">
+          Use this to confirm credentials and template formatting before wiring
+          up rules. Test sends skip Activity logs and retries.
+        </p>
+      </aside>
+    </div>
   )
 }
 
@@ -266,16 +296,16 @@ function KindPicker({
   return (
     <div className={panel}>
       <h3 className="font-medium">Connect a channel</h3>
-      <ul className="grid gap-3 sm:grid-cols-2">
+      <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {kinds.map((kind) => (
           <li key={kind.kind}>
             <button
               type="button"
               onClick={() => onPick(kind)}
-              className="w-full rounded-md border border-[#cfc6b8] bg-white px-4 py-3 text-left hover:border-[#1c1915]"
+              className="h-full w-full rounded-md border border-[#cfc6b8] bg-white px-4 py-4 text-left transition-colors hover:border-[#1c1915]"
             >
               <span className="block font-medium">{kind.label}</span>
-              <span className="block text-xs text-[#6d6458]">
+              <span className="mt-1 block text-xs text-[#6d6458]">
                 {kind.recipientTrait
                   ? `Sends to each user's ${kind.recipientTrait}`
                   : 'Sends to one address of yours'}
@@ -325,8 +355,14 @@ export function ChannelsPage() {
 
   return (
     <section>
-      <div className="flex items-center justify-between">
-        <h2 className="font-serif text-2xl">Channels</h2>
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h2 className="font-serif text-2xl">Channels</h2>
+          <p className="mt-1 text-sm text-[#6d6458]">
+            Connect where Catalyst delivers messages using your own provider
+            credentials.
+          </p>
+        </div>
         {channels.length > 0 && mode.type === 'list' ? connectButton : null}
       </div>
       <div className="mt-6 space-y-6">
@@ -370,45 +406,53 @@ export function ChannelsPage() {
           </EmptyState>
         ) : null}
         {channels.length > 0 ? (
-          <ul className="divide-y divide-[#ddd4c5] rounded-lg border border-[#ddd4c5] bg-white/60">
+          <ul className="grid gap-4 xl:grid-cols-2">
             {channels.map((channel) => {
               const kind = kindOf(channel.kind)
               return (
-                <li key={channel.id} className="px-5 py-4">
-                  <div className="flex items-center justify-between gap-4">
-                    <div className="min-w-0">
-                      <p className="font-medium">
-                        {channel.name}{' '}
-                        <span className="text-sm font-normal text-[#6d6458]">
-                          · {channel.kind_label}
-                        </span>
-                      </p>
-                      <ConfigSummary channel={channel} kind={kind} />
+                <li
+                  key={channel.id}
+                  className="flex flex-col justify-between rounded-xl border border-[#ddd4c5] bg-white/70 px-5 py-4"
+                >
+                  <div>
+                    <div className="flex items-start justify-between gap-4">
+                      <div className="min-w-0">
+                        <p className="font-medium">
+                          {channel.name}{' '}
+                          <span className="text-sm font-normal text-[#6d6458]">
+                            · {channel.kind_label}
+                          </span>
+                        </p>
+                        <ConfigSummary channel={channel} kind={kind} />
+                      </div>
+                      <span
+                        className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-medium ${channel.status === 'ok' ? 'bg-[#dcebdc] text-[#2f6b3a]' : 'bg-[#f6dcd5] text-[#a8321f]'}`}
+                      >
+                        {channel.status === 'ok' ? 'OK' : 'Error'}
+                      </span>
                     </div>
-                    <span
-                      className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-medium ${channel.status === 'ok' ? 'bg-[#dcebdc] text-[#2f6b3a]' : 'bg-[#f6dcd5] text-[#a8321f]'}`}
-                    >
-                      {channel.status === 'ok' ? 'OK' : 'Error'}
-                    </span>
-                  </div>
-                  {channel.status === 'error' ? (
-                    <div className="mt-3 flex flex-wrap items-center gap-3 rounded-md bg-[#f6dcd5]/60 px-3 py-2">
-                      <p role="alert" className="flex-1 text-sm text-[#a8321f]">
-                        {channel.status_reason ??
-                          'This channel stopped working.'}
-                      </p>
-                      {kind ? (
-                        <Button
-                          onClick={() =>
-                            setMode({ type: 'edit', channel, kind })
-                          }
+                    {channel.status === 'error' ? (
+                      <div className="mt-3 flex flex-wrap items-center gap-3 rounded-md bg-[#f6dcd5]/60 px-3 py-2">
+                        <p
+                          role="alert"
+                          className="flex-1 text-sm text-[#a8321f]"
                         >
-                          Reconnect
-                        </Button>
-                      ) : null}
-                    </div>
-                  ) : null}
-                  <div className="mt-3 flex flex-wrap gap-2">
+                          {channel.status_reason ??
+                            'This channel stopped working.'}
+                        </p>
+                        {kind ? (
+                          <Button
+                            onClick={() =>
+                              setMode({ type: 'edit', channel, kind })
+                            }
+                          >
+                            Reconnect
+                          </Button>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </div>
+                  <div className="mt-4 flex flex-wrap gap-2 border-t border-[#e8e1d4] pt-3">
                     {kind ? (
                       <>
                         <CopyButton

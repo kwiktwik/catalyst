@@ -8,6 +8,7 @@ import { FieldInputs, readFields } from '../fields'
 import {
   Button,
   CopyButton,
+  copyToClipboard,
   EmptyState,
   ErrorLine,
   errorFor,
@@ -28,7 +29,20 @@ type Kind = {
   messageFields: Field[]
 }
 
-type Channel = { id: string; name: string; kind: string; kind_label: string }
+type Channel = {
+  id: string
+  name: string
+  kind: string
+  kind_label: string
+  status: 'ok' | 'error'
+  status_reason: string | null
+}
+
+type SeenEventName = {
+  name: string
+  first_seen_at: string
+  last_seen_at: string
+}
 
 type Op =
   | 'eq'
@@ -177,16 +191,32 @@ export function rulesKey(productId: string) {
   return ['rules', productId] as const
 }
 
+const waitPresets: { label: string; amount: string; unit: WaitUnit }[] = [
+  { label: 'Now', amount: '0', unit: 'minutes' },
+  { label: '15 min', amount: '15', unit: 'minutes' },
+  { label: '1 hour', amount: '1', unit: 'hours' },
+  { label: '1 day', amount: '1', unit: 'days' },
+  { label: '3 days', amount: '3', unit: 'days' },
+]
+
+const linkButtonPrimary =
+  'inline-flex items-center justify-center rounded-md bg-[#1c1915] px-4 py-2 text-sm font-medium text-[#f3efe6] hover:bg-[#3f3830]'
+
+const linkButtonQuiet =
+  'inline-flex items-center justify-center rounded-md border border-[#cfc6b8] bg-transparent px-4 py-2 text-sm font-medium text-[#1c1915] hover:bg-[#e8e1d4]'
+
 function ConditionRow({
   row,
   index,
   error,
+  hasSuggestions,
   onChange,
   onRemove,
 }: {
   row: Row
   index: number
   error: string | undefined
+  hasSuggestions: boolean
   onChange: (row: Row) => void
   onRemove: () => void
 }) {
@@ -198,6 +228,7 @@ function ConditionRow({
       <div className="flex flex-wrap items-center gap-2">
         <input
           aria-label={`Condition ${index + 1} field`}
+          list={hasSuggestions ? 'rule-condition-paths' : undefined}
           value={row.path}
           placeholder="properties.cart_value"
           onChange={(event) => onChange({ ...row, path: event.target.value })}
@@ -256,6 +287,38 @@ function ConditionRow({
   )
 }
 
+/** A clickable chip that copies a template tag to the clipboard. */
+function VariableChip({ path, note }: { path: string; note?: string }) {
+  const [copied, setCopied] = useState(false)
+  useEffect(() => {
+    if (!copied) return
+    const timer = setTimeout(() => setCopied(false), 1500)
+    return () => clearTimeout(timer)
+  }, [copied])
+  const tag = `{{ ${path} }}`
+  return (
+    <button
+      type="button"
+      title={`Copy ${tag}`}
+      onClick={async () => {
+        if (await copyToClipboard(tag)) setCopied(true)
+      }}
+      className="flex w-full items-center justify-between gap-2 rounded border border-[#e8e1d4] bg-[#faf7f2] px-2 py-1 text-left font-mono text-xs text-[#1c1915] hover:border-[#1c1915] hover:bg-white"
+    >
+      <span className="truncate">{tag}</span>
+      {copied ? (
+        <span className="shrink-0 font-sans text-[11px] font-medium text-[#2f6b3a]">
+          Copied
+        </span>
+      ) : note ? (
+        <span className="shrink-0 font-sans text-[11px] text-[#6d6458]">
+          {note}
+        </span>
+      ) : null}
+    </button>
+  )
+}
+
 /** The variables a person may put in a templated field, with the keys of the latest event and its user. */
 function VariableList({
   properties,
@@ -264,30 +327,64 @@ function VariableList({
   properties: string[]
   traits: string[]
 }) {
-  const fixed = ['event.name', 'user.id', 'product.name', 'unsubscribe_url']
-  const all = [
-    ...fixed,
-    ...properties.map((key) => `event.properties.${key}`),
-    ...traits.map((key) => `user.traits.${key}`),
-  ]
+  const groups: { label: string; items: { path: string; note?: string }[] }[] =
+    [
+      {
+        label: 'Event & product',
+        items: [
+          { path: 'event.name' },
+          ...properties.map((key) => ({ path: `event.properties.${key}` })),
+          { path: 'product.name' },
+        ],
+      },
+      {
+        label: 'User',
+        items: [
+          { path: 'user.id' },
+          ...traits.map((key) => ({ path: `user.traits.${key}` })),
+        ],
+      },
+      {
+        label: 'Built-in',
+        items: [{ path: 'unsubscribe_url', note: 'needs default' }],
+      },
+    ]
   return (
     <aside className="rounded-md border border-[#ddd4c5] bg-white px-4 py-3 text-sm">
       <h4 className="font-medium">Variables</h4>
       <p className="mt-1 text-xs text-[#6d6458]">
-        Put one in a message as{' '}
-        <code className="font-mono">{'{{ user.id }}'}</code>. Any key works
-        after <code className="font-mono">event.properties.</code> and{' '}
-        <code className="font-mono">user.traits.</code>. Give a fallback with{' '}
+        Click to copy a tag into a message field. Add a fallback like{' '}
         <code className="font-mono">
           {'{{ user.traits.first_name | default: "there" }}'}
         </code>
-        ; without one, a user who has no value is skipped.
+        ; without one, a user missing that value is skipped.
       </p>
-      <ul className="mt-2 space-y-0.5 font-mono text-xs">
-        {all.map((path) => (
-          <li key={path}>{`{{ ${path} }}`}</li>
+      <div className="mt-3 space-y-3">
+        {groups.map((group) => (
+          <div key={group.label}>
+            <p className="mb-1 text-[11px] font-medium tracking-wide text-[#6d6458] uppercase">
+              {group.label}
+            </p>
+            <div className="space-y-1">
+              {group.items.map((item) => (
+                <VariableChip
+                  key={item.path}
+                  path={item.path}
+                  note={item.note}
+                />
+              ))}
+            </div>
+          </div>
         ))}
-      </ul>
+      </div>
+      {properties.length === 0 && traits.length === 0 ? (
+        <p className="mt-3 text-[11px] text-[#6d6458]">
+          Any key works after{' '}
+          <code className="font-mono">event.properties.</code> and{' '}
+          <code className="font-mono">user.traits.</code>. Once an event
+          arrives, its keys appear here.
+        </p>
+      ) : null}
     </aside>
   )
 }
@@ -372,12 +469,14 @@ function RuleEditor({
   rule,
   channels,
   kinds,
+  seenEvents,
   onDone,
 }: {
   productId: string
   rule: Rule | null
   channels: Channel[]
   kinds: Kind[]
+  seenEvents: SeenEventName[]
   onDone: () => void
 }) {
   const queryClient = useQueryClient()
@@ -400,14 +499,6 @@ function RuleEditor({
   const [message, setMessage] = useState<Record<string, unknown>>(
     startMessage ?? {},
   )
-
-  const names = useQuery({
-    queryKey: ['event-names', productId],
-    queryFn: () =>
-      unwrap(
-        api.products[':id']['event-names'].$get({ param: { id: productId } }),
-      ),
-  })
 
   const draft = useSettled(
     JSON.stringify({ eventName: eventName.trim(), channelId, message }),
@@ -466,11 +557,26 @@ function RuleEditor({
 
   const fieldError = (field: string) => errorFor(save.error, field)
   const previewData = preview.data as PreviewData | undefined
+  const trimmedEvent = eventName.trim()
+  const trimmedUnless = unlessEvent.trim()
+  const eventSeen = seenEvents.find((item) => item.name === trimmedEvent)
+  const currentWait = waitSecondsOf(waitAmount, waitUnit)
+  const waitIsZero = currentWait === 0
+  const waitSummary =
+    typeof currentWait === 'number' && currentWait >= 0
+      ? waitLabel(currentWait)
+      : 'after a wait'
+  const previewProps = Object.keys(previewData?.event?.properties ?? {})
+  const previewTraits = Object.keys(previewData?.user?.traits ?? {})
+  const conditionPaths = [
+    ...previewProps.map((key) => `properties.${key}`),
+    ...previewTraits.map((key) => `traits.${key}`),
+  ]
 
   return (
     <form
       noValidate
-      className={panel}
+      className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_25rem] xl:items-start"
       onChange={(event) => {
         if (!kind) return
         setMessage(
@@ -492,206 +598,399 @@ function RuleEditor({
         })
       }}
     >
-      <h3 className="font-medium">{rule ? `Edit ${rule.name}` : 'New rule'}</h3>
-      <div>
-        <label
-          htmlFor="field-name"
-          className="block text-sm font-medium text-[#3f3830]"
-        >
-          Name
-        </label>
-        <input
-          id="field-name"
-          value={name}
-          placeholder="Welcome message"
-          onChange={(event) => setName(event.target.value)}
-          aria-invalid={fieldError('name') ? true : undefined}
-          className={`${inputLook} mt-1 w-full`}
-        />
-        <ErrorLine message={fieldError('name')} />
-      </div>
-      <div>
-        <label
-          htmlFor="field-event_name"
-          className="block text-sm font-medium text-[#3f3830]"
-        >
-          When this event arrives
-        </label>
-        <input
-          id="field-event_name"
-          list="rule-event-names"
-          value={eventName}
-          placeholder="signed_up"
-          onChange={(event) => setEventName(event.target.value)}
-          aria-invalid={fieldError('event_name') ? true : undefined}
-          className={`${inputLook} mt-1 w-full font-mono`}
-        />
+      <div className={panel}>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h3 className="font-serif text-xl">
+              {rule ? `Edit ${rule.name}` : 'New rule'}
+            </h3>
+            <p className="mt-1 text-sm text-[#6d6458]">
+              Choose the event that starts this rule, when to send, and what the
+              message says.
+            </p>
+          </div>
+          <Button variant="quiet" onClick={onDone}>
+            Cancel
+          </Button>
+        </div>
+
         <datalist id="rule-event-names">
-          {names.data?.event_names.map((item) => (
+          {seenEvents.map((item) => (
             <option key={item.name} value={item.name} />
           ))}
         </datalist>
-        <p className="mt-1 text-xs text-[#6d6458]">
-          Pick one your server already sends, or type a new name.
-        </p>
-        <ErrorLine message={fieldError('event_name')} />
-      </div>
-      <fieldset>
-        <legend className="text-sm font-medium text-[#3f3830]">
-          And all of these hold{' '}
-          <span className="font-normal text-[#6d6458]">(optional)</span>
-        </legend>
-        <p className="mt-1 text-xs text-[#6d6458]">
-          Check the event's properties (
-          <code className="font-mono">properties.cart_value</code>) or the
-          user's traits (<code className="font-mono">traits.plan</code>).
-        </p>
-        <ul className="mt-2 space-y-2">
-          {rows.map((row, index) => (
-            <ConditionRow
-              key={row.key}
-              row={row}
-              index={index}
-              error={fieldError(`conditions.${index}`)}
-              onChange={(next) =>
-                setRows(
-                  rows.map((item) => (item.key === row.key ? next : item)),
-                )
-              }
-              onRemove={() =>
-                setRows(rows.filter((item) => item.key !== row.key))
-              }
-            />
-          ))}
-        </ul>
-        <div className="mt-2">
-          <Button
-            variant="quiet"
-            disabled={rows.length >= maxConditions}
-            onClick={() =>
-              setRows([
-                ...rows,
-                { key: ++rowKey, path: '', op: 'eq', text: '', type: 'text' },
-              ])
-            }
-          >
-            Add condition
+        {conditionPaths.length > 0 ? (
+          <datalist id="rule-condition-paths">
+            {conditionPaths.map((path) => (
+              <option key={path} value={path} />
+            ))}
+          </datalist>
+        ) : null}
+
+        <div className="divide-y divide-[#e8e1d4]">
+          <section className="space-y-4 pb-6">
+            <p className="text-xs font-medium tracking-wide text-[#6d6458] uppercase">
+              1. Basics
+            </p>
+            <div>
+              <label
+                htmlFor="field-name"
+                className="block text-sm font-medium text-[#3f3830]"
+              >
+                Name
+              </label>
+              <input
+                id="field-name"
+                value={name}
+                placeholder="Welcome message"
+                onChange={(event) => setName(event.target.value)}
+                aria-invalid={fieldError('name') ? true : undefined}
+                className={`${inputLook} mt-1 w-full`}
+              />
+              <p className="mt-1 text-xs text-[#6d6458]">
+                A short label shown on Rules and Activity.
+              </p>
+              <ErrorLine message={fieldError('name')} />
+            </div>
+          </section>
+
+          <section className="space-y-5 py-6">
+            <p className="text-xs font-medium tracking-wide text-[#6d6458] uppercase">
+              2. Trigger & conditions
+            </p>
+            <div>
+              <label
+                htmlFor="field-event_name"
+                className="block text-sm font-medium text-[#3f3830]"
+              >
+                When this event arrives
+              </label>
+              <input
+                id="field-event_name"
+                list="rule-event-names"
+                value={eventName}
+                placeholder="signed_up"
+                onChange={(event) => setEventName(event.target.value)}
+                aria-invalid={fieldError('event_name') ? true : undefined}
+                className={`${inputLook} mt-1 w-full font-mono`}
+              />
+              {trimmedEvent === '' ? (
+                <p className="mt-1 text-xs text-[#6d6458]">
+                  Pick one your server already sends, or type a new name.
+                </p>
+              ) : eventSeen ? (
+                <p className="mt-1 flex items-center gap-1.5 text-xs text-[#2f6b3a]">
+                  <span
+                    aria-hidden="true"
+                    className="inline-block h-1.5 w-1.5 rounded-full bg-[#2f6b3a]"
+                  />
+                  Catalyst has received{' '}
+                  <code className="font-mono">{trimmedEvent}</code>.
+                </p>
+              ) : (
+                <p className="mt-1 flex items-center gap-1.5 text-xs text-[#7a5a12]">
+                  <span
+                    aria-hidden="true"
+                    className="inline-block h-1.5 w-1.5 rounded-full bg-[#b8861e]"
+                  />
+                  No <code className="font-mono">{trimmedEvent}</code> event has
+                  arrived yet. You can save now and wire it up afterward.
+                </p>
+              )}
+              <ErrorLine message={fieldError('event_name')} />
+            </div>
+            <fieldset>
+              <legend className="text-sm font-medium text-[#3f3830]">
+                And all of these hold{' '}
+                <span className="font-normal text-[#6d6458]">(optional)</span>
+              </legend>
+              <p className="mt-1 text-xs text-[#6d6458]">
+                Check the event's properties (
+                <code className="font-mono">properties.cart_value</code>) or the
+                user's traits (<code className="font-mono">traits.plan</code>).
+              </p>
+              <ul className="mt-2 space-y-2">
+                {rows.map((row, index) => (
+                  <ConditionRow
+                    key={row.key}
+                    row={row}
+                    index={index}
+                    hasSuggestions={conditionPaths.length > 0}
+                    error={fieldError(`conditions.${index}`)}
+                    onChange={(next) =>
+                      setRows(
+                        rows.map((item) =>
+                          item.key === row.key ? next : item,
+                        ),
+                      )
+                    }
+                    onRemove={() =>
+                      setRows(rows.filter((item) => item.key !== row.key))
+                    }
+                  />
+                ))}
+              </ul>
+              {rows.length > 0 ? (
+                <p className="mt-2 text-xs text-[#6d6458]">
+                  All conditions must hold. A missing field fails every
+                  comparison except "is not" and "is not set".
+                </p>
+              ) : null}
+              <div className="mt-2">
+                <Button
+                  variant="quiet"
+                  disabled={rows.length >= maxConditions}
+                  onClick={() =>
+                    setRows([
+                      ...rows,
+                      {
+                        key: ++rowKey,
+                        path: '',
+                        op: 'eq',
+                        text: '',
+                        type: 'text',
+                      },
+                    ])
+                  }
+                >
+                  Add condition
+                </Button>
+              </div>
+              <ErrorLine message={fieldError('conditions')} />
+            </fieldset>
+          </section>
+
+          <section className="space-y-4 py-6">
+            <p className="text-xs font-medium tracking-wide text-[#6d6458] uppercase">
+              3. Timing & cancellation
+            </p>
+            <div className="grid gap-5 sm:grid-cols-2">
+              <div>
+                <label
+                  htmlFor="field-wait_seconds"
+                  className="block text-sm font-medium text-[#3f3830]"
+                >
+                  Wait before sending
+                </label>
+                <div className="mt-1 flex gap-2">
+                  <input
+                    id="field-wait_seconds"
+                    value={waitAmount}
+                    inputMode="decimal"
+                    placeholder="0"
+                    onChange={(event) => setWaitAmount(event.target.value)}
+                    aria-invalid={fieldError('wait_seconds') ? true : undefined}
+                    className={`${inputLook} w-28`}
+                  />
+                  <select
+                    aria-label="Wait unit"
+                    value={waitUnit}
+                    onChange={(event) =>
+                      setWaitUnit(event.target.value as WaitUnit)
+                    }
+                    className={inputLook}
+                  >
+                    <option value="minutes">minutes</option>
+                    <option value="hours">hours</option>
+                    <option value="days">days</option>
+                  </select>
+                </div>
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {waitPresets.map((preset) => {
+                    const active =
+                      waitAmount.trim() === preset.amount &&
+                      waitUnit === preset.unit
+                    return (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        onClick={() => {
+                          setWaitAmount(preset.amount)
+                          setWaitUnit(preset.unit)
+                        }}
+                        className={`rounded-full border px-2.5 py-0.5 text-xs ${active ? 'border-[#1c1915] bg-[#1c1915] text-[#f3efe6]' : 'border-[#cfc6b8] bg-white text-[#3f3830] hover:border-[#1c1915]'}`}
+                      >
+                        {preset.label}
+                      </button>
+                    )
+                  })}
+                </div>
+                <p className="mt-2 text-xs text-[#6d6458]">
+                  0 sends at once. Up to 30 days. The message, the channel and
+                  whether the rule is on are read when the wait ends.
+                </p>
+                <ErrorLine message={fieldError('wait_seconds')} />
+              </div>
+              <div>
+                <label
+                  htmlFor="field-unless_event"
+                  className="block text-sm font-medium text-[#3f3830]"
+                >
+                  Unless this event happens{' '}
+                  <span className="font-normal text-[#6d6458]">(optional)</span>
+                </label>
+                <input
+                  id="field-unless_event"
+                  list="rule-event-names"
+                  value={unlessEvent}
+                  placeholder="order_paid"
+                  onChange={(event) => setUnlessEvent(event.target.value)}
+                  aria-invalid={fieldError('unless_event') ? true : undefined}
+                  className={`${inputLook} mt-1 w-full font-mono`}
+                />
+                <p className="mt-1 text-xs text-[#6d6458]">
+                  Nothing is sent if the same user does this event after the one
+                  that started the rule, by the time the message is due.
+                </p>
+                <ErrorLine message={fieldError('unless_event')} />
+              </div>
+            </div>
+            {trimmedUnless !== '' && waitIsZero ? (
+              <p className="rounded-md bg-[#f3e8c8]/70 px-3 py-2 text-xs text-[#7a5a12]">
+                Wait is 0, so this rule sends immediately. Add a wait if you
+                want time for <code className="font-mono">{trimmedUnless}</code>{' '}
+                to cancel it first.
+              </p>
+            ) : null}
+          </section>
+
+          <section className="space-y-5 pt-6">
+            <p className="text-xs font-medium tracking-wide text-[#6d6458] uppercase">
+              4. Channel & message
+            </p>
+            <div>
+              <label
+                htmlFor="field-channel_id"
+                className="block text-sm font-medium text-[#3f3830]"
+              >
+                Send through
+              </label>
+              <select
+                id="field-channel_id"
+                value={channelId}
+                onChange={(event) => {
+                  const next = event.target.value
+                  setChannelId(next)
+                  setMessage(
+                    rule && rule.channel_id === next ? rule.message : {},
+                  )
+                }}
+                aria-invalid={fieldError('channel_id') ? true : undefined}
+                className={`${inputLook} mt-1 w-full`}
+              >
+                {channelId === '' ? (
+                  <option value="">Choose a channel</option>
+                ) : null}
+                {channels.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name} ({item.kind_label})
+                  </option>
+                ))}
+              </select>
+              {channels.length === 0 ? (
+                <p className="mt-1 text-sm text-[#a8321f]">
+                  {rule && !rule.channel
+                    ? 'The channel this rule used was removed, and no other is connected.'
+                    : 'No channel is connected.'}{' '}
+                  <Link
+                    to={`/products/${productId}/channels`}
+                    className="underline underline-offset-2"
+                  >
+                    Connect one on Channels
+                  </Link>
+                  .
+                </p>
+              ) : rule && !rule.channel ? (
+                <p className="mt-1 text-sm text-[#a8321f]">
+                  The channel this rule used was removed. Choose another.
+                </p>
+              ) : channel?.status === 'error' ? (
+                <p className="mt-1 text-sm text-[#a8321f]">
+                  This channel has an error and cannot send right now.{' '}
+                  <Link
+                    to={`/products/${productId}/channels`}
+                    className="underline underline-offset-2"
+                  >
+                    Reconnect it on Channels
+                  </Link>
+                  .
+                </p>
+              ) : null}
+              {kind?.recipientTrait ? (
+                <p className="mt-1 text-xs text-[#6d6458]">
+                  Sends to each user's{' '}
+                  <code className="font-mono">{kind.recipientTrait}</code>{' '}
+                  trait. A user without one is skipped.
+                </p>
+              ) : null}
+              <ErrorLine message={fieldError('channel_id')} />
+            </div>
+            {kind ? (
+              <div className="space-y-4">
+                <h4 className="text-sm font-medium text-[#3f3830]">Message</h4>
+                <FieldInputs
+                  key={channelId}
+                  group="message"
+                  fields={kind.messageFields}
+                  values={startMessage}
+                  errorFor={fieldError}
+                />
+              </div>
+            ) : null}
+          </section>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3 border-t border-[#e8e1d4] pt-5">
+          <Button type="submit" disabled={save.isPending}>
+            {save.isPending ? 'Saving…' : rule ? 'Save' : 'Create rule'}
           </Button>
+          <Button variant="quiet" onClick={onDone}>
+            Cancel
+          </Button>
+          {rule ? null : (
+            <span className="text-xs text-[#6d6458]">
+              New rules start turned on.
+            </span>
+          )}
         </div>
-        <ErrorLine message={fieldError('conditions')} />
-      </fieldset>
-      <div>
-        <label
-          htmlFor="field-wait_seconds"
-          className="block text-sm font-medium text-[#3f3830]"
-        >
-          Wait before sending
-        </label>
-        <div className="mt-1 flex gap-2">
-          <input
-            id="field-wait_seconds"
-            value={waitAmount}
-            inputMode="decimal"
-            placeholder="0"
-            onChange={(event) => setWaitAmount(event.target.value)}
-            aria-invalid={fieldError('wait_seconds') ? true : undefined}
-            className={`${inputLook} w-28`}
-          />
-          <select
-            aria-label="Wait unit"
-            value={waitUnit}
-            onChange={(event) => setWaitUnit(event.target.value as WaitUnit)}
-            className={inputLook}
-          >
-            <option value="minutes">minutes</option>
-            <option value="hours">hours</option>
-            <option value="days">days</option>
-          </select>
+        <ErrorLine message={errorFor(save.error, null)} />
+      </div>
+
+      <div className="space-y-4 xl:sticky xl:top-20">
+        <div className="rounded-lg border border-[#ddd4c5] bg-white px-4 py-3 text-sm text-[#3f3830]">
+          <p className="mb-1 text-[11px] font-medium tracking-wide text-[#6d6458] uppercase">
+            Live summary
+          </p>
+          <p>
+            When{' '}
+            <span className="font-mono font-medium text-[#1c1915]">
+              {trimmedEvent || 'an event'}
+            </span>{' '}
+            arrives, {conditionSummary(rows.length)}, send through{' '}
+            <span className="font-medium text-[#1c1915]">
+              {channel?.name ?? 'a channel'}
+            </span>{' '}
+            <span className="font-medium text-[#1c1915]">{waitSummary}</span>
+            {trimmedUnless ? (
+              <>
+                , unless{' '}
+                <span className="font-mono font-medium text-[#1c1915]">
+                  {trimmedUnless}
+                </span>{' '}
+                happens first
+              </>
+            ) : null}
+            .
+          </p>
         </div>
-        <p className="mt-1 text-xs text-[#6d6458]">
-          0 sends at once. Up to 30 days. The message, the channel and whether
-          the rule is on are read when the wait ends.
-        </p>
-        <ErrorLine message={fieldError('wait_seconds')} />
-      </div>
-      <div>
-        <label
-          htmlFor="field-unless_event"
-          className="block text-sm font-medium text-[#3f3830]"
-        >
-          Unless this event happens{' '}
-          <span className="font-normal text-[#6d6458]">(optional)</span>
-        </label>
-        <input
-          id="field-unless_event"
-          list="rule-event-names"
-          value={unlessEvent}
-          placeholder="order_paid"
-          onChange={(event) => setUnlessEvent(event.target.value)}
-          aria-invalid={fieldError('unless_event') ? true : undefined}
-          className={`${inputLook} mt-1 w-full font-mono`}
-        />
-        <p className="mt-1 text-xs text-[#6d6458]">
-          Nothing is sent if the same user does this event after the one that
-          started the rule, by the time the message is due.
-        </p>
-        <ErrorLine message={fieldError('unless_event')} />
-      </div>
-      <div>
-        <label
-          htmlFor="field-channel_id"
-          className="block text-sm font-medium text-[#3f3830]"
-        >
-          Send through
-        </label>
-        <select
-          id="field-channel_id"
-          value={channelId}
-          onChange={(event) => {
-            const next = event.target.value
-            setChannelId(next)
-            setMessage(rule && rule.channel_id === next ? rule.message : {})
-          }}
-          aria-invalid={fieldError('channel_id') ? true : undefined}
-          className={`${inputLook} mt-1 w-full`}
-        >
-          {channelId === '' ? <option value="">Choose a channel</option> : null}
-          {channels.map((item) => (
-            <option key={item.id} value={item.id}>
-              {item.name} ({item.kind_label})
-            </option>
-          ))}
-        </select>
-        {rule && !rule.channel ? (
-          <p className="mt-1 text-sm text-[#a8321f]">
-            The channel this rule used was removed. Choose another.
-          </p>
-        ) : null}
-        {kind?.recipientTrait ? (
-          <p className="mt-1 text-xs text-[#6d6458]">
-            Sends to each user's{' '}
-            <code className="font-mono">{kind.recipientTrait}</code> trait. A
-            user without one is skipped.
-          </p>
-        ) : null}
-        <ErrorLine message={fieldError('channel_id')} />
-      </div>
-      {kind ? (
-        <div className="grid gap-5 lg:grid-cols-[1fr_16rem]">
-          <div className="space-y-4">
-            <h4 className="text-sm font-medium text-[#3f3830]">Message</h4>
-            <FieldInputs
-              key={channelId}
-              group="message"
-              fields={kind.messageFields}
-              values={startMessage}
-              errorFor={fieldError}
-            />
-            <div className="rounded-md border border-dashed border-[#cfc6b8] px-4 py-3">
+
+        {kind ? (
+          <>
+            <div className="rounded-lg border border-dashed border-[#cfc6b8] bg-white/70 px-4 py-3">
               <h4 className="mb-2 text-sm font-medium text-[#3f3830]">
                 Preview
               </h4>
-              {eventName.trim() === '' ? (
+              {trimmedEvent === '' ? (
                 <p className="text-sm text-[#6d6458]">
                   Enter the event name to see a preview.
                 </p>
@@ -701,22 +1000,10 @@ function RuleEditor({
                 <Preview data={previewData} />
               )}
             </div>
-          </div>
-          <VariableList
-            properties={Object.keys(previewData?.event?.properties ?? {})}
-            traits={Object.keys(previewData?.user?.traits ?? {})}
-          />
-        </div>
-      ) : null}
-      <div className="flex gap-3">
-        <Button type="submit" disabled={save.isPending}>
-          {save.isPending ? 'Saving…' : rule ? 'Save' : 'Create rule'}
-        </Button>
-        <Button variant="quiet" onClick={onDone}>
-          Cancel
-        </Button>
+            <VariableList properties={previewProps} traits={previewTraits} />
+          </>
+        ) : null}
       </div>
-      <ErrorLine message={errorFor(save.error, null)} />
     </form>
   )
 }
@@ -756,6 +1043,169 @@ function RuleCopyButton({
   )
 }
 
+/** One clear "what to do next" strip above the rules list. */
+function NextStepBanner({
+  productId,
+  rules,
+  channels,
+  seenNames,
+  eventsLoaded,
+}: {
+  productId: string
+  rules: Rule[]
+  channels: Channel[]
+  seenNames: Set<string>
+  eventsLoaded: boolean
+}) {
+  // With no channel at all, no rule can send and the editor has none to pick.
+  if (channels.length === 0) {
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#e3b8ad] bg-[#f6dcd5]/60 px-4 py-3 text-sm text-[#a8321f]">
+        <div>
+          <p className="font-medium">No channel is connected.</p>
+          <p className="mt-0.5">
+            A rule sends through a channel. Connect one, then choose it on each
+            rule below.
+          </p>
+        </div>
+        <Link
+          to={`/products/${productId}/channels`}
+          className={linkButtonQuiet}
+        >
+          Connect a channel
+        </Link>
+      </div>
+    )
+  }
+
+  const active = rules.filter((rule) => rule.enabled)
+  if (active.length === 0) {
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#ddd4c5] bg-white/60 px-4 py-3 text-sm text-[#3f3830]">
+        <p>All rules are turned off. Turn one on to start sending messages.</p>
+      </div>
+    )
+  }
+
+  const removedCount = active.filter((rule) => !rule.channel).length
+  if (removedCount > 0) {
+    return (
+      <div className="rounded-lg border border-[#e3b8ad] bg-[#f6dcd5]/60 px-4 py-3 text-sm text-[#a8321f]">
+        <p className="font-medium">
+          {removedCount === 1
+            ? '1 active rule has a removed channel.'
+            : `${removedCount} active rules have removed channels.`}
+        </p>
+        <p className="mt-0.5">
+          Edit the rule below to choose another channel so it can send again.
+        </p>
+      </div>
+    )
+  }
+
+  const brokenCount = active.filter(
+    (rule) =>
+      channels.find((channel) => channel.id === rule.channel_id)?.status ===
+      'error',
+  ).length
+  if (brokenCount > 0) {
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#e3b8ad] bg-[#f6dcd5]/60 px-4 py-3 text-sm text-[#a8321f]">
+        <div>
+          <p className="font-medium">
+            {brokenCount === 1
+              ? '1 active rule uses a channel with an error.'
+              : `${brokenCount} active rules use channels with errors.`}
+          </p>
+          <p className="mt-0.5">
+            Reconnect the channel before this rule can deliver messages.
+          </p>
+        </div>
+        <Link
+          to={`/products/${productId}/channels`}
+          className={linkButtonQuiet}
+        >
+          Open Channels
+        </Link>
+      </div>
+    )
+  }
+
+  if (eventsLoaded) {
+    const waiting = active.filter((rule) => !seenNames.has(rule.event_name))
+    if (waiting.length > 0) {
+      return (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#e5d29c] bg-[#f3e8c8]/60 px-4 py-3 text-sm text-[#7a5a12]">
+          <div className="min-w-0 flex-1">
+            <p className="font-medium">
+              {waiting.length === 1
+                ? '1 active rule is waiting for its event to arrive.'
+                : `${waiting.length} active rules are waiting for their events to arrive.`}
+            </p>
+            <p className="mt-0.5">
+              Click <strong>Copy for agent</strong> on a rule to get the exact
+              event and trait calls for your app, or open Setup to wire
+              everything at once.
+            </p>
+          </div>
+          <div className="flex shrink-0 flex-wrap gap-2">
+            <Link
+              to={`/products/${productId}/setup`}
+              className={linkButtonQuiet}
+            >
+              Open Setup
+            </Link>
+          </div>
+        </div>
+      )
+    }
+  }
+
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#ddd4c5] bg-white/60 px-4 py-3 text-sm text-[#3f3830]">
+      <p>
+        Active rules are ready to match incoming events. Check Activity to see
+        sent, scheduled, skipped, or failed messages.
+      </p>
+      <Link
+        to={`/products/${productId}/activity`}
+        className="shrink-0 font-medium underline decoration-[#cfc6b8] underline-offset-2 hover:decoration-[#1c1915]"
+      >
+        Open Activity
+      </Link>
+    </div>
+  )
+}
+
+function StepPill({
+  number,
+  label,
+  state,
+}: {
+  number: number
+  label: string
+  state: 'done' | 'current' | 'next'
+}) {
+  const dot =
+    state === 'done'
+      ? 'bg-[#2f6b3a] text-[#f3efe6]'
+      : state === 'current'
+        ? 'bg-[#1c1915] text-[#f3efe6]'
+        : 'bg-[#e8e1d4] text-[#6d6458]'
+  const text =
+    state === 'next' ? 'text-[#6d6458]' : 'font-medium text-[#1c1915]'
+  return (
+    <span className="inline-flex items-center gap-2 text-sm">
+      <span
+        className={`inline-flex h-5 w-5 items-center justify-center rounded-full text-xs font-medium ${dot}`}
+      >
+        {number}
+      </span>
+      <span className={text}>{label}</span>
+    </span>
+  )
+}
+
 export function RulesPage() {
   const productId = useProductId()
   const queryClient = useQueryClient()
@@ -773,6 +1223,13 @@ export function RulesPage() {
   const kinds = useQuery({
     queryKey: ['channel-kinds'],
     queryFn: () => unwrap(api['channel-kinds'].$get()),
+  })
+  const eventNames = useQuery({
+    queryKey: ['event-names', productId],
+    queryFn: () =>
+      unwrap(
+        api.products[':id']['event-names'].$get({ param: { id: productId } }),
+      ),
   })
   const toggle = useMutation({
     mutationFn: (rule: Rule) =>
@@ -799,6 +1256,8 @@ export function RulesPage() {
   const rules: Rule[] = list.data?.rules ?? []
   const channels: Channel[] = channelList.data?.channels ?? []
   const kindList: Kind[] = kinds.data?.kinds ?? []
+  const seenEvents: SeenEventName[] = eventNames.data?.event_names ?? []
+  const seenNames = new Set(seenEvents.map((item) => item.name))
   const ready = list.data != null && channelList.data != null
   const noChannels = channelList.data != null && channels.length === 0
   const newButton = (
@@ -809,26 +1268,20 @@ export function RulesPage() {
 
   return (
     <section>
-      <div className="flex items-center justify-between">
-        <h2 className="font-serif text-2xl">Rules</h2>
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h2 className="font-serif text-2xl">Rules</h2>
+          <p className="mt-1 text-sm text-[#6d6458]">
+            Decide which incoming event sends a message, when it goes out, and
+            on which channel.
+          </p>
+        </div>
         {rules.length > 0 && editing === null ? newButton : null}
       </div>
       <div className="mt-6 space-y-6">
         {list.isError ? <ErrorLine message={list.error.message} /> : null}
         {channelList.isError ? (
           <ErrorLine message={channelList.error.message} />
-        ) : null}
-        {noChannels && editing === null ? (
-          <p className="text-sm text-[#3f3830]">
-            A rule sends through a channel.{' '}
-            <Link
-              to={`/products/${productId}/channels`}
-              className="underline underline-offset-2"
-            >
-              Connect a channel
-            </Link>{' '}
-            first.
-          </p>
         ) : null}
         {editing !== null && ready ? (
           <RuleEditor
@@ -837,83 +1290,235 @@ export function RulesPage() {
             rule={editing === 'new' ? null : editing}
             channels={channels}
             kinds={kindList}
+            seenEvents={seenEvents}
             onDone={() => setEditing(null)}
           />
         ) : null}
         {editing === null && list.data && rules.length === 0 ? (
-          <EmptyState title="No rules yet" action={newButton}>
+          <EmptyState
+            title="No rules yet"
+            action={
+              <div className="space-y-6">
+                <div className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2">
+                  <StepPill
+                    number={1}
+                    label="Connect a channel"
+                    state={noChannels ? 'current' : 'done'}
+                  />
+                  <StepPill
+                    number={2}
+                    label="Create a rule"
+                    state={noChannels ? 'next' : 'current'}
+                  />
+                  <StepPill number={3} label="Send events" state="next" />
+                </div>
+                {noChannels ? (
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-center gap-3">
+                      <Link
+                        to={`/products/${productId}/channels`}
+                        className={linkButtonPrimary}
+                      >
+                        Connect a channel
+                      </Link>
+                      {newButton}
+                    </div>
+                    <p className="text-xs text-[#6d6458]">
+                      A rule sends through a channel, so connect one first.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    <div>{newButton}</div>
+                    <p className="text-xs text-[#6d6458]">
+                      {channels.length === 1
+                        ? '1 channel connected'
+                        : `${channels.length} channels connected`}
+                      {eventNames.data
+                        ? seenEvents.length > 0
+                          ? ` · ${seenEvents.length} event ${seenEvents.length === 1 ? 'name' : 'names'} seen`
+                          : ' · no events received yet (you can still create a rule now)'
+                        : ''}
+                      .
+                    </p>
+                  </div>
+                )}
+              </div>
+            }
+          >
             A rule sends a message on one of your channels when an event you
             choose arrives and its conditions hold.
           </EmptyState>
         ) : null}
+        {editing === null && rules.length > 0 && channelList.data ? (
+          <NextStepBanner
+            productId={productId}
+            rules={rules}
+            channels={channels}
+            seenNames={seenNames}
+            eventsLoaded={eventNames.data != null}
+          />
+        ) : null}
         {rules.length > 0 ? (
-          <ul className="divide-y divide-[#ddd4c5] rounded-lg border border-[#ddd4c5] bg-white/60">
-            {rules.map((rule) => (
-              <li key={rule.id} className="px-5 py-4">
-                <div className="flex items-center justify-between gap-4">
-                  <div className="min-w-0">
-                    <p className="font-medium">{rule.name}</p>
-                    <p className="mt-0.5 text-sm break-words text-[#6d6458]">
-                      When <span className="font-mono">{rule.event_name}</span>,{' '}
-                      {conditionSummary(rule.conditions.length)}, send through{' '}
-                      {rule.channel ? (
-                        rule.channel.name
-                      ) : (
-                        <span className="text-[#a8321f]">
-                          a removed channel
+          <ul className="divide-y divide-[#ddd4c5] rounded-xl border border-[#ddd4c5] bg-white/70">
+            {rules.map((rule) => {
+              const matchedChannel = channels.find(
+                (item) => item.id === rule.channel_id,
+              )
+              const kind = rule.channel
+                ? kindList.find((item) => item.kind === rule.channel?.kind)
+                : undefined
+              const seen = seenNames.has(rule.event_name)
+              return (
+                <li key={rule.id} className="px-5 py-4">
+                  <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between xl:gap-6">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <p className="font-medium">{rule.name}</p>
+                        <span
+                          className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-medium ${rule.enabled ? 'bg-[#dcebdc] text-[#2f6b3a]' : 'bg-[#e8e1d4] text-[#6d6458]'}`}
+                        >
+                          {rule.enabled ? 'On' : 'Off'}
                         </span>
-                      )}{' '}
-                      {waitLabel(rule.wait_seconds)}
-                      {rule.unless_event ? (
-                        <>
-                          , unless{' '}
-                          <span className="font-mono">{rule.unless_event}</span>{' '}
-                          happens before then
-                        </>
-                      ) : null}
-                    </p>
+                      </div>
+                      <p className="mt-1 text-sm break-words text-[#3f3830]">
+                        When{' '}
+                        <span className="font-mono">{rule.event_name}</span>,{' '}
+                        {conditionSummary(rule.conditions.length)}, send through{' '}
+                        {rule.channel ? (
+                          rule.channel.name
+                        ) : (
+                          <span className="text-[#a8321f]">
+                            a removed channel
+                          </span>
+                        )}{' '}
+                        {waitLabel(rule.wait_seconds)}
+                        {rule.unless_event ? (
+                          <>
+                            , unless{' '}
+                            <span className="font-mono">
+                              {rule.unless_event}
+                            </span>{' '}
+                            happens before then
+                          </>
+                        ) : null}
+                      </p>
+                      <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+                        {eventNames.data ? (
+                          seen ? (
+                            <span className="inline-flex items-center gap-1.5 rounded-full bg-[#dcebdc]/70 px-2 py-0.5 text-[#2f6b3a]">
+                              <span
+                                aria-hidden="true"
+                                className="inline-block h-1.5 w-1.5 rounded-full bg-[#2f6b3a]"
+                              />
+                              Event seen
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1.5 rounded-full bg-[#f3e8c8] px-2 py-0.5 text-[#7a5a12]">
+                              <span
+                                aria-hidden="true"
+                                className="inline-block h-1.5 w-1.5 rounded-full bg-[#b8861e]"
+                              />
+                              Waiting for{' '}
+                              <span className="font-mono">
+                                {rule.event_name}
+                              </span>
+                            </span>
+                          )
+                        ) : null}
+                        {kind?.recipientTrait ? (
+                          <span className="rounded-full bg-[#e8e1d4] px-2 py-0.5 text-[#3f3830]">
+                            Needs trait:{' '}
+                            <span className="font-mono">
+                              {kind.recipientTrait}
+                            </span>
+                          </span>
+                        ) : null}
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 flex-wrap items-center gap-2">
+                      <RuleCopyButton
+                        productId={productId}
+                        rule={rule}
+                        kinds={kindList}
+                        kindsLoading={kinds.isPending}
+                      />
+                      <Button variant="quiet" onClick={() => setEditing(rule)}>
+                        Edit
+                      </Button>
+                      <Link
+                        to={`/products/${productId}/activity?rule_id=${encodeURIComponent(rule.id)}`}
+                        className={linkButtonQuiet}
+                      >
+                        Activity
+                      </Link>
+                      <Button
+                        variant="quiet"
+                        disabled={toggle.isPending}
+                        onClick={() => toggle.mutate(rule)}
+                      >
+                        {rule.enabled ? 'Turn off' : 'Turn on'}
+                      </Button>
+                      <Button
+                        variant="quiet"
+                        disabled={remove.isPending}
+                        onClick={() => {
+                          if (
+                            window.confirm(
+                              `Delete "${rule.name}"? Messages it has not sent yet will be skipped.`,
+                            )
+                          ) {
+                            remove.mutate(rule.id)
+                          }
+                        }}
+                      >
+                        Delete
+                      </Button>
+                    </div>
                   </div>
-                  <span
-                    className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-medium ${rule.enabled ? 'bg-[#dcebdc] text-[#2f6b3a]' : 'bg-[#e8e1d4] text-[#6d6458]'}`}
-                  >
-                    {rule.enabled ? 'On' : 'Off'}
-                  </span>
-                </div>
-                <div className="mt-3 flex flex-wrap gap-2">
-                  <RuleCopyButton
-                    productId={productId}
-                    rule={rule}
-                    kinds={kindList}
-                    kindsLoading={kinds.isPending}
-                  />
-                  <Button variant="quiet" onClick={() => setEditing(rule)}>
-                    Edit
-                  </Button>
-                  <Button
-                    variant="quiet"
-                    disabled={toggle.isPending}
-                    onClick={() => toggle.mutate(rule)}
-                  >
-                    {rule.enabled ? 'Turn off' : 'Turn on'}
-                  </Button>
-                  <Button
-                    variant="quiet"
-                    disabled={remove.isPending}
-                    onClick={() => {
-                      if (
-                        window.confirm(
-                          `Delete "${rule.name}"? Messages it has not sent yet will be skipped.`,
-                        )
-                      ) {
-                        remove.mutate(rule.id)
-                      }
-                    }}
-                  >
-                    Delete
-                  </Button>
-                </div>
-              </li>
-            ))}
+                  {!rule.channel ? (
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-md bg-[#f6dcd5]/60 px-3 py-2">
+                      <p role="alert" className="text-sm text-[#a8321f]">
+                        This rule's channel was removed.{' '}
+                        {noChannels
+                          ? 'Connect a channel, then choose it here so it can send again.'
+                          : 'Choose another channel so it can send again.'}
+                      </p>
+                      {noChannels ? (
+                        <Link
+                          to={`/products/${productId}/channels`}
+                          className={linkButtonQuiet}
+                        >
+                          Open Channels
+                        </Link>
+                      ) : (
+                        <Button
+                          variant="quiet"
+                          onClick={() => setEditing(rule)}
+                        >
+                          Choose channel
+                        </Button>
+                      )}
+                    </div>
+                  ) : matchedChannel?.status === 'error' ? (
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-md bg-[#f6dcd5]/60 px-3 py-2">
+                      <p role="alert" className="text-sm text-[#a8321f]">
+                        Channel "{matchedChannel.name}" has an error
+                        {matchedChannel.status_reason
+                          ? `: ${matchedChannel.status_reason}`
+                          : '.'}
+                      </p>
+                      <Link
+                        to={`/products/${productId}/channels`}
+                        className={linkButtonQuiet}
+                      >
+                        Fix channel
+                      </Link>
+                    </div>
+                  ) : null}
+                </li>
+              )
+            })}
           </ul>
         ) : null}
         <ErrorLine message={toggle.error?.message} />
