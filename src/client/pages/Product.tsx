@@ -103,21 +103,27 @@ function SidebarCounts({ productId }: { productId: string }) {
       unwrap(api.products[':id'].keys.$get({ param: { id: productId } })),
   })
 
-  const badgeFor: Record<string, string | null> = {
-    events: eventNames.data ? String(eventNames.data.event_names.length) : null,
-    channels: channels.data ? String(channels.data.channels.length) : null,
-    rules: rules.data
-      ? String(rules.data.rules.filter((rule) => rule.enabled).length)
-      : null,
-    keys: keys.data
-      ? String(keys.data.keys.filter((key) => !key.revoked_at).length)
-      : null,
+  // What each badge counts; `of` completes its tooltip, as in "2 active".
+  const badgeFor: Record<string, { count?: number; of: string }> = {
+    events: {
+      count: eventNames.data?.event_names.length,
+      of: eventNames.data?.event_names.length === 1 ? 'name' : 'names',
+    },
+    channels: { count: channels.data?.channels.length, of: 'connected' },
+    rules: {
+      count: rules.data?.rules.filter((rule) => rule.enabled).length,
+      of: 'active',
+    },
+    keys: {
+      count: keys.data?.keys.filter((key) => !key.revoked_at).length,
+      of: 'active',
+    },
   }
 
   return (
     <ul className="flex gap-1 overflow-x-auto lg:flex-col lg:overflow-visible">
       {menu.map((item) => {
-        const count = badgeFor[item.to] ?? null
+        const badge = badgeFor[item.to]
         return (
           <li key={item.to} className="shrink-0">
             <NavLink
@@ -129,12 +135,13 @@ function SidebarCounts({ productId }: { productId: string }) {
               {({ isActive }) => (
                 <>
                   <span>{item.label}</span>
-                  {count !== null ? (
+                  {badge?.count !== undefined ? (
                     <span
                       aria-hidden="true"
+                      title={`${badge.count} ${badge.of}`}
                       className={`rounded-full px-1.5 py-0.5 font-mono text-[11px] leading-none ${isActive ? 'bg-white/15 text-[#f3efe6]' : 'bg-[#e3dacb] text-[#6d6458]'}`}
                     >
-                      {count}
+                      {badge.count}
                     </span>
                   ) : null}
                 </>
@@ -166,8 +173,8 @@ export function ProductLayout() {
 
   return (
     <div className="flex min-h-[calc(100vh-3.5rem)] flex-col lg:flex-row">
-      <aside className="border-b border-[#ddd4c5] bg-[#ece6da]/60 lg:sticky lg:top-14 lg:h-[calc(100vh-3.5rem)] lg:w-64 lg:shrink-0 lg:border-r lg:border-b-0">
-        <div className="flex flex-col gap-5 px-4 py-4 lg:h-full lg:px-5 lg:py-6">
+      <aside className="border-b border-[#ddd4c5] bg-[#ece6da]/60 lg:sticky lg:top-14 lg:h-[calc(100vh-3.5rem)] lg:w-64 lg:overflow-y-auto lg:shrink-0 lg:border-r lg:border-b-0">
+        <div className="flex flex-col gap-5 px-4 py-4 lg:min-h-full lg:px-5 lg:py-6">
           <div>
             <Link
               to="/products"

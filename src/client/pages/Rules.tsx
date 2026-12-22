@@ -561,7 +561,7 @@ function RuleEditor({
   const trimmedUnless = unlessEvent.trim()
   const eventSeen = seenEvents.find((item) => item.name === trimmedEvent)
   const currentWait = waitSecondsOf(waitAmount, waitUnit)
-  const waitIsZero = typeof currentWait === 'number' && currentWait <= 0
+  const waitIsZero = currentWait === 0
   const waitSummary =
     typeof currentWait === 'number' && currentWait >= 0
       ? waitLabel(currentWait)
@@ -887,7 +887,20 @@ function RuleEditor({
                   </option>
                 ))}
               </select>
-              {rule && !rule.channel ? (
+              {channels.length === 0 ? (
+                <p className="mt-1 text-sm text-[#a8321f]">
+                  {rule && !rule.channel
+                    ? 'The channel this rule used was removed, and no other is connected.'
+                    : 'No channel is connected.'}{' '}
+                  <Link
+                    to={`/products/${productId}/channels`}
+                    className="underline underline-offset-2"
+                  >
+                    Connect one on Channels
+                  </Link>
+                  .
+                </p>
+              ) : rule && !rule.channel ? (
                 <p className="mt-1 text-sm text-[#a8321f]">
                   The channel this rule used was removed. Choose another.
                 </p>
@@ -1044,6 +1057,27 @@ function NextStepBanner({
   seenNames: Set<string>
   eventsLoaded: boolean
 }) {
+  // With no channel at all, no rule can send and the editor has none to pick.
+  if (channels.length === 0) {
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#e3b8ad] bg-[#f6dcd5]/60 px-4 py-3 text-sm text-[#a8321f]">
+        <div>
+          <p className="font-medium">No channel is connected.</p>
+          <p className="mt-0.5">
+            A rule sends through a channel. Connect one, then choose it on each
+            rule below.
+          </p>
+        </div>
+        <Link
+          to={`/products/${productId}/channels`}
+          className={linkButtonQuiet}
+        >
+          Connect a channel
+        </Link>
+      </div>
+    )
+  }
+
   const active = rules.filter((rule) => rule.enabled)
   if (active.length === 0) {
     return (
@@ -1445,12 +1479,26 @@ export function RulesPage() {
                   {!rule.channel ? (
                     <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-md bg-[#f6dcd5]/60 px-3 py-2">
                       <p role="alert" className="text-sm text-[#a8321f]">
-                        This rule's channel was removed. Choose another channel
-                        so it can send again.
+                        This rule's channel was removed.{' '}
+                        {noChannels
+                          ? 'Connect a channel, then choose it here so it can send again.'
+                          : 'Choose another channel so it can send again.'}
                       </p>
-                      <Button variant="quiet" onClick={() => setEditing(rule)}>
-                        Choose channel
-                      </Button>
+                      {noChannels ? (
+                        <Link
+                          to={`/products/${productId}/channels`}
+                          className={linkButtonQuiet}
+                        >
+                          Open Channels
+                        </Link>
+                      ) : (
+                        <Button
+                          variant="quiet"
+                          onClick={() => setEditing(rule)}
+                        >
+                          Choose channel
+                        </Button>
+                      )}
                     </div>
                   ) : matchedChannel?.status === 'error' ? (
                     <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-md bg-[#f6dcd5]/60 px-3 py-2">
