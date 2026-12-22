@@ -1,16 +1,8 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link, NavLink, Outlet, useParams } from 'react-router'
 import { api, unwrap } from '../api'
-import {
-  Button,
-  copyToClipboard,
-  ErrorLine,
-  errorFor,
-  Field,
-  formValue,
-} from '../ui'
-import { productsKey } from './Products'
+import { copyToClipboard, ErrorLine } from '../ui'
 
 /** One entry per stage that adds a screen to a product. */
 const menu = [
@@ -20,6 +12,7 @@ const menu = [
   { to: 'rules', label: 'Rules' },
   { to: 'activity', label: 'Activity' },
   { to: 'keys', label: 'Keys' },
+  { to: 'settings', label: 'Settings' },
 ]
 
 export function productKey(id: string) {
@@ -28,55 +21,6 @@ export function productKey(id: string) {
 
 export function useProductId(): string {
   return useParams().productId ?? ''
-}
-
-function RenameForm({
-  id,
-  name,
-  onDone,
-}: {
-  id: string
-  name: string
-  onDone: () => void
-}) {
-  const queryClient = useQueryClient()
-  const rename = useMutation({
-    mutationFn: (newName: string) =>
-      unwrap(
-        api.products[':id'].$patch({ param: { id }, json: { name: newName } }),
-      ),
-    onSuccess: async ({ product }) => {
-      queryClient.setQueryData(productKey(id), { product })
-      await queryClient.invalidateQueries({ queryKey: productsKey })
-      onDone()
-    },
-  })
-  return (
-    <form
-      noValidate
-      className="space-y-3"
-      onSubmit={(event) => {
-        event.preventDefault()
-        rename.mutate(formValue(event.currentTarget, 'name'))
-      }}
-    >
-      <Field
-        label="Product name"
-        name="name"
-        defaultValue={name}
-        error={errorFor(rename.error, 'name')}
-      />
-      <ErrorLine message={errorFor(rename.error, null)} />
-      <div className="flex gap-2">
-        <Button type="submit" disabled={rename.isPending}>
-          Save
-        </Button>
-        <Button variant="quiet" onClick={onDone}>
-          Cancel
-        </Button>
-      </div>
-    </form>
-  )
 }
 
 function SidebarCounts({ productId }: { productId: string }) {
@@ -156,7 +100,6 @@ function SidebarCounts({ productId }: { productId: string }) {
 
 export function ProductLayout() {
   const id = useProductId()
-  const [renaming, setRenaming] = useState(false)
   const [copiedId, setCopiedId] = useState(false)
   const product = useQuery({
     queryKey: productKey(id),
@@ -184,41 +127,24 @@ export function ProductLayout() {
             </Link>
             <div className="mt-3">
               {product.data ? (
-                renaming ? (
-                  <RenameForm
-                    id={id}
-                    name={product.data.product.name}
-                    onDone={() => setRenaming(false)}
-                  />
-                ) : (
-                  <div className="space-y-1.5">
-                    <div className="flex items-start justify-between gap-2">
-                      <h1 className="min-w-0 break-words font-serif text-2xl font-normal leading-tight text-[#1c1915]">
-                        {product.data.product.name}
-                      </h1>
-                      <button
-                        type="button"
-                        onClick={() => setRenaming(true)}
-                        className="shrink-0 rounded border border-[#cfc6b8] px-2 py-0.5 text-xs text-[#3f3830] hover:bg-[#e5ddd0]"
-                      >
-                        Rename
-                      </button>
-                    </div>
-                    <button
-                      type="button"
-                      title="Copy product ID"
-                      onClick={async () => {
-                        if (await copyToClipboard(id)) {
-                          setCopiedId(true)
-                          setTimeout(() => setCopiedId(false), 1500)
-                        }
-                      }}
-                      className="block max-w-full truncate font-mono text-[11px] text-[#6d6458] hover:text-[#1c1915]"
-                    >
-                      {copiedId ? 'Copied ID' : id}
-                    </button>
-                  </div>
-                )
+                <div className="space-y-1.5">
+                  <h1 className="break-words font-serif text-2xl font-normal leading-tight text-[#1c1915]">
+                    {product.data.product.name}
+                  </h1>
+                  <button
+                    type="button"
+                    title="Copy product ID"
+                    onClick={async () => {
+                      if (await copyToClipboard(id)) {
+                        setCopiedId(true)
+                        setTimeout(() => setCopiedId(false), 1500)
+                      }
+                    }}
+                    className="block max-w-full truncate font-mono text-[11px] text-[#6d6458] hover:text-[#1c1915]"
+                  >
+                    {copiedId ? 'Copied ID' : id}
+                  </button>
+                </div>
               ) : (
                 <div className="h-7 w-32 animate-pulse rounded bg-[#e3dacb]" />
               )}

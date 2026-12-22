@@ -12,6 +12,7 @@ import { requireSession } from './auth/session'
 import { readMeta } from './db/meta'
 import { type AppEnv, apiError } from './http'
 import { ingestRoutes } from './ingest'
+import { pruneMeta } from './pipeline/prune'
 import { oldestOverdueSeconds } from './pipeline/tick'
 import { gitSha } from './sha'
 import { unsubscribeRoutes } from './unsubscribe/routes'
@@ -58,6 +59,7 @@ app.get('/health', async (c) => {
         rows.get('queue_sends_last_ping_at'),
       ),
       oldest_overdue_seconds: overdue,
+      prune_age_seconds: ageSeconds(now, rows.get(pruneMeta.lastRunAt)),
     })
   } catch (error) {
     console.log(
@@ -75,6 +77,7 @@ app.get('/health', async (c) => {
         queue_events_age_seconds: null,
         queue_sends_age_seconds: null,
         oldest_overdue_seconds: null,
+        prune_age_seconds: null,
       },
       503,
     )

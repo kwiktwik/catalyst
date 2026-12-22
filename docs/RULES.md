@@ -78,7 +78,7 @@ Every step is safe to run twice. The same `event_id` posted twice makes one deli
 
 1. **Claim**: `queued` to `sending`, `attempts + 1`, `lease_until` 2 minutes ahead, in one conditional `UPDATE … RETURNING`. No row back means another consumer has it or it is finished: nothing happens. So a sends message delivered twice sends once.
 2. **Checks**, on the state at this moment; the first that fails ends the delivery `skipped`:
-   1. the rule exists, is on and is not deleted, else `rule_off`;
+   1. the rule exists, is on and is not deleted, and neither is its product, else `rule_off`;
    2. the rule's channel (read now, not when the event arrived) exists, else `channel_removed`;
    3. the rule has an `unless_event` and this user has an event of that name whose `occurred_at` is later than the triggering event's, else `unless_event_happened` (the event name is in `last_error`). It is read now from `events`; nothing is cancelled when the other event arrives, so the order the two arrive in does not matter. The same event before the trigger, or from another user, does not stop it;
    4. the kind has a `recipientTrait` and the profile has no value for it, else `no_address` (the trait is in `last_error`);

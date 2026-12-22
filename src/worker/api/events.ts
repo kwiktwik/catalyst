@@ -9,6 +9,7 @@ import { eventNames, events, profiles } from '../db/schema'
 import { type AppEnv, apiError, isoTime } from '../http'
 import { limits } from '../limits'
 import { listSuppressions, suppress, unsuppress } from '../suppressions'
+import { deleteUser } from '../user-data'
 import { ownProduct } from './own-product'
 
 type EventRow = typeof events.$inferSelect
@@ -175,6 +176,15 @@ export const eventRoutes = new Hono<AppEnv>()
         created_at: isoTime(row.createdAt),
       })),
     })
+  })
+  /** Removes the user's profile, events and deliveries, like `DELETE /v1/users/:user_id`. */
+  .delete('/users/:userId', ownProduct, async (c) => {
+    const deleted = await deleteUser(
+      c.env,
+      c.var.productId,
+      c.req.param('userId'),
+    )
+    return c.json({ ok: true as const, deleted })
   })
   .post('/users/:userId/suppressions/:medium', ownProduct, async (c) => {
     const { userId, medium } = c.req.param()

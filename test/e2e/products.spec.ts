@@ -9,7 +9,7 @@ test('R3: create a product, rename it, and see the new name in the list', async 
     page.getByRole('heading', { name: 'Blue kettle shop' }),
   ).toBeVisible()
 
-  await page.getByRole('button', { name: 'Rename' }).click()
+  await page.getByRole('link', { name: 'Settings' }).click()
   await page.getByLabel('Product name').fill('Green kettle shop')
   await page.getByRole('button', { name: 'Save' }).click()
   await expect(

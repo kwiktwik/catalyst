@@ -238,8 +238,11 @@ export async function dispatch(
   const writer: Writer = { env, row, now }
 
   // 2. Checks, in order, on the state at this moment.
+  // A deleted product has no live rule: its waiting deliveries end here.
   const rule = await env.DB.prepare(
-    `SELECT id, name, unless_event, channel_id, message, enabled, deleted_at FROM rules WHERE id = ?1 AND product_id = ?2`,
+    `SELECT r.id, r.name, r.unless_event, r.channel_id, r.message, r.enabled, r.deleted_at
+     FROM rules r JOIN products p ON p.id = r.product_id AND p.deleted_at IS NULL
+     WHERE r.id = ?1 AND r.product_id = ?2`,
   )
     .bind(row.rule_id, row.product_id)
     .first<RuleRow>()
