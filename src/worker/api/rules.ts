@@ -15,6 +15,7 @@ import {
 } from '../pipeline/match'
 import { messageTemplateProblem, previewMessage } from '../pipeline/message'
 import type { TemplateValues } from '../template'
+import { unsubscribeUrlFor } from '../unsubscribe/token'
 import { checkFields } from './channels'
 import { ownProduct } from './own-product'
 
@@ -544,7 +545,13 @@ export const ruleRoutes = new Hono<AppEnv>()
       event: { name: event.name, properties },
       user: { id: event.userId, traits },
       product: { name: product?.name ?? '' },
-      unsubscribe_url: null,
+      unsubscribe_url: adapter.recipientTrait
+        ? await unsubscribeUrlFor(c.env, {
+            productId: c.var.productId,
+            medium: adapter.medium,
+            userId: event.userId,
+          })
+        : null,
     }
     return c.json({
       event: {

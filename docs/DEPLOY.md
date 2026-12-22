@@ -29,7 +29,7 @@ pnpm db:migrate:local
 pnpm dev
 ```
 
-`.dev.vars.example` holds a local `ENCRYPTION_KEY` (32 bytes, base64). It is not the production key. Local state is in `.wrangler/state`.
+`.dev.vars.example` holds a local `ENCRYPTION_KEY` (32 bytes, base64). It is not the production key. Its `PUBLIC_URL` makes local unsubscribe links open `http://localhost:5173`. Local state is in `.wrangler/state`.
 
 Open the printed URL. The app opens on the Log in screen; with `LOGIN_PROVIDERS=dev` from `.dev.vars`, typing any email logs in and the first login makes a local account. `GET /health` answers `200` with `"d1": true`.
 
@@ -55,7 +55,7 @@ curl https://<host>/health
 
 Run bootstrap again. It changes nothing, prints `Nothing to change.`, and exits 0.
 
-**Keep a copy of `ENCRYPTION_KEY` in the team's password manager.** The script prints it once and does not rotate it. Losing it makes every stored channel credential unreadable.
+**Keep a copy of `ENCRYPTION_KEY` in the team's password manager.** The script prints it once and does not rotate it. Losing it makes every stored channel credential unreadable and breaks the unsubscribe link in every message already sent.
 
 `pnpm run deploy` is `vite build`, then `wrangler deploy`. When `PUBLIC_URL` in `wrangler.jsonc` is empty, the script sets it to the `workers.dev` host from the deploy output and deploys once more. Commit that `PUBLIC_URL` so later deploys keep it. This deployment serves `catalyst.kwiktwik.com` (the custom-domain `routes` entry in `wrangler.jsonc`), and `PUBLIC_URL` is that host. Your own deployment can drop the `routes` entry or use its own domain, and set `PUBLIC_URL` to match. The `kwiktwik` login provider needs the `thecurio-auth` Worker to have the `CatalystAuth` entrypoint, deployed before Catalyst. Another deployment drops the `services` entry and picks its own `LOGIN_PROVIDERS`.
 

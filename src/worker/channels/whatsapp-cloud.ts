@@ -200,6 +200,7 @@ function stringList(value: unknown): string[] {
 export const whatsappCloud: ChannelAdapter = {
   kind: 'whatsapp_cloud',
   medium: 'whatsapp',
+  messagesName: 'WhatsApp messages',
   label: 'WhatsApp',
   recipientTrait: 'phone',
   idempotent: false,

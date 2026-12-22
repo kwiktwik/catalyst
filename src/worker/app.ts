@@ -14,6 +14,7 @@ import { type AppEnv, apiError } from './http'
 import { ingestRoutes } from './ingest'
 import { oldestOverdueSeconds } from './pipeline/tick'
 import { gitSha } from './sha'
+import { unsubscribeRoutes } from './unsubscribe/routes'
 
 const app = new Hono<AppEnv>()
 
@@ -128,6 +129,7 @@ api.all('*', notFound)
 app.route('/api', api)
 app.route('/v1', ingestRoutes)
 app.all('/v1/*', notFound)
+app.route('/u', unsubscribeRoutes)
 app.all('/u', notFound)
 app.all('/u/*', notFound)
 app.notFound(notFound)
