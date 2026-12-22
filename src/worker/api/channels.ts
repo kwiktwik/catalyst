@@ -14,6 +14,7 @@ import { getDb } from '../db/client'
 import { channels, products } from '../db/schema'
 import { type AppEnv, apiError, isoTime, jsonBody } from '../http'
 import { limits } from '../limits'
+import { unsubscribeUrlFor } from '../unsubscribe/token'
 import { ownProduct } from './own-product'
 
 /**
@@ -501,7 +502,14 @@ export const channelRoutes = new Hono<AppEnv>()
           config,
           to,
           message: checked.values,
-          unsubscribeUrl: null,
+          // The test user's own link, so a test message looks like a real one.
+          unsubscribeUrl: adapter.recipientTrait
+            ? await unsubscribeUrlFor(c.env, {
+                productId: c.var.productId,
+                medium: adapter.medium,
+                userId,
+              })
+            : null,
           context: {
             product: {
               id: c.var.productId,

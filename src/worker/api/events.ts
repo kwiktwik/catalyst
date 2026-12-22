@@ -1,11 +1,14 @@
 import { and, asc, desc, eq, lt, or, type SQL } from 'drizzle-orm'
+import type { Context } from 'hono'
 import { Hono } from 'hono'
 import { validator } from 'hono/validator'
 import { z } from 'zod'
+import { listMediums } from '../channels'
 import { getDb } from '../db/client'
 import { eventNames, events, profiles } from '../db/schema'
 import { type AppEnv, apiError, isoTime } from '../http'
 import { limits } from '../limits'
+import { listSuppressions, suppress, unsuppress } from '../suppressions'
 import { ownProduct } from './own-product'
 
 type EventRow = typeof events.$inferSelect
@@ -51,7 +54,16 @@ const listQuery = z.object({
 
 const eventsPerPage = 50
 
-/** `/api/products/:id/…`: what the events consumer stored. Read only. */
+function unknownMedium(c: Context<AppEnv>) {
+  return apiError(
+    c,
+    400,
+    'invalid_medium',
+    `The medium must be one of: ${listMediums().join(', ')}.`,
+  )
+}
+
+/** `/api/products/:id/…`: what the events consumer stored, and each user's unsubscribes. */
 export const eventRoutes = new Hono<AppEnv>()
   /** Newest first by `received_at`, 50 a page; `next_before` fetches the next page. `event_id` finds one event (the Activity screen links to it). */
   .get(
@@ -120,7 +132,7 @@ export const eventRoutes = new Hono<AppEnv>()
       })),
     })
   })
-  /** A user's traits and latest 50 events. An unknown user is `profile: null` and no events, not an error. */
+  /** A user's traits, latest 50 events and unsubscribes. An unknown user is `profile: null` and no events, not an error. */
   .get('/users/:userId', ownProduct, async (c) => {
     const userId = c.req.param('userId')
     const db = getDb(c.env)
@@ -134,14 +146,17 @@ export const eventRoutes = new Hono<AppEnv>()
         ),
       )
       .limit(1)
-    const rows = await db
-      .select()
-      .from(events)
-      .where(
-        and(eq(events.productId, c.var.productId), eq(events.userId, userId)),
-      )
-      .orderBy(desc(events.receivedAt), desc(events.eventId))
-      .limit(eventsPerPage)
+    const [rows, unsubscribed] = await Promise.all([
+      db
+        .select()
+        .from(events)
+        .where(
+          and(eq(events.productId, c.var.productId), eq(events.userId, userId)),
+        )
+        .orderBy(desc(events.receivedAt), desc(events.eventId))
+        .limit(eventsPerPage),
+      listSuppressions(c.env, c.var.productId, userId),
+    ])
     return c.json({
       user_id: userId,
       profile: profile
@@ -152,5 +167,29 @@ export const eventRoutes = new Hono<AppEnv>()
           }
         : null,
       events: rows.map(eventJson),
+      /** The mediums a person has an address on: one switch each. */
+      mediums: listMediums({ perUser: true }),
+      unsubscribed: unsubscribed.map((row) => ({
+        medium: row.medium,
+        source: row.source,
+        created_at: isoTime(row.createdAt),
+      })),
     })
+  })
+  .post('/users/:userId/suppressions/:medium', ownProduct, async (c) => {
+    const { userId, medium } = c.req.param()
+    if (!listMediums().includes(medium)) return unknownMedium(c)
+    await suppress(
+      c.env,
+      { productId: c.var.productId, medium, userId },
+      'dashboard',
+      Date.now(),
+    )
+    return c.json({ ok: true as const })
+  })
+  .delete('/users/:userId/suppressions/:medium', ownProduct, async (c) => {
+    const { userId, medium } = c.req.param()
+    if (!listMediums().includes(medium)) return unknownMedium(c)
+    await unsuppress(c.env, { productId: c.var.productId, medium, userId })
+    return c.json({ ok: true as const })
   })

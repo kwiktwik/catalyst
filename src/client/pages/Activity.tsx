@@ -60,8 +60,8 @@ const sendAttempts = limits.sendAttempts
 
 /**
  * One sentence per reason in PRD section 5. `last_error` names the variable
- * for `missing_variable` and the trait for `no_address`. A reason that is not
- * a code is the channel's own sentence, shown as it is.
+ * for `missing_variable`, the trait for `no_address` and the medium for
+ * `unsubscribed`. A reason that is not a code is the channel's own sentence, shown as it is.
  */
 export function reasonSentence(delivery: Delivery): string {
   const detail = delivery.last_error
@@ -77,7 +77,9 @@ export function reasonSentence(delivery: Delivery): string {
         ? `This user has no ${detail} (the trait "${detail}" is not set).`
         : 'This user has no address for this channel.'
     case 'unsubscribed':
-      return 'This user unsubscribed from messages of this kind.'
+      return detail
+        ? `This person unsubscribed from ${detail}.`
+        : 'This person unsubscribed from messages of this kind.'
     case 'missing_variable':
       return detail
         ? `The message uses {{ ${detail} }}, this user has no value for it, and it has no default.`

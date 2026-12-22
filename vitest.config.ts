@@ -32,8 +32,9 @@ export default defineConfig({
               miniflare: {
                 bindings: {
                   TEST_MIGRATIONS: migrations,
-                  // The production value, whatever .dev.vars says for local work.
+                  // The production values, whatever .dev.vars says for local work.
                   LOGIN_PROVIDERS: 'kwiktwik',
+                  PUBLIC_URL: 'https://catalyst.kwiktwik.com',
                 },
                 // KwikTwik common auth, faked in Node (test/fake-auth.ts).
                 serviceBindings: { AUTH: fakeAuth },
