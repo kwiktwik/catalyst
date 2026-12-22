@@ -12,7 +12,69 @@ export type Field = {
   help?: string
   options?: { value: string; label: string }[]
   templated?: 'text' | 'html' // rendered with {{ }} before send; 'html' escapes values
+  /**
+   * Filled by picking a template from `listTemplates`; the plain form does not
+   * show it. Without `templated` it is set by the template alone.
+   */
+  pickerOnly?: true
 }
+
+/** One value a person fills in for a template. It is stored at `message[key]`, or `message[key][index]` for a `list` field. */
+export type TemplateInput = {
+  key: string
+  index?: number
+  label: string
+  required: boolean
+  example?: string
+  help?: string
+  /** The part of the preview this value shows in, and the text it replaces there. */
+  part: number
+  placeholder: string
+}
+
+/** A message template the provider holds. The screens draw it from this alone. */
+export type ChannelTemplate = {
+  /** Unique in one channel's list. */
+  id: string
+  name: string
+  language: string | null
+  category: string | null
+  status: { label: string; tone: 'good' | 'waiting' | 'bad' }
+  /** Why a rule cannot use it, as one sentence; `null` when it can. */
+  problem: string | null
+  /** The message fields that name this template. */
+  pick: Record<string, string>
+  /** The other message fields it sets by itself (`pickerOnly`, not `templated`). */
+  set: Record<string, string | string[]>
+  inputs: TemplateInput[]
+  /** The message as a person sees it, top to bottom. */
+  parts: { role: 'header' | 'body' | 'footer' | 'button'; text: string }[]
+}
+
+/** Why the templates cannot be read, for a person who has to fix it. */
+export type TemplateListProblem = {
+  /** What is wrong, as one sentence. */
+  title: string
+  /** What to do about it, one step a line. */
+  next: string[]
+  /** Where it is fixed: in the channel's own fields, or by asking again. */
+  action: 'edit_channel' | 'retry'
+  /** The provider's own words. */
+  detail: string | null
+  /** An optional field was never filled in. Nothing is broken. */
+  setup?: true
+}
+
+export type TemplateList =
+  | {
+      ok: true
+      templates: ChannelTemplate[]
+      /** More exist than were read. */
+      truncated: boolean
+      /** Where the customer edits them at the provider. */
+      manageUrl: string | null
+    }
+  | { ok: false; problem: TemplateListProblem }
 
 export type SendResult =
   | { ok: true; providerMessageId: string | null }
@@ -62,4 +124,12 @@ export interface ChannelAdapter {
     config: Record<string, unknown>,
   ): Promise<{ ok: true } | { ok: false; reason: string }>
   send(input: SendInput): Promise<SendResult>
+  /**
+   * The provider's templates. With `message`, only the ones that message could
+   * mean are needed. Must not throw.
+   */
+  listTemplates?(
+    config: Record<string, unknown>,
+    message?: Record<string, unknown>,
+  ): Promise<TemplateList>
 }
