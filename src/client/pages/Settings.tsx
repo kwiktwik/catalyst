@@ -7,7 +7,7 @@ import { formatTime } from './Events'
 import { productKey, useProductId } from './Product'
 import { productsKey } from './Products'
 
-const card = 'rounded-lg border border-[#ddd4c5] bg-white/60 p-6'
+const card = 'rounded-xl border border-[#ddd4c5] bg-white/70 p-6'
 
 function RenameForm({ id, name }: { id: string; name: string }) {
   const queryClient = useQueryClient()
@@ -150,7 +150,7 @@ function DeleteProduct({ id, name }: { id: string; name: string }) {
   })
   return (
     <form
-      className="space-y-4 rounded-lg border border-[#a8321f]/40 bg-white/60 p-6"
+      className="space-y-4 rounded-xl border border-[#a8321f]/40 bg-white/70 p-6"
       onSubmit={(event) => {
         event.preventDefault()
         if (typed === name) remove.mutate()
@@ -196,7 +196,7 @@ export function SettingsPage() {
   })
   const name = product.data?.product.name
   return (
-    <section>
+    <section className="max-w-3xl">
       <h2 className="font-serif text-2xl">Settings</h2>
       <div className="mt-6 space-y-6">
         {name === undefined ? null : (

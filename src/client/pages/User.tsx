@@ -174,6 +174,14 @@ export function UserPage() {
   const data = user.data
   const unknown =
     data != null && data.profile == null && data.events.length === 0
+  const unsubscribed = data ? (
+    <Unsubscribed
+      productId={productId}
+      userId={userId}
+      mediums={data.mediums}
+      suppressions={data.unsubscribed}
+    />
+  ) : null
 
   return (
     <section>
@@ -206,41 +214,39 @@ export function UserPage() {
           </div>
         ) : null}
         {data && !unknown ? (
-          <div>
-            <h3 className="font-medium">Traits</h3>
-            <div className="mt-2">
-              {data.profile && Object.keys(data.profile.traits).length > 0 ? (
-                <JsonBlock value={data.profile.traits} />
-              ) : (
-                <p className="text-sm text-[#6d6458]">
-                  No traits yet. Send them with{' '}
-                  <code className="font-mono">identify</code> or in{' '}
-                  <code className="font-mono">traits</code> on a{' '}
-                  <code className="font-mono">track</code> call.
-                </p>
-              )}
+          <div className="grid gap-6 xl:grid-cols-[22rem_minmax(0,1fr)] xl:items-start">
+            <div className="space-y-6 xl:sticky xl:top-20 xl:max-h-[calc(100vh-6rem)] xl:overflow-y-auto">
+              <div className="rounded-xl border border-[#ddd4c5] bg-white/70 p-5">
+                <h3 className="font-medium">Traits</h3>
+                <div className="mt-3">
+                  {data.profile &&
+                  Object.keys(data.profile.traits).length > 0 ? (
+                    <JsonBlock value={data.profile.traits} />
+                  ) : (
+                    <p className="text-sm text-[#6d6458]">
+                      No traits yet. Send them with{' '}
+                      <code className="font-mono">identify</code> or in{' '}
+                      <code className="font-mono">traits</code> on a{' '}
+                      <code className="font-mono">track</code> call.
+                    </p>
+                  )}
+                </div>
+              </div>
+              {unsubscribed}
+            </div>
+            <div className="min-w-0">
+              <h3 className="font-medium">Latest events</h3>
+              <div className="mt-3">
+                {data.events.length > 0 ? (
+                  <EventsTable productId={productId} events={data.events} />
+                ) : (
+                  <p className="text-sm text-[#6d6458]">No events yet.</p>
+                )}
+              </div>
             </div>
           </div>
-        ) : null}
-        {data && (!unknown || data.unsubscribed.length > 0) ? (
-          <Unsubscribed
-            productId={productId}
-            userId={userId}
-            mediums={data.mediums}
-            suppressions={data.unsubscribed}
-          />
-        ) : null}
-        {data && !unknown ? (
-          <div>
-            <h3 className="font-medium">Latest events</h3>
-            <div className="mt-2">
-              {data.events.length > 0 ? (
-                <EventsTable productId={productId} events={data.events} />
-              ) : (
-                <p className="text-sm text-[#6d6458]">No events yet.</p>
-              )}
-            </div>
-          </div>
+        ) : data && data.unsubscribed.length > 0 ? (
+          unsubscribed
         ) : null}
         {data && !unknown ? (
           <DeleteUser productId={productId} userId={userId} />
