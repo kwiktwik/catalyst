@@ -9,6 +9,7 @@ import { limits } from '../limits'
 import { type EventMessage, eventTimes } from '../pipeline/event-message'
 import { upsertProfile } from '../pipeline/profiles'
 import { suppress, unsuppress } from '../suppressions'
+import { deleteUser } from '../user-data'
 
 /** A JSON object: not an array, not `null`. */
 function jsonObject(field: string) {
@@ -185,6 +186,12 @@ export const ingestRoutes = new Hono<AppEnv>()
       Date.now(),
     ).run()
     return c.json({ ok: true as const, user_id: input.user_id })
+  })
+  /** Removes the user's profile, events and deliveries. Unsubscribes are kept. Safe to repeat. */
+  .delete('/users/:user_id', async (c) => {
+    const userId = c.req.param('user_id')
+    const deleted = await deleteUser(c.env, c.var.productId, userId)
+    return c.json({ ok: true as const, user_id: userId, deleted })
   })
   /** For a customer whose own app has the preference switch. Safe to repeat. */
   .post('/unsubscribe', sizeLimit, body(mediumBody), async (c) => {

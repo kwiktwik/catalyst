@@ -44,6 +44,10 @@ In order:
 
 `{ "user_id": "u_42", "medium": "email" }`: stop or allow messages to a user on one medium. See docs/UNSUBSCRIBE.md.
 
+## `DELETE /v1/users/:user_id`
+
+Removes a user's profile, events and deliveries. See docs/RETENTION.md.
+
 ## Traits
 
 `traits` on `track` and on `identify` merge into the profile key by key at the top level: a key sent replaces the stored value (a nested object is replaced whole), `null` removes the key, keys not sent stay. The merge is one SQL statement, so two writers at once do not lose each other's keys. `track` traits land when the consumer stores the event, a second or so later; queues can deliver out of order, so `identify` is the call that always wins the race.
@@ -52,7 +56,7 @@ Every stored event makes sure its user has a profile row, with `{}` when no trai
 
 ## The events consumer
 
-For each `event` message, one `db.batch()`:
+A message for a deleted product is dropped (docs/RETENTION.md). For every other `event` message, one `db.batch()`:
 
 - insert-or-ignore the `events` row on `(product_id, event_id)`;
 - upsert the profile and merge `traits` when the event carried any;
@@ -67,6 +71,7 @@ All need the session and a product of the session's account (`404` otherwise).
 - `GET /api/products/:id/events`: newest first by `received_at` (then `event_id`), 50 a page. Filters `name`, `user_id` and `event_id` (exact). `next_before` is the cursor for the next page (`?before=…`), `null` on the last page.
 - `GET /api/products/:id/event-names`: each name once with `first_seen_at` and `last_seen_at`, by name.
 - `GET /api/products/:id/users/:userId`: `profile` (`traits`, `created_at`, `updated_at`, or `null` for an unknown user), that user's latest 50 `events`, `mediums` (those with a per-user address) and `unsubscribed` (`medium`, `source`, `created_at`). An unknown user answers `200` with `profile: null` and no events.
+- `DELETE /api/products/:id/users/:userId`: removes the user's profile, events and deliveries (docs/RETENTION.md).
 - `POST` and `DELETE /api/products/:id/users/:userId/suppressions/:medium`: unsubscribe the user from a medium, or subscribe them again (docs/UNSUBSCRIBE.md). `400 invalid_medium` for a medium no registered kind has.
 
 ## Screens
@@ -75,7 +80,7 @@ All need the session and a product of the session's account (`404` otherwise).
 
 **Events** (product menu): received time, event name and user id; a row opens to show `event_id`, both times and the properties. Filter by event name and user id (kept in the URL), **Older** loads the next 50, **Refresh** loads the newest. With no events it offers the same one-click **Create key & copy prompt** flow and ready `curl` for this host.
 
-**User**: reached by clicking a user id. Traits, a switch per medium that shows whether, when and how the person unsubscribed, then that user's latest 50 events. An unknown user id says so instead of an error.
+**User**: reached by clicking a user id. Traits, a switch per medium that shows whether, when and how the person unsubscribed, then that user's latest 50 events, and **Delete this user**. An unknown user id says so instead of an error.
 
 ## When it breaks
 

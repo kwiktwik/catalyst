@@ -2,13 +2,13 @@ import { getDb } from '../db/client'
 import { meta } from '../db/schema'
 import type { Bindings } from '../env'
 
-/** Writes one meta row. `now` is UTC milliseconds from the caller. */
+/** Writes one meta row: `value`, or the time itself. `now` is UTC milliseconds from the caller. */
 export async function writeMeta(
   env: Bindings,
   key: string,
   now: number,
+  value = String(now),
 ): Promise<void> {
-  const value = String(now)
   await getDb(env)
     .insert(meta)
     .values({ key, value, updatedAt: now })

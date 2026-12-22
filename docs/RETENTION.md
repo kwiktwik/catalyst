@@ -1,0 +1,62 @@
+# Retention and deletion
+
+Catalyst keeps its own database bounded, and a customer can remove one user or a whole product.
+
+## Where the code is
+
+| Part                                               | File                                                                                 |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| The nightly prune                                  | `src/worker/pipeline/prune.ts`, called from `src/worker/scheduled.ts`                |
+| The two retention vars, batch size and cap         | `src/worker/limits.ts` (`retention`, `pruneBatchRows`, `pruneRowsPerTable`)          |
+| Delete a user                                      | `src/worker/user-data.ts`, called from `ingest/index.ts` (`/v1`) and `api/events.ts` |
+| Delete a product, `GET /api/products/:id/settings` | `src/worker/api/products.ts`                                                         |
+| Indexes for both                                   | `migrations/0008_deletion.sql`                                                       |
+| Screens                                            | `src/client/pages/Settings.tsx`, `src/client/pages/User.tsx`                         |
+
+## The nightly prune: `prune(env, now, limits)`
+
+The cron `0 3 * * *` (03:00 UTC) removes, in this order:
+
+1. every row of deleted products, then the product itself once no table holds a row of it;
+2. deliveries in `sent`, `skipped` or `failed` whose `updated_at` is older than `DELIVERY_RETENTION_DAYS`;
+3. events whose `received_at` is older than `EVENT_RETENTION_DAYS`, except one that a delivery in `scheduled`, `queued` or `sending` still points to;
+4. expired sessions.
+
+It deletes 1000 rows at a time and at most 100,000 rows per table a run. What is left goes the next night. Profiles, event names and unsubscribes of a live product are never pruned.
+
+At the end it writes `prune_last_run_at` and `prune_last_counts` (JSON, rows per table) to `meta`, and logs `cron_prune`. `/health` `prune_age_seconds` is the age of the last finished run, `null` before the first.
+
+A new table with a `product_id` must be added to `productTables` in `prune.ts`, or a deleted product keeps its rows there and is never removed.
+
+The vars are read by `retention` in `limits.ts`: missing or not a number means 90 (events) and 180 (deliveries), and anything under 31 means 31, so an event always outlives the longest wait (30 days). How to change them: docs/DEPLOY.md.
+
+Once an event and its finished deliveries are gone, the same `event_id` sent again is a new event and can send again.
+
+## Delete a user
+
+```sh
+curl -X DELETE https://<host>/v1/users/u_42 -H "Authorization: Bearer ck_…"
+# 200 {"ok":true,"user_id":"u_42","deleted":{"profiles":1,"events":12,"deliveries":3}}
+```
+
+URL-encode the id. It removes the user's profile, events and deliveries in this product, in one batch. A delivery that was waiting has no row left, so it is never sent; one already being sent cannot be called back. A second call answers `200` with zeros.
+
+`suppressions` rows stay: a person who unsubscribed is still not messaged if you send them again.
+
+The User page's **Delete this user** does the same through `DELETE /api/products/:id/users/:userId`. An event accepted a moment before the call may still be on the queue; when it is stored, the user exists again with that event only.
+
+## Delete a product
+
+**Settings**, then type the product's name. `DELETE /api/products/:id` sets `deleted_at`. From then on:
+
+- it is not in the list, and every `/api/products/:id/…` route answers `404`;
+- `/v1` answers `401` for its keys, within the 60 seconds an isolate may cache a key (docs/ACCOUNTS.md);
+- an event still accepted or queued in that time is dropped by the events consumer;
+- a waiting delivery ends `skipped: rule_off` when it is due.
+
+The next prune removes the rows. There is no undo on a screen; until that prune, setting `deleted_at` back to `NULL` in D1 restores the product, without the messages skipped meanwhile.
+
+## When it breaks
+
+- **`prune_age_seconds` is over a day (86,400).** The nightly run did not finish. Look for the failed `0 3 * * *` run in the Worker's logs.
+- **`cron_prune` shows 100000 for a table night after night.** More rows arrive than one run removes. Raise `pruneRowsPerTable`; a Worker run may make at most 1000 D1 queries, one per batch.

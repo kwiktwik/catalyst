@@ -63,7 +63,7 @@ Set the var `ALLOW_SIGNUP` in `wrangler.jsonc` to `"false"` (any value but `"tru
 
 ## Products
 
-`GET /api/products`, `POST /api/products` (`name`), `GET /api/products/:id`, `PATCH /api/products/:id` (rename). A product belongs to the account that created it. Every `/api/products/:id/…` route first checks that the product belongs to the session's account and has no `deleted_at`; anything else answers `404 not_found`, so another account cannot tell the product exists. There is no delete yet.
+`GET /api/products`, `POST /api/products` (`name`), `GET /api/products/:id`, `PATCH /api/products/:id` (rename). A product belongs to the account that created it. Every `/api/products/:id/…` route first checks that the product belongs to the session's account and has no `deleted_at`; anything else answers `404 not_found`, so another account cannot tell the product exists. `DELETE /api/products/:id` sets `deleted_at`, and `GET /api/products/:id/settings` is what the Settings screen shows: docs/RETENTION.md.
 
 ## Write keys
 

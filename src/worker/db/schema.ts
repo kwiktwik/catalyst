@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm'
 import {
   index,
   integer,
@@ -276,5 +277,11 @@ export const deliveries = sqliteTable(
     index('deliveries_status_due').on(table.status, table.dueAt),
     index('deliveries_product_created').on(table.productId, table.createdAt),
     index('deliveries_product_event').on(table.productId, table.eventId),
+    // Deleting one user (`user-data.ts`).
+    index('deliveries_product_user').on(table.productId, table.userId),
+    // The nightly prune (`pipeline/prune.ts`). Only finished rows are in it, so a send in progress never writes to it.
+    index('deliveries_finished_updated')
+      .on(table.updatedAt)
+      .where(sql`status IN ('sent', 'skipped', 'failed')`),
   ],
 )

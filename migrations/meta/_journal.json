@@ -50,6 +50,13 @@
       "when": 1797932904041,
       "tag": "0007_suppressions",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1797938934454,
+      "tag": "0008_deletion",
+      "breakpoints": true
     }
   ]
 }

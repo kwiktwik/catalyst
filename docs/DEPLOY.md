@@ -40,7 +40,7 @@ curl "http://localhost:5173/cdn-cgi/handler/scheduled?cron=*+*+*+*+*"
 curl http://localhost:5173/health
 ```
 
-The health body then has a cron age, both queue ping ages and `oldest_overdue_seconds`, in seconds. The every-minute cron also runs `tick` (waits, retries, repair: docs/RULES.md). The nightly cron `0 3 * * *` does nothing yet.
+The health body then has a cron age, both queue ping ages and `oldest_overdue_seconds`, in seconds. The every-minute cron also runs `tick` (waits, retries, repair: docs/RULES.md). The nightly cron `0 3 * * *` prunes old rows (docs/RETENTION.md); fire it with `?cron=0+3+*+*+*`.
 
 ## 3. An empty account, production
 
@@ -59,7 +59,18 @@ Run bootstrap again. It changes nothing, prints `Nothing to change.`, and exits 
 
 `pnpm run deploy` is `vite build`, then `wrangler deploy`. When `PUBLIC_URL` in `wrangler.jsonc` is empty, the script sets it to the `workers.dev` host from the deploy output and deploys once more. Commit that `PUBLIC_URL` so later deploys keep it. This deployment serves `catalyst.kwiktwik.com` (the custom-domain `routes` entry in `wrangler.jsonc`), and `PUBLIC_URL` is that host. Your own deployment can drop the `routes` entry or use its own domain, and set `PUBLIC_URL` to match. The `kwiktwik` login provider needs the `thecurio-auth` Worker to have the `CatalystAuth` entrypoint, deployed before Catalyst. Another deployment drops the `services` entry and picks its own `LOGIN_PROVIDERS`.
 
-The production `/health` body is `{ ok, sha, d1, cron_age_seconds, queue_events_age_seconds, queue_sends_age_seconds, oldest_overdue_seconds }`. `sha` is the git commit that was built. An age is `null` until the first write, then the whole number of seconds since that write. From two minutes after deploy, the cron age and both queue ages stay under 120 seconds. `oldest_overdue_seconds` is the age of the oldest `scheduled` delivery whose `due_at` has passed, `0` when there is none: under a minute while the cron runs, growing when it stops (docs/RULES.md). D1 not answering is `503` with `ok` and `d1` false.
+The production `/health` body is `{ ok, sha, d1, cron_age_seconds, queue_events_age_seconds, queue_sends_age_seconds, oldest_overdue_seconds, prune_age_seconds }`. `sha` is the git commit that was built. An age is `null` until the first write, then the whole number of seconds since that write. From two minutes after deploy, the cron age and both queue ages stay under 120 seconds. `oldest_overdue_seconds` is the age of the oldest `scheduled` delivery whose `due_at` has passed, `0` when there is none: under a minute while the cron runs, growing when it stops (docs/RULES.md). `prune_age_seconds` is `null` until the first 03:00 UTC, then stays under a day. D1 not answering is `503` with `ok` and `d1` false.
+
+### How long data is kept
+
+Two vars in `wrangler.jsonc` say how many days the nightly prune leaves rows in D1:
+
+| Var                       | Default | What is removed after that many days             |
+| ------------------------- | ------- | ------------------------------------------------ |
+| `EVENT_RETENTION_DAYS`    | `"90"`  | Events, unless a message still waiting needs one |
+| `DELIVERY_RETENTION_DAYS` | `"180"` | Messages that were sent, skipped or failed       |
+
+A missing or non-numeric value means the default; a value under 31 counts as 31. They apply to every product and are not on a screen: change `wrangler.jsonc` and deploy. A lower value deletes the older rows for good the next night. Details: docs/RETENTION.md.
 
 ## 4. Deploys: Workers Builds and GitHub Actions
 

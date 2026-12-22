@@ -116,6 +116,47 @@ function Unsubscribed({
   )
 }
 
+/** Removes the user after a confirm; the page then shows the empty state. */
+function DeleteUser({
+  productId,
+  userId,
+}: {
+  productId: string
+  userId: string
+}) {
+  const queryClient = useQueryClient()
+  const remove = useMutation({
+    mutationFn: () =>
+      unwrap(
+        api.products[':id'].users[':userId'].$delete({
+          param: { id: productId, userId: encodeURIComponent(userId) },
+        }),
+      ),
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: ['user', productId, userId] }),
+  })
+  return (
+    <div>
+      <Button
+        variant="quiet"
+        disabled={remove.isPending}
+        onClick={() => {
+          if (
+            window.confirm(
+              `Delete "${userId}"? Their traits, events and messages are removed for good, and messages still waiting are not sent. Unsubscribes are kept.`,
+            )
+          ) {
+            remove.mutate()
+          }
+        }}
+      >
+        Delete this user
+      </Button>
+      <ErrorLine message={remove.error?.message} />
+    </div>
+  )
+}
+
 /** One user of the product: traits, unsubscribes, then that user's latest 50 events. */
 export function UserPage() {
   const productId = useProductId()
@@ -200,6 +241,9 @@ export function UserPage() {
               )}
             </div>
           </div>
+        ) : null}
+        {data && !unknown ? (
+          <DeleteUser productId={productId} userId={userId} />
         ) : null}
       </div>
     </section>
