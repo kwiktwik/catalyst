@@ -53,10 +53,10 @@ export function UserPage() {
           </div>
         ) : null}
         {data && !unknown ? (
-          <>
-            <div>
+          <div className="grid gap-6 xl:grid-cols-[22rem_minmax(0,1fr)] xl:items-start">
+            <div className="rounded-xl border border-[#ddd4c5] bg-white/70 p-5 xl:sticky xl:top-20">
               <h3 className="font-medium">Traits</h3>
-              <div className="mt-2">
+              <div className="mt-3">
                 {data.profile && Object.keys(data.profile.traits).length > 0 ? (
                   <JsonBlock value={data.profile.traits} />
                 ) : (
@@ -69,9 +69,9 @@ export function UserPage() {
                 )}
               </div>
             </div>
-            <div>
+            <div className="min-w-0">
               <h3 className="font-medium">Latest events</h3>
-              <div className="mt-2">
+              <div className="mt-3">
                 {data.events.length > 0 ? (
                   <EventsTable productId={productId} events={data.events} />
                 ) : (
@@ -79,7 +79,7 @@ export function UserPage() {
                 )}
               </div>
             </div>
-          </>
+          </div>
         ) : null}
       </div>
     </section>

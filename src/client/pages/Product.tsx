@@ -1,8 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { NavLink, Outlet, useParams } from 'react-router'
+import { Link, NavLink, Outlet, useParams } from 'react-router'
 import { api, unwrap } from '../api'
-import { Button, ErrorLine, errorFor, Field, formValue } from '../ui'
+import {
+  Button,
+  copyToClipboard,
+  ErrorLine,
+  errorFor,
+  Field,
+  formValue,
+} from '../ui'
 import { productsKey } from './Products'
 
 /** One entry per stage that adds a screen to a product. */
@@ -47,22 +54,20 @@ function RenameForm({
   return (
     <form
       noValidate
-      className="flex flex-wrap items-start gap-3"
+      className="space-y-3"
       onSubmit={(event) => {
         event.preventDefault()
         rename.mutate(formValue(event.currentTarget, 'name'))
       }}
     >
-      <div className="min-w-64 flex-1">
-        <Field
-          label="Product name"
-          name="name"
-          defaultValue={name}
-          error={errorFor(rename.error, 'name')}
-        />
-        <ErrorLine message={errorFor(rename.error, null)} />
-      </div>
-      <div className="mt-6 flex gap-3">
+      <Field
+        label="Product name"
+        name="name"
+        defaultValue={name}
+        error={errorFor(rename.error, 'name')}
+      />
+      <ErrorLine message={errorFor(rename.error, null)} />
+      <div className="flex gap-2">
         <Button type="submit" disabled={rename.isPending}>
           Save
         </Button>
@@ -74,9 +79,78 @@ function RenameForm({
   )
 }
 
+function SidebarCounts({ productId }: { productId: string }) {
+  const eventNames = useQuery({
+    queryKey: ['event-names', productId],
+    queryFn: () =>
+      unwrap(
+        api.products[':id']['event-names'].$get({ param: { id: productId } }),
+      ),
+  })
+  const channels = useQuery({
+    queryKey: ['channels', productId],
+    queryFn: () =>
+      unwrap(api.products[':id'].channels.$get({ param: { id: productId } })),
+  })
+  const rules = useQuery({
+    queryKey: ['rules', productId],
+    queryFn: () =>
+      unwrap(api.products[':id'].rules.$get({ param: { id: productId } })),
+  })
+  const keys = useQuery({
+    queryKey: ['keys', productId],
+    queryFn: () =>
+      unwrap(api.products[':id'].keys.$get({ param: { id: productId } })),
+  })
+
+  const badgeFor: Record<string, string | null> = {
+    events: eventNames.data ? String(eventNames.data.event_names.length) : null,
+    channels: channels.data ? String(channels.data.channels.length) : null,
+    rules: rules.data
+      ? String(rules.data.rules.filter((rule) => rule.enabled).length)
+      : null,
+    keys: keys.data
+      ? String(keys.data.keys.filter((key) => !key.revoked_at).length)
+      : null,
+  }
+
+  return (
+    <ul className="flex gap-1 overflow-x-auto lg:flex-col lg:overflow-visible">
+      {menu.map((item) => {
+        const count = badgeFor[item.to] ?? null
+        return (
+          <li key={item.to} className="shrink-0">
+            <NavLink
+              to={item.to}
+              className={({ isActive }) =>
+                `flex items-center justify-between gap-3 rounded-md px-3 py-2 text-sm transition-colors ${isActive ? 'bg-[#1c1915] font-medium text-[#f3efe6]' : 'text-[#3f3830] hover:bg-[#e5ddd0]'}`
+              }
+            >
+              {({ isActive }) => (
+                <>
+                  <span>{item.label}</span>
+                  {count !== null ? (
+                    <span
+                      aria-hidden="true"
+                      className={`rounded-full px-1.5 py-0.5 font-mono text-[11px] leading-none ${isActive ? 'bg-white/15 text-[#f3efe6]' : 'bg-[#e3dacb] text-[#6d6458]'}`}
+                    >
+                      {count}
+                    </span>
+                  ) : null}
+                </>
+              )}
+            </NavLink>
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
 export function ProductLayout() {
   const id = useProductId()
   const [renaming, setRenaming] = useState(false)
+  const [copiedId, setCopiedId] = useState(false)
   const product = useQuery({
     queryKey: productKey(id),
     queryFn: () => unwrap(api.products[':id'].$get({ param: { id } })),
@@ -91,46 +165,67 @@ export function ProductLayout() {
   }
 
   return (
-    <div className="mx-auto flex max-w-5xl gap-10 px-8 py-10">
-      <nav className="w-40 shrink-0">
-        <ul className="space-y-1">
-          {menu.map((item) => (
-            <li key={item.to}>
-              <NavLink
-                to={item.to}
-                className={({ isActive }) =>
-                  `block rounded-md px-3 py-2 text-sm ${isActive ? 'bg-[#1c1915] text-[#f3efe6]' : 'hover:bg-[#e8e1d4]'}`
-                }
-              >
-                {item.label}
-              </NavLink>
-            </li>
-          ))}
-        </ul>
-      </nav>
-      <main className="min-w-0 flex-1">
-        {product.data ? (
-          renaming ? (
-            <RenameForm
-              id={id}
-              name={product.data.product.name}
-              onDone={() => setRenaming(false)}
-            />
-          ) : (
-            <div className="flex items-center gap-4">
-              <h1 className="font-serif text-4xl font-normal">
-                {product.data.product.name}
-              </h1>
-              <Button variant="quiet" onClick={() => setRenaming(true)}>
-                Rename
-              </Button>
+    <div className="flex min-h-[calc(100vh-3.5rem)] flex-col lg:flex-row">
+      <aside className="border-b border-[#ddd4c5] bg-[#ece6da]/60 lg:sticky lg:top-14 lg:h-[calc(100vh-3.5rem)] lg:w-64 lg:shrink-0 lg:border-r lg:border-b-0">
+        <div className="flex flex-col gap-5 px-4 py-4 lg:h-full lg:px-5 lg:py-6">
+          <div>
+            <Link
+              to="/products"
+              className="text-xs font-medium text-[#6d6458] hover:text-[#1c1915]"
+            >
+              ← All products
+            </Link>
+            <div className="mt-3">
+              {product.data ? (
+                renaming ? (
+                  <RenameForm
+                    id={id}
+                    name={product.data.product.name}
+                    onDone={() => setRenaming(false)}
+                  />
+                ) : (
+                  <div className="space-y-1.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <h1 className="min-w-0 break-words font-serif text-2xl font-normal leading-tight text-[#1c1915]">
+                        {product.data.product.name}
+                      </h1>
+                      <button
+                        type="button"
+                        onClick={() => setRenaming(true)}
+                        className="shrink-0 rounded border border-[#cfc6b8] px-2 py-0.5 text-xs text-[#3f3830] hover:bg-[#e5ddd0]"
+                      >
+                        Rename
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      title="Copy product ID"
+                      onClick={async () => {
+                        if (await copyToClipboard(id)) {
+                          setCopiedId(true)
+                          setTimeout(() => setCopiedId(false), 1500)
+                        }
+                      }}
+                      className="block max-w-full truncate font-mono text-[11px] text-[#6d6458] hover:text-[#1c1915]"
+                    >
+                      {copiedId ? 'Copied ID' : id}
+                    </button>
+                  </div>
+                )
+              ) : (
+                <div className="h-7 w-32 animate-pulse rounded bg-[#e3dacb]" />
+              )}
             </div>
-          )
-        ) : null}
-        <p className="mt-1 font-mono text-xs text-[#6d6458]">{id}</p>
-        <div className="mt-8">
-          <Outlet />
+          </div>
+
+          <nav aria-label="Product navigation" className="lg:flex-1">
+            <SidebarCounts productId={id} />
+          </nav>
         </div>
+      </aside>
+
+      <main className="min-w-0 flex-1 px-6 py-6 lg:px-10 lg:py-8">
+        <Outlet />
       </main>
     </div>
   )
