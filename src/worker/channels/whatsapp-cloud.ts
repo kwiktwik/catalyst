@@ -300,6 +300,15 @@ function dataOf(answer: Answer): unknown[] {
   return Array.isArray(data) ? data : []
 }
 
+/** Where the next page starts, or `null` after the last one. */
+function nextPage(answer: Answer): string | null {
+  if (dataOf(answer).length < limits.templatesPerPage) return null
+  const paging =
+    answer.kind === 'status' ? record(record(answer.json)?.paging) : null
+  const after = record(paging?.cursors)?.after
+  return typeof after === 'string' && after !== '' ? after : null
+}
+
 const templateFields =
   'name,language,status,category,parameter_format,components,rejected_reason'
 
@@ -340,18 +349,11 @@ async function listTemplates(
     )
     const problem = accountProblem(answer)
     if (problem) return { ok: false, problem }
-    const data = dataOf(answer)
-    for (const raw of data) {
+    for (const raw of dataOf(answer)) {
       const template = readTemplate(raw)
       if (template) templates.push(template)
     }
-    const paging =
-      answer.kind === 'status' ? record(record(answer.json)?.paging) : null
-    const cursor = record(paging?.cursors)?.after
-    after =
-      typeof cursor === 'string' && data.length >= limits.templatesPerPage
-        ? cursor
-        : null
+    after = nextPage(answer)
     if (!after) break
   }
   templates.sort((a, b) => a.id.localeCompare(b.id))
@@ -361,6 +363,52 @@ async function listTemplates(
     truncated: after !== null,
     manageUrl: `https://business.facebook.com/wa/manage/message-templates/?waba_id=${config.businessAccountId}`,
   }
+}
+
+/** Whether the account has the number. A list longer than the pages read here is let through. */
+async function numberInAccount(
+  config: WhatsAppConfig,
+): Promise<{ ok: true } | { ok: false; reason: string }> {
+  let after: string | null = null
+  for (let page = 0; page < limits.templatePages; page++) {
+    const query = new URLSearchParams({
+      fields: 'id',
+      limit: String(limits.templatesPerPage),
+    })
+    if (after) query.set('after', after)
+    const answer = await call(
+      `${graphBase}/${config.businessAccountId}/phone_numbers?${query}`,
+      config.accessToken,
+      { method: 'GET' },
+    )
+    const problem = accountProblem(answer)
+    if (problem) {
+      return {
+        ok: false,
+        reason: [
+          problem.title,
+          ...problem.next.filter((step) => !step.startsWith('Paste it')),
+          problem.detail ? `Meta said: ${problem.detail}` : '',
+        ]
+          .filter(Boolean)
+          .join(' '),
+      }
+    }
+    if (
+      dataOf(answer).some((item) => record(item)?.id === config.phoneNumberId)
+    ) {
+      return { ok: true }
+    }
+    after = nextPage(answer)
+    if (!after) {
+      return {
+        ok: false,
+        reason:
+          'This phone number does not belong to that WhatsApp Business Account. Copy both IDs from the same API Setup page.',
+      }
+    }
+  }
+  return { ok: true }
 }
 
 export const whatsappCloud: ChannelAdapter = {
@@ -444,39 +492,7 @@ export const whatsappCloud: ChannelAdapter = {
     )
     const reason = failure(answer)
     if (reason) return { ok: false, reason }
-    if (config.businessAccountId) {
-      const query = `fields=id&limit=${limits.templatesPerPage}`
-      const numbers = await call(
-        `${graphBase}/${config.businessAccountId}/phone_numbers?${query}`,
-        config.accessToken,
-        { method: 'GET' },
-      )
-      const problem = accountProblem(numbers)
-      if (problem) {
-        return {
-          ok: false,
-          reason: [
-            problem.title,
-            ...problem.next.filter((step) => !step.startsWith('Paste it')),
-            problem.detail ? `Meta said: ${problem.detail}` : '',
-          ]
-            .filter(Boolean)
-            .join(' '),
-        }
-      }
-      const ids = dataOf(numbers).map((item) => record(item)?.id)
-      if (
-        ids.length < limits.templatesPerPage &&
-        !ids.includes(config.phoneNumberId)
-      ) {
-        return {
-          ok: false,
-          reason:
-            'This phone number does not belong to that WhatsApp Business Account. Copy both IDs from the same API Setup page.',
-        }
-      }
-    }
-    return { ok: true }
+    return config.businessAccountId ? numberInAccount(config) : { ok: true }
   },
 
   async send({ config: raw, to, message }) {

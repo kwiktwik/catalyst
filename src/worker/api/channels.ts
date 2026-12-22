@@ -121,6 +121,7 @@ function isEmpty(value: unknown): boolean {
 /**
  * Checks values against an adapter's declared fields and keeps only those keys.
  * With `stored`, an empty `secret` field keeps the stored value.
+ * A templated list is read by position, so a blank inside it stays.
  */
 export function checkFields(
   fields: Field[],
@@ -151,7 +152,9 @@ export function checkFields(
           message: `${field.label} must be a list of text values.`,
         }
       }
-      const list = items.map((item) => item.trim()).filter(Boolean)
+      const trimmed = items.map((item) => item.trim())
+      const list = field.templated ? trimmed : trimmed.filter(Boolean)
+      while (list.at(-1) === '') list.pop()
       if (list.length > limits.channelListItems) {
         return {
           ok: false,

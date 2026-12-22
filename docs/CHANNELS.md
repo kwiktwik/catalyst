@@ -265,6 +265,8 @@ Those three fields are what the plain form shows. With the business account ID t
 | `header_type`, `header_param`, `header_param_name`, `header_filename` | `text`, `image`, `video` or `document`; the variable's value or the file's public link; the name of a named variable; a document's file name (optional). |
 | `button_slots`, `button_params`                                       | The buttons that take a value, as `<index> url [<name>]` or `<index> copy_code`, and those values in the same order.                                     |
 
+A link button's value is sent percent-encoded, as Meta requires: `New York` goes out as `New%20York`. Only `/` stays, so an ending may be a longer path. Write the value plain: one that is already encoded is encoded twice. A coupon code is sent as typed.
+
 Quick reply and phone buttons need no value. Templates with a carousel, a location header, a limited-time offer, or a flow, catalog or product button are listed as not supported yet. A media link that is not `http(s)://` fails before the call.
 
 ### When the templates cannot be read

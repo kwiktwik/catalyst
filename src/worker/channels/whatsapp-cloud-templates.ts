@@ -350,6 +350,17 @@ function textParam(value: string, name: string | undefined): Json {
   }
 }
 
+/**
+ * A link ending as Meta takes it: percent-encoded, or the send is refused. `/`
+ * is valid as it is in a path and a query, and an ending may be a longer path.
+ * Half of a cut emoji cannot be encoded, so it becomes U+FFFD.
+ */
+function linkEnding(value: string): string {
+  return encodeURIComponent(
+    value.replace(/\p{Surrogate}/gu, '\uFFFD'),
+  ).replaceAll('%2F', '/')
+}
+
 /** The `components` of a template send, or a sentence for a message that cannot be one. */
 export function componentsOf(
   message: Json,
@@ -405,7 +416,7 @@ export function componentsOf(
       parameters: [
         kind === 'copy_code'
           ? { type: 'coupon_code', coupon_code: value }
-          : textParam(value, name),
+          : textParam(linkEnding(value), name),
       ],
     })
   })
