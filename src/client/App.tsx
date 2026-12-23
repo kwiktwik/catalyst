@@ -8,6 +8,7 @@ import { LoginPage, LoginReturnPage } from './pages/Login'
 import { ProductLayout } from './pages/Product'
 import { ProductsPage } from './pages/Products'
 import { RulesPage } from './pages/Rules'
+import { SettingsPage } from './pages/Settings'
 import { SetupPage } from './pages/Setup'
 import { UserPage } from './pages/User'
 
@@ -36,6 +37,7 @@ export const routes: RouteObject[] = [
           { path: 'channels', element: <ChannelsPage /> },
           { path: 'rules', element: <RulesPage /> },
           { path: 'activity', element: <ActivityPage /> },
+          { path: 'settings', element: <SettingsPage /> },
           { path: 'users/:userId', element: <UserPage /> },
         ],
       },

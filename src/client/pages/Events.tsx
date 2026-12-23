@@ -69,7 +69,7 @@ function EventDetail({ event }: { event: EventItem }) {
   )
 }
 
-/** Time, event name and user id; a row opens to show the rest. */
+/** Time, event name, properties preview and user id; a row opens to show the rest. */
 export function EventsTable({
   productId,
   events,
@@ -79,50 +79,61 @@ export function EventsTable({
 }) {
   const [open, setOpen] = useState<string | null>(null)
   return (
-    <table className="w-full table-fixed border-collapse overflow-hidden rounded-lg border border-[#ddd4c5] bg-white/60 text-left text-sm">
-      <thead className="border-b border-[#ddd4c5] text-[#6d6458]">
-        <tr>
-          <th className="w-48 px-4 py-2 font-medium">Received</th>
-          <th className="px-4 py-2 font-medium">Event</th>
-          <th className="px-4 py-2 font-medium">User id</th>
-        </tr>
-      </thead>
-      <tbody>
-        {events.map((event) => {
-          const isOpen = open === event.event_id
-          return (
-            <Fragment key={event.event_id}>
-              <tr
-                aria-expanded={isOpen}
-                onClick={() => setOpen(isOpen ? null : event.event_id)}
-                className="cursor-pointer border-t border-[#ddd4c5] hover:bg-[#e8e1d4]"
-              >
-                <td className="px-4 py-2 whitespace-nowrap">
-                  {formatTime(event.received_at)}
-                </td>
-                <td className="truncate px-4 py-2 font-mono">{event.name}</td>
-                <td className="truncate px-4 py-2 font-mono">
-                  <Link
-                    to={userPath(productId, event.user_id)}
-                    onClick={(click) => click.stopPropagation()}
-                    className="underline decoration-[#cfc6b8] underline-offset-2 hover:decoration-[#1c1915]"
-                  >
-                    {event.user_id}
-                  </Link>
-                </td>
-              </tr>
-              {isOpen ? (
-                <tr className="bg-white">
-                  <td colSpan={3} className="px-4 py-4">
-                    <EventDetail event={event} />
+    <div className="overflow-x-auto rounded-xl border border-[#ddd4c5] bg-white/70">
+      <table className="w-full table-fixed border-collapse text-left text-sm">
+        <thead className="border-b border-[#ddd4c5] text-[#6d6458]">
+          <tr>
+            <th className="w-48 px-4 py-2.5 font-medium">Received</th>
+            <th className="w-56 px-4 py-2.5 font-medium">Event</th>
+            <th className="hidden px-4 py-2.5 font-medium xl:table-cell">
+              Properties
+            </th>
+            <th className="w-48 px-4 py-2.5 font-medium">User id</th>
+          </tr>
+        </thead>
+        <tbody>
+          {events.map((event) => {
+            const isOpen = open === event.event_id
+            const propsCount = Object.keys(event.properties).length
+            return (
+              <Fragment key={event.event_id}>
+                <tr
+                  aria-expanded={isOpen}
+                  onClick={() => setOpen(isOpen ? null : event.event_id)}
+                  className="cursor-pointer border-t border-[#ddd4c5] hover:bg-[#e8e1d4]"
+                >
+                  <td className="px-4 py-2.5 whitespace-nowrap">
+                    {formatTime(event.received_at)}
+                  </td>
+                  <td className="truncate px-4 py-2.5 font-mono">
+                    {event.name}
+                  </td>
+                  <td className="hidden truncate px-4 py-2.5 font-mono text-xs text-[#6d6458] xl:table-cell">
+                    {propsCount > 0 ? JSON.stringify(event.properties) : '—'}
+                  </td>
+                  <td className="truncate px-4 py-2.5 font-mono">
+                    <Link
+                      to={userPath(productId, event.user_id)}
+                      onClick={(click) => click.stopPropagation()}
+                      className="underline decoration-[#cfc6b8] underline-offset-2 hover:decoration-[#1c1915]"
+                    >
+                      {event.user_id}
+                    </Link>
                   </td>
                 </tr>
-              ) : null}
-            </Fragment>
-          )
-        })}
-      </tbody>
-    </table>
+                {isOpen ? (
+                  <tr className="bg-white">
+                    <td colSpan={4} className="px-4 py-4">
+                      <EventDetail event={event} />
+                    </td>
+                  </tr>
+                ) : null}
+              </Fragment>
+            )
+          })}
+        </tbody>
+      </table>
+    </div>
   )
 }
 
@@ -201,7 +212,7 @@ function FirstEvent({ productId }: { productId: string }) {
     <EmptyState
       title="No events yet"
       action={
-        <div className="mx-auto max-w-3xl space-y-8 text-left">
+        <div className="grid gap-6 text-left xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)] xl:items-start">
           <div>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-sm font-medium">For your agent</p>

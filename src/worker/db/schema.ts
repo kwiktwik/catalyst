@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm'
 import {
   index,
   integer,
@@ -210,6 +211,29 @@ export const rules = sqliteTable(
   ],
 )
 
+export const suppressionSources = ['link', 'api', 'dashboard', 'reply'] as const
+
+export type SuppressionSource = (typeof suppressionSources)[number]
+
+/** A row stops every later send to this user on this medium of this product (`src/worker/suppressions.ts`). */
+export const suppressions = sqliteTable(
+  'suppressions',
+  {
+    productId: text('product_id')
+      .notNull()
+      .references(() => products.id),
+    /** A channel kind's `medium`: `email`, `whatsapp`. */
+    medium: text('medium').notNull(),
+    userId: text('user_id').notNull(),
+    /** How the person unsubscribed: the link in a message, `/v1/unsubscribe`, the User page, or a `STOP` reply. */
+    source: text('source', { enum: suppressionSources }).notNull(),
+    createdAt: integer('created_at', { mode: 'number' }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.productId, table.medium, table.userId] }),
+  ],
+)
+
 export const deliveryStatuses = [
   'scheduled',
   'queued',
@@ -245,7 +269,7 @@ export const deliveries = sqliteTable(
     /** JSON object of the rendered message fields, at most 4 KB. */
     rendered: text('rendered'),
     providerMessageId: text('provider_message_id'),
-    /** The adapter's detail; for `missing_variable` the path, for `no_address` the trait. */
+    /** The adapter's detail; for `missing_variable` the path, for `no_address` the trait, for `unsubscribed` the medium. */
     lastError: text('last_error'),
     sentAt: integer('sent_at', { mode: 'number' }),
     /** The provider's own spelling of the address, only when it differs from the one sent to. */
@@ -260,6 +284,9 @@ export const deliveries = sqliteTable(
     index('deliveries_status_due').on(table.status, table.dueAt),
     index('deliveries_product_created').on(table.productId, table.createdAt),
     index('deliveries_product_event').on(table.productId, table.eventId),
+    // Deleting one user (`user-data.ts`).
+    index('deliveries_product_user').on(table.productId, table.userId),
+    // Receipts and replies (`pipeline/receipts.ts`, `pipeline/replies.ts`).
     index('deliveries_product_provider_message').on(
       table.productId,
       table.providerMessageId,
@@ -268,28 +295,9 @@ export const deliveries = sqliteTable(
       table.productId,
       table.providerAddress,
     ),
-  ],
-)
-
-/**
- * Addresses that asked for no more messages on a medium (a `STOP` reply). The
- * row stays when they allow messages again, so a late, older reply changes nothing.
- */
-export const addressOptOuts = sqliteTable(
-  'address_opt_outs',
-  {
-    productId: text('product_id')
-      .notNull()
-      .references(() => products.id),
-    medium: text('medium').notNull(),
-    /** As the adapter's `normaliseAddress` writes it. */
-    address: text('address').notNull(),
-    optedOut: integer('opted_out', { mode: 'boolean' }).notNull(),
-    source: text('source', { enum: ['reply', 'dashboard'] }).notNull(),
-    /** When the person wrote, not when Catalyst heard. */
-    changedAt: integer('changed_at', { mode: 'number' }).notNull(),
-  },
-  (table) => [
-    primaryKey({ columns: [table.productId, table.medium, table.address] }),
+    // The nightly prune (`pipeline/prune.ts`). Only finished rows are in it, so a send in progress never writes to it.
+    index('deliveries_finished_updated')
+      .on(table.updatedAt)
+      .where(sql`status IN ('sent', 'skipped', 'failed')`),
   ],
 )

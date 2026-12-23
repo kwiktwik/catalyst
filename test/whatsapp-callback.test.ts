@@ -1,4 +1,3 @@
-import { env } from 'cloudflare:test'
 import { afterEach, expect, it, vi } from 'vitest'
 import { call } from './api'
 import { channelsPath } from './channels'
@@ -10,8 +9,9 @@ import {
   seconds,
   type WhatsApp,
 } from './graph'
-import { track } from './ingest'
+import { identify, track } from './ingest'
 import { consumeSends, createRuleOk, deliveryRows, drainAll } from './rules'
+import { suppressionRows } from './unsubscribe'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -118,12 +118,19 @@ it('stores nothing from a request with a wrong signature, no app secret, or an u
   expect((await callback(open, reply('STOP', Date.now()), 'any')).status).toBe(
     403,
   )
-  const { results } = await env.DB.prepare(
-    'SELECT * FROM address_opt_outs WHERE product_id IN (?, ?)',
-  )
-    .bind(setup.productId, open.productId)
-    .all()
-  expect(results).toEqual([])
+  expect(await suppressionRows(setup.productId)).toEqual([])
+  expect(await suppressionRows(open.productId)).toEqual([])
+})
+
+it('answers 404 for a channel of a deleted product', async () => {
+  const setup = await withRule()
+  await send(setup)
+  await call('DELETE', `/api/products/${setup.productId}`, {
+    session: setup.session,
+  })
+  const response = await callback(setup, reply('STOP', Date.now()))
+  expect(response.status).toBe(404)
+  expect(await suppressionRows(setup.productId)).toEqual([])
 })
 
 it('records delivered and read in any order, and a late failure does not undo them', async () => {
@@ -168,20 +175,64 @@ it("turns a message that never arrived to failed with Meta's reason", async () =
   })
 })
 
-it('STOP skips the next message, an older STOP after START does not, and START sends again', async () => {
+it('STOP skips the next message, and START sends again', async () => {
   const setup = await withRule()
   const now = Date.now()
+  await send(setup)
   await deliver(setup, reply(' Stop! ', now - 60_000))
   await send(setup)
-  expect(setup.graph.sends).toHaveLength(0)
-  expect((await deliveryRows(setup.productId))[0]).toMatchObject({
-    status: 'skipped',
-    reason: 'unsubscribed',
-  })
+  expect(setup.graph.sends).toHaveLength(1)
+  expect(
+    (await deliveryRows(setup.productId)).find((r) => r.status === 'skipped'),
+  ).toMatchObject({ reason: 'unsubscribed', last_error: 'whatsapp' })
   await deliver(setup, reply('start', now - 30_000))
-  await deliver(setup, reply('STOP', now - 60_000))
   await send(setup)
-  expect(await statuses(setup)).toEqual(['sent', 'skipped'])
+  expect(await statuses(setup)).toEqual(['sent', 'sent', 'skipped'])
+})
+
+it('a START written before the last STOP, but arriving after it, changes nothing', async () => {
+  const setup = await withRule()
+  const now = Math.floor(Date.now() / 1000) * 1000
+  await send(setup)
+  await deliver(setup, reply('STOP', now - 90_000))
+  await deliver(setup, reply('STOP', now - 30_000))
+  await deliver(setup, reply('START', now - 60_000))
+  expect(await suppressionRows(setup.productId)).toMatchObject([
+    {
+      user_id: 'u1',
+      medium: 'whatsapp',
+      source: 'reply',
+      created_at: now - 30_000,
+    },
+  ])
+})
+
+it('STOP reaches every user with that number, sent to or not and however it is written, and nobody else', async () => {
+  const setup = await withRule()
+  for (const [user_id, number] of [
+    ['spaced', '+91 98000 00000'],
+    ['plain', waId],
+    ['number', Number(waId)],
+    ['other', '+91 98000-00001'],
+    ['none', undefined],
+  ] as const) {
+    await identify(setup, { user_id, traits: { phone: number } })
+  }
+  await drainAll(setup)
+  await deliver(setup, reply('STOP', Date.now()))
+  expect(
+    (await suppressionRows(setup.productId)).map((row) => row.user_id).sort(),
+  ).toEqual(['number', 'plain', 'spaced'])
+})
+
+it('START also undoes an unsubscribe made on the dashboard', async () => {
+  const setup = await withRule()
+  await send(setup)
+  const path = `/api/products/${setup.productId}/users/u1/suppressions/whatsapp`
+  await call('POST', path, { session: setup.session })
+  expect(await suppressionRows(setup.productId)).toHaveLength(1)
+  await deliver(setup, reply('START', Date.now() + 1000))
+  expect(await suppressionRows(setup.productId)).toEqual([])
 })
 
 it('reads the opt-out button and own stop words; an ordinary reply changes nothing', async () => {
@@ -194,6 +245,7 @@ it('reads the opt-out button and own stop words; an ordinary reply changes nothi
   expect(await statuses(setup)).toEqual(['sent', 'skipped'])
 
   const button = await withRule()
+  await send(button)
   await deliver(
     button,
     reply('', Date.now(), {
@@ -202,7 +254,7 @@ it('reads the opt-out button and own stop words; an ordinary reply changes nothi
     }),
   )
   await send(button)
-  expect(await statuses(button)).toEqual(['skipped'])
+  expect(await statuses(button)).toEqual(['sent', 'skipped'])
 })
 
 it('finds the person when Meta spells the number another way, or hides it', async () => {
@@ -229,6 +281,8 @@ it('finds the person when Meta spells the number another way, or hides it', asyn
 it("ignores a STOP to a number that is not this product's, and keeps products apart", async () => {
   const setup = await withRule()
   const other = await withRule()
+  await send(setup)
+  await send(other)
   const foreign = change(
     {
       messages: [
@@ -243,28 +297,27 @@ it("ignores a STOP to a number that is not this product's, and keeps products ap
     '555',
   )
   await deliver(setup, foreign)
-  await send(setup)
-  expect(await statuses(setup)).toEqual(['sent'])
+  expect(await suppressionRows(setup.productId)).toEqual([])
   await deliver(setup, reply('STOP', Date.now()))
+  expect(await suppressionRows(setup.productId)).toHaveLength(1)
   await send(other)
-  expect(await statuses(other)).toEqual(['sent'])
+  expect(await statuses(other)).toEqual(['sent', 'sent'])
 })
 
-it('shows the opt-out on the user and allows messages again', async () => {
+it('shows the STOP on the user, and the switch allows messages again', async () => {
   const setup = await withRule()
   await send(setup)
   await deliver(setup, reply('STOP', Date.now() - 5000))
-  const path = `/api/products/${setup.productId}/users/u1/opt-outs`
-  const list = async () =>
+  const path = `/api/products/${setup.productId}/users/u1`
+  const user = async () =>
     (await call('GET', path, { session: setup.session })).json()
-  expect(await list()).toMatchObject({
-    opt_outs: [{ medium: 'whatsapp', label: 'WhatsApp', address: phone }],
+  expect(await user()).toMatchObject({
+    unsubscribed: [{ medium: 'whatsapp', source: 'reply' }],
   })
-  const allowed = await call('DELETE', `${path}/whatsapp`, {
+  const allowed = await call('DELETE', `${path}/suppressions/whatsapp`, {
     session: setup.session,
   })
   expect(allowed.status).toBe(200)
-  expect(await list()).toEqual({ opt_outs: [] })
   await send(setup)
   expect(await statuses(setup)).toEqual(['sent', 'sent'])
 })

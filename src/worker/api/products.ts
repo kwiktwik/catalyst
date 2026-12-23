@@ -6,7 +6,8 @@ import { sha256Hex } from '../crypto'
 import { getDb } from '../db/client'
 import { products, writeKeys } from '../db/schema'
 import { type AppEnv, apiError, isoTime, jsonBody } from '../http'
-import { limits } from '../limits'
+import { limits, retention } from '../limits'
+import { readLastPrune } from '../pipeline/prune'
 import { ownProduct, productNotFound } from './own-product'
 
 const productBody = z.object({
@@ -94,6 +95,31 @@ export const productRoutes = new Hono<AppEnv>()
       .returning()
     if (!row) return productNotFound(c)
     return c.json({ product: productJson(row) })
+  })
+  /**
+   * Sets `deleted_at`. From here every `/api` route of the product answers
+   * `404` and its keys `401`; its events are dropped and its waiting deliveries
+   * end `skipped: rule_off`. The next prune removes the rows.
+   */
+  .delete('/:id', ownProduct, async (c) => {
+    const now = Date.now()
+    await getDb(c.env)
+      .update(products)
+      .set({ deletedAt: now, updatedAt: now })
+      .where(and(eq(products.id, c.var.productId), isNull(products.deletedAt)))
+    return c.json({ ok: true as const })
+  })
+  /** What the Settings screen shows besides the name. The retention and the prune are the whole deployment's. */
+  .get('/:id/settings', ownProduct, async (c) => {
+    const { eventDays, deliveryDays } = retention(c.env)
+    const last = await readLastPrune(c.env)
+    return c.json({
+      retention: { event_days: eventDays, delivery_days: deliveryDays },
+      last_prune: last && {
+        ran_at: isoTime(last.ranAt),
+        removed: last.removed,
+      },
+    })
   })
   .get('/:id/keys', ownProduct, async (c) => {
     const rows = await getDb(c.env)

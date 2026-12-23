@@ -15,6 +15,7 @@ import { getDb } from '../db/client'
 import { channels, products } from '../db/schema'
 import { type AppEnv, apiError, isoTime, jsonBody } from '../http'
 import { limits } from '../limits'
+import { unsubscribeUrlFor } from '../unsubscribe/token'
 import { ownProduct } from './own-product'
 
 /**
@@ -121,6 +122,7 @@ function isEmpty(value: unknown): boolean {
 /**
  * Checks values against an adapter's declared fields and keeps only those keys.
  * With `stored`, an empty `secret` field keeps the stored value.
+ * A templated list is read by position, so a blank inside it stays.
  */
 export function checkFields(
   fields: Field[],
@@ -151,7 +153,9 @@ export function checkFields(
           message: `${field.label} must be a list of text values.`,
         }
       }
-      const list = items.map((item) => item.trim()).filter(Boolean)
+      const trimmed = items.map((item) => item.trim())
+      const list = field.templated ? trimmed : trimmed.filter(Boolean)
+      while (list.at(-1) === '') list.pop()
       if (list.length > limits.channelListItems) {
         return {
           ok: false,
@@ -500,6 +504,14 @@ export const channelRoutes = new Hono<AppEnv>()
     if (!adapter.callback) {
       return apiError(c, 404, 'not_found', 'This channel takes no updates.')
     }
+    if (!URL.canParse(c.env.PUBLIC_URL)) {
+      return apiError(
+        c,
+        500,
+        'public_url_invalid',
+        'The var PUBLIC_URL is not the address of this app, so there is no callback URL. Set it and deploy.',
+      )
+    }
     const config = await openConfigOrNull(c, row)
     return c.json({
       url: new URL(`/v1/callbacks/${row.id}`, c.env.PUBLIC_URL).href,
@@ -566,7 +578,14 @@ export const channelRoutes = new Hono<AppEnv>()
           config,
           to,
           message: checked.values,
-          unsubscribeUrl: null,
+          // The test user's own link, so a test message looks like a real one.
+          unsubscribeUrl: adapter.recipientTrait
+            ? await unsubscribeUrlFor(c.env, {
+                productId: c.var.productId,
+                medium: adapter.medium,
+                userId,
+              })
+            : null,
           context: {
             product: {
               id: c.var.productId,

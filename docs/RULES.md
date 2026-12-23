@@ -2,7 +2,7 @@
 
 A person writes a rule on the Rules screen: when event E arrives and its conditions hold, wait W, then send this message on that channel, unless event U happened since. The events consumer matches each event against the product's rules and writes one **delivery** per match; with no wait the sends consumer sends it within seconds, with a wait the every-minute cron hands it over when it is due. A send that fails for a passing reason is tried again on a ladder, and rows stuck by a crash are repaired by the cron. The Activity screen shows every delivery and why it ended as it did.
 
-Waits and retries are rows in `deliveries` with a `due_at`: no delayed queue message, no queue retry of a send, no Workflow or Durable Object alarm. Unsubscribes are stage 15.
+Waits and retries are rows in `deliveries` with a `due_at`: no delayed queue message, no queue retry of a send, no Workflow or Durable Object alarm. Who may not be messaged: docs/UNSUBSCRIBE.md.
 
 ## Where the code is
 
@@ -59,7 +59,7 @@ A templated field (`templated: 'text'` or `'html'` on the kind's field) takes ta
 - `{{ event.name }}`, `{{ event.properties.<key> }}`, `{{ user.id }}`, `{{ user.traits.<key> }}`, `{{ product.name }}`, `{{ unsubscribe_url }}`
 - a default: `{{ user.traits.first_name | default: "there" }}` (double or single quotes)
 
-No logic, no loops, one pass: a value that contains `{{ }}` is put in as it is. In an `html` field every value, defaults included, is HTML-escaped. Objects and arrays are written as JSON. A value that is absent, `null` or `""` is missing: the default is used, and with no default the delivery is skipped with `missing_variable`. `unsubscribe_url` is always missing until stage 15, so give it a default or leave it out.
+No logic, no loops, one pass: a value that contains `{{ }}` is put in as it is. In an `html` field every value, defaults included, is HTML-escaped. Objects and arrays are written as JSON. A value that is absent, `null` or `""` is missing: the default is used, and with no default the delivery is skipped with `missing_variable`. `unsubscribe_url` is the user's link for the channel's medium (docs/UNSUBSCRIBE.md); it is missing on a channel with no per-user address, such as a webhook.
 
 Saving refuses an unclosed `{{`, a malformed tag, or a variable outside the list above, with the character position. A `list` field renders each value.
 
@@ -78,11 +78,11 @@ Every step is safe to run twice. The same `event_id` posted twice makes one deli
 
 1. **Claim**: `queued` to `sending`, `attempts + 1`, `lease_until` 2 minutes ahead, in one conditional `UPDATE … RETURNING`. No row back means another consumer has it or it is finished: nothing happens. So a sends message delivered twice sends once.
 2. **Checks**, on the state at this moment; the first that fails ends the delivery `skipped`:
-   1. the rule exists, is on and is not deleted, else `rule_off`;
+   1. the rule exists, is on and is not deleted, and neither is its product, else `rule_off`;
    2. the rule's channel (read now, not when the event arrived) exists, else `channel_removed`;
    3. the rule has an `unless_event` and this user has an event of that name whose `occurred_at` is later than the triggering event's, else `unless_event_happened` (the event name is in `last_error`). It is read now from `events`; nothing is cancelled when the other event arrives, so the order the two arrive in does not matter. The same event before the trigger, or from another user, does not stop it;
    4. the kind has a `recipientTrait` and the profile has no value for it, else `no_address` (the trait is in `last_error`);
-   5. the person at that address has not replied `STOP` on this medium, else `unsubscribed` (docs/CHANNELS.md, "Provider callbacks");
+   5. the user has not unsubscribed from the kind's `medium`, else `unsubscribed` (the medium is in `last_error`; docs/UNSUBSCRIBE.md). Only for a kind with a `recipientTrait`;
    6. every templated field renders, else `missing_variable` (the path is in `last_error`).
 3. `to_address` and `rendered` (the rendered fields as JSON, longest values cut until it fits 4 KB) are written, then the adapter's `send` is called once with a 10 second timeout. A throw or a timeout is a retryable failure.
 4. **Result** (`resultUpdate`):
@@ -115,7 +115,7 @@ All need the session and a product of the session's account (`404` otherwise).
 | Route                                          | Does                                                                                                                                                                                                                                                                                                                                                                |
 | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `GET /api/products/:id/rules`                  | `{ rules: [{ id, name, event_name, conditions, wait_seconds, unless_event, channel_id, channel, message, enabled, created_at, updated_at }] }`, oldest first. `channel` is `{ name, kind }`, or `null` when the channel was removed.                                                                                                                                |
-| `POST /api/products/:id/rules`                 | `{ name, event_name, conditions?, wait_seconds?, unless_event?, channel_id, message?, enabled? }`. `201 { rule, warning }`; `warning` is a sentence when the provider's template could not be checked, else `null`.                                                                                                                                                 |
+| `POST /api/products/:id/rules`                 | `{ name, event_name, conditions?, wait_seconds?, unless_event?, channel_id, message?, enabled? }`. `201 { rule, warning }`; `warning` is a sentence when the provider's template could not be checked, else `null`. PATCH answers it too.                                                                                                                           |
 | `GET /api/products/:id/rules/:ruleId`          | `{ rule }`.                                                                                                                                                                                                                                                                                                                                                         |
 | `PATCH /api/products/:id/rules/:ruleId`        | Any of the fields; the rule is checked again. A rename or turning a rule off needs no channel, so a rule whose channel was removed can still be turned off; turning it on, or a new channel or message, checks the channel and the message.                                                                                                                         |
 | `DELETE /api/products/:id/rules/:ruleId`       | Sets `deleted_at`. `{ ok: true }`.                                                                                                                                                                                                                                                                                                                                  |
@@ -144,7 +144,7 @@ Errors (`{ error: { code, message } }`):
 
 For a channel with provider templates the message is a picker with one input per value and a preview of the whole message. A rule that is on whose template was paused, rejected or changed says "This rule's messages will fail" and why. A list that cannot be read says what is wrong and what to do.
 
-**Activity** (product menu): deliveries newest first with time, rule, user, channel, a status label and one sentence for the reason. A sent one reads Delivered or Read once the provider reports it. A waiting delivery says "Scheduled for <time>"; a retrying one says "Retrying at <time>, attempt N of 6" with the last error. Filters by status and rule (kept in the URL), **Older** and **Refresh**. A row opens to show the rendered message, the address, the provider's id, the error, the attempts and a link to the event. With no deliveries it says what will appear there.
+**Activity** (product menu): deliveries newest first with time, rule, user, channel, a status label and one sentence for the reason. A sent one reads Delivered or Read once the provider reports it (docs/CHANNELS.md, "Provider callbacks"). A waiting delivery says "Scheduled for <time>"; a retrying one says "Retrying at <time>, attempt N of 6" with the last error. Filters by status and rule (kept in the URL), **Older** and **Refresh**. A row opens to show the rendered message, the address, the provider's id, the error, the attempts and a link to the event. With no deliveries it says what will appear there.
 
 | `reason`                                                                                               | Sentence                                                                               |
 | ------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------- |
@@ -152,7 +152,7 @@ For a channel with provider templates the message is a picker with one input per
 | `channel_removed`                                                                                      | The channel was removed before the message went out.                                   |
 | `unless_event_happened`                                                                                | The user did the rule's "unless" event after this one, so nothing was sent.            |
 | `no_address`                                                                                           | This user has no `<trait>` (the trait "`<trait>`" is not set).                         |
-| `unsubscribed`                                                                                         | This user unsubscribed from messages of this kind.                                     |
+| `unsubscribed`                                                                                         | This person unsubscribed from `<medium>`.                                              |
 | `missing_variable`                                                                                     | The message uses `{{ <path> }}`, this user has no value for it, and it has no default. |
 | `invalid_address`, `provider_rejected`, `provider_unavailable`, `retries_exhausted`, `outcome_unknown` | One sentence each, in `reasonSentence` in `Activity.tsx`.                              |
 | anything else                                                                                          | The channel's own sentence, as it is (a failed send).                                  |

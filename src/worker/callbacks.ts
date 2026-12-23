@@ -4,8 +4,8 @@ import { type ChannelUpdate, getChannel } from './channels'
 import { callbackToken, decryptString } from './crypto'
 import { type AppEnv, apiError } from './http'
 import { limits } from './limits'
-import { applyReplies } from './pipeline/opt-outs'
 import { queueReceipts, type Receipt } from './pipeline/receipts'
+import { applyReplies } from './pipeline/replies'
 
 /**
  * `/v1/callbacks/:channelId`: requests a provider makes about messages

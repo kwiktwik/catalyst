@@ -5,7 +5,6 @@ import { HTTPException } from 'hono/http-exception'
 import { channelKindRoutes, channelRoutes } from './api/channels'
 import { deliveryRoutes } from './api/deliveries'
 import { eventRoutes } from './api/events'
-import { optOutRoutes } from './api/opt-outs'
 import { productRoutes } from './api/products'
 import { ruleRoutes } from './api/rules'
 import { authRoutes } from './auth/routes'
@@ -14,8 +13,10 @@ import { callbackRoutes } from './callbacks'
 import { readMeta } from './db/meta'
 import { type AppEnv, apiError } from './http'
 import { ingestRoutes } from './ingest'
+import { pruneMeta } from './pipeline/prune'
 import { oldestOverdueSeconds } from './pipeline/tick'
 import { gitSha } from './sha'
+import { unsubscribeRoutes } from './unsubscribe/routes'
 
 const app = new Hono<AppEnv>()
 
@@ -59,6 +60,7 @@ app.get('/health', async (c) => {
         rows.get('queue_sends_last_ping_at'),
       ),
       oldest_overdue_seconds: overdue,
+      prune_age_seconds: ageSeconds(now, rows.get(pruneMeta.lastRunAt)),
     })
   } catch (error) {
     console.log(
@@ -76,6 +78,7 @@ app.get('/health', async (c) => {
         queue_events_age_seconds: null,
         queue_sends_age_seconds: null,
         oldest_overdue_seconds: null,
+        prune_age_seconds: null,
       },
       503,
     )
@@ -123,7 +126,6 @@ const api = new Hono<AppEnv>()
   .route('/products/:id', channelRoutes)
   .route('/products/:id', ruleRoutes)
   .route('/products/:id', deliveryRoutes)
-  .route('/products/:id', optOutRoutes)
   .route('/channel-kinds', channelKindRoutes)
 
 api.all('*', notFound)
@@ -133,6 +135,7 @@ app.route('/api', api)
 app.route('/v1/callbacks', callbackRoutes)
 app.route('/v1', ingestRoutes)
 app.all('/v1/*', notFound)
+app.route('/u', unsubscribeRoutes)
 app.all('/u', notFound)
 app.all('/u/*', notFound)
 app.notFound(notFound)

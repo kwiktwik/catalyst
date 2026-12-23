@@ -1,0 +1,2 @@
+CREATE INDEX `deliveries_product_user` ON `deliveries` (`product_id`,`user_id`);--> statement-breakpoint
+CREATE INDEX `deliveries_finished_updated` ON `deliveries` (`updated_at`) WHERE status IN ('sent', 'skipped', 'failed');

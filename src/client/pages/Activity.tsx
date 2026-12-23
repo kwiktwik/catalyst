@@ -69,8 +69,8 @@ const sendAttempts = limits.sendAttempts
 
 /**
  * One sentence per reason in PRD section 5. `last_error` names the variable
- * for `missing_variable` and the trait for `no_address`. A reason that is not
- * a code is the channel's own sentence, shown as it is.
+ * for `missing_variable`, the trait for `no_address` and the medium for
+ * `unsubscribed`. A reason that is not a code is the channel's own sentence, shown as it is.
  */
 export function reasonSentence(delivery: Delivery): string {
   const detail = delivery.last_error
@@ -86,7 +86,9 @@ export function reasonSentence(delivery: Delivery): string {
         ? `This user has no ${detail} (the trait "${detail}" is not set).`
         : 'This user has no address for this channel.'
     case 'unsubscribed':
-      return 'This user unsubscribed from messages of this kind.'
+      return detail
+        ? `This person unsubscribed from ${detail}.`
+        : 'This person unsubscribed from messages of this kind.'
     case 'missing_variable':
       return detail
         ? `The message uses {{ ${detail} }}, this user has no value for it, and it has no default.`
@@ -234,76 +236,78 @@ function ActivityTable({
 }) {
   const [open, setOpen] = useState<string | null>(null)
   return (
-    <table className="w-full table-fixed border-collapse overflow-hidden rounded-lg border border-[#ddd4c5] bg-white/60 text-left text-sm">
-      <thead className="border-b border-[#ddd4c5] text-[#6d6458]">
-        <tr>
-          <th className="w-40 px-4 py-2 font-medium">Time</th>
-          <th className="px-4 py-2 font-medium">Rule</th>
-          <th className="px-4 py-2 font-medium">User</th>
-          <th className="px-4 py-2 font-medium">Channel</th>
-          <th className="w-28 px-4 py-2 font-medium">Status</th>
-        </tr>
-      </thead>
-      <tbody>
-        {deliveries.map((delivery) => {
-          const isOpen = open === delivery.id
-          const sentence = reasonSentence(delivery)
-          return (
-            <Fragment key={delivery.id}>
-              <tr
-                aria-expanded={isOpen}
-                onClick={() => setOpen(isOpen ? null : delivery.id)}
-                className="cursor-pointer border-t border-[#ddd4c5] align-top hover:bg-[#e8e1d4]"
-              >
-                <td className="px-4 py-2 whitespace-nowrap">
-                  {formatTime(delivery.created_at)}
-                </td>
-                <td className="truncate px-4 py-2">
-                  {delivery.rule_name ?? delivery.rule_id}
-                </td>
-                <td className="truncate px-4 py-2 font-mono">
-                  <Link
-                    to={userPath(productId, delivery.user_id)}
-                    onClick={(click) => click.stopPropagation()}
-                    className="underline decoration-[#cfc6b8] underline-offset-2 hover:decoration-[#1c1915]"
-                  >
-                    {delivery.user_id}
-                  </Link>
-                </td>
-                <td className="truncate px-4 py-2">
-                  {delivery.channel_name ?? 'Removed channel'}
-                </td>
-                <td className="px-4 py-2">
-                  <span
-                    className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${statusLooks[delivery.status]}`}
-                  >
-                    {statusLabel(delivery)}
-                  </span>
-                </td>
-              </tr>
-              {sentence ? (
+    <div className="overflow-x-auto rounded-xl border border-[#ddd4c5] bg-white/70">
+      <table className="w-full table-fixed border-collapse text-left text-sm">
+        <thead className="border-b border-[#ddd4c5] text-[#6d6458]">
+          <tr>
+            <th className="w-48 px-4 py-2.5 font-medium">Time</th>
+            <th className="px-4 py-2.5 font-medium">Rule</th>
+            <th className="px-4 py-2.5 font-medium">User</th>
+            <th className="px-4 py-2.5 font-medium">Channel</th>
+            <th className="w-32 px-4 py-2.5 font-medium">Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          {deliveries.map((delivery) => {
+            const isOpen = open === delivery.id
+            const sentence = reasonSentence(delivery)
+            return (
+              <Fragment key={delivery.id}>
                 <tr
+                  aria-expanded={isOpen}
                   onClick={() => setOpen(isOpen ? null : delivery.id)}
-                  className="cursor-pointer hover:bg-[#e8e1d4]"
+                  className="cursor-pointer border-t border-[#ddd4c5] align-top hover:bg-[#e8e1d4]"
                 >
-                  <td />
-                  <td colSpan={4} className="px-4 pb-2 text-[#3f3830]">
-                    {sentence}
+                  <td className="px-4 py-2.5 whitespace-nowrap">
+                    {formatTime(delivery.created_at)}
+                  </td>
+                  <td className="truncate px-4 py-2.5 font-medium">
+                    {delivery.rule_name ?? delivery.rule_id}
+                  </td>
+                  <td className="truncate px-4 py-2.5 font-mono">
+                    <Link
+                      to={userPath(productId, delivery.user_id)}
+                      onClick={(click) => click.stopPropagation()}
+                      className="underline decoration-[#cfc6b8] underline-offset-2 hover:decoration-[#1c1915]"
+                    >
+                      {delivery.user_id}
+                    </Link>
+                  </td>
+                  <td className="truncate px-4 py-2.5">
+                    {delivery.channel_name ?? 'Removed channel'}
+                  </td>
+                  <td className="px-4 py-2.5">
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${statusLooks[delivery.status]}`}
+                    >
+                      {statusLabel(delivery)}
+                    </span>
                   </td>
                 </tr>
-              ) : null}
-              {isOpen ? (
-                <tr className="bg-white">
-                  <td colSpan={5} className="px-4 py-4">
-                    <Detail productId={productId} delivery={delivery} />
-                  </td>
-                </tr>
-              ) : null}
-            </Fragment>
-          )
-        })}
-      </tbody>
-    </table>
+                {sentence ? (
+                  <tr
+                    onClick={() => setOpen(isOpen ? null : delivery.id)}
+                    className="cursor-pointer hover:bg-[#e8e1d4]"
+                  >
+                    <td />
+                    <td colSpan={4} className="px-4 pb-2.5 text-[#3f3830]">
+                      {sentence}
+                    </td>
+                  </tr>
+                ) : null}
+                {isOpen ? (
+                  <tr className="bg-white">
+                    <td colSpan={5} className="px-4 py-4">
+                      <Detail productId={productId} delivery={delivery} />
+                    </td>
+                  </tr>
+                ) : null}
+              </Fragment>
+            )
+          })}
+        </tbody>
+      </table>
+    </div>
   )
 }
 

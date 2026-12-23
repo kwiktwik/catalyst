@@ -16,7 +16,7 @@ export const limits = {
   channelFieldChars: 4000,
   /** Values in one `list` field. */
   channelListItems: 50,
-  /** One page of a provider's templates, and the pages read before the list is cut. */
+  /** One page of a provider's list (templates, an account's numbers), and the pages read before it is cut. */
   templatesPerPage: 100,
   templatePages: 10,
   /** A provider's callback request; Meta sends up to 3 MB. */
@@ -51,6 +51,37 @@ export const limits = {
   dueRowsPerTick: 1000,
   /** One claim of due rows: one `UPDATE … RETURNING` and one `sendBatch`. */
   dueRowsPerPage: 100,
+  /** Used when `EVENT_RETENTION_DAYS` / `DELIVERY_RETENTION_DAYS` is missing or not a number. */
   eventRetentionDays: 90,
   deliveryRetentionDays: 180,
+  /** The smallest retention: one day over the longest wait, so an event outlives every delivery it starts. */
+  minRetentionDays: 31,
+  /** One `DELETE` of the nightly prune. */
+  pruneBatchRows: 1000,
+  /** Rows one prune run removes from one table; the next night carries on. */
+  pruneRowsPerTable: 100_000,
 } as const
+
+function retentionDays(raw: string | undefined, fallback: number): number {
+  const text = raw?.trim() ?? ''
+  const days = Number(text)
+  if (text === '' || !Number.isFinite(days)) return fallback
+  return Math.max(limits.minRetentionDays, Math.floor(days))
+}
+
+/** The two retention vars of `wrangler.jsonc`, in days, as the prune and the Settings screen use them. */
+export function retention(env: {
+  EVENT_RETENTION_DAYS?: string
+  DELIVERY_RETENTION_DAYS?: string
+}): { eventDays: number; deliveryDays: number } {
+  return {
+    eventDays: retentionDays(
+      env.EVENT_RETENTION_DAYS,
+      limits.eventRetentionDays,
+    ),
+    deliveryDays: retentionDays(
+      env.DELIVERY_RETENTION_DAYS,
+      limits.deliveryRetentionDays,
+    ),
+  }
+}

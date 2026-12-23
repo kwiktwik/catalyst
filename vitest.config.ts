@@ -32,8 +32,9 @@ export default defineConfig({
               miniflare: {
                 bindings: {
                   TEST_MIGRATIONS: migrations,
-                  // The production value, whatever .dev.vars says for local work.
+                  // The production values, whatever .dev.vars says for local work.
                   LOGIN_PROVIDERS: 'kwiktwik',
+                  PUBLIC_URL: 'https://catalyst.kwiktwik.com',
                 },
                 // KwikTwik common auth, faked in Node (test/fake-auth.ts).
                 serviceBindings: { AUTH: fakeAuth },
@@ -44,7 +45,11 @@ export default defineConfig({
         test: {
           name: 'workers',
           include: ['test/*.test.ts'],
-          exclude: ['test/config.test.ts', 'test/channel-seam.test.ts'],
+          exclude: [
+            'test/config.test.ts',
+            'test/channel-seam.test.ts',
+            'test/channel-docs.test.ts',
+          ],
           setupFiles: [
             './test/apply-migrations.ts',
             './test/register-fake-channel.ts',
@@ -55,7 +60,11 @@ export default defineConfig({
         test: {
           name: 'config',
           environment: 'node',
-          include: ['test/config.test.ts', 'test/channel-seam.test.ts'],
+          include: [
+            'test/config.test.ts',
+            'test/channel-seam.test.ts',
+            'test/channel-docs.test.ts',
+          ],
         },
       },
     ],

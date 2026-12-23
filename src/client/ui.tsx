@@ -101,9 +101,9 @@ export function EmptyState({
   action: ReactNode
 }) {
   return (
-    <div className="rounded-lg border border-dashed border-[#cfc6b8] px-6 py-10 text-center">
+    <div className="rounded-xl border border-dashed border-[#cfc6b8] bg-white/40 px-6 py-10 text-center lg:px-10 lg:py-12">
       <h2 className="font-serif text-2xl">{title}</h2>
-      <p className="mx-auto mt-2 max-w-md text-[#3f3830]">{children}</p>
+      <p className="mx-auto mt-2 max-w-xl text-[#3f3830]">{children}</p>
       <div className="mt-6">{action}</div>
     </div>
   )

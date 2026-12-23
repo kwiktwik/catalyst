@@ -7,9 +7,10 @@ import {
 import { decryptString } from '../crypto'
 import type { Bindings } from '../env'
 import { limits } from '../limits'
+import { isSuppressed } from '../suppressions'
 import type { TemplateValues } from '../template'
+import { unsubscribeUrlFor } from '../unsubscribe/token'
 import { cappedJson, renderMessage } from './message'
-import { isOptedOut } from './opt-outs'
 
 /**
  * The sends consumer for one delivery (PRD section 6, `dispatch`): claim it,
@@ -26,8 +27,8 @@ export type SkipReason =
   | 'channel_removed'
   | 'unless_event_happened'
   | 'no_address'
-  | 'missing_variable'
   | 'unsubscribed'
+  | 'missing_variable'
 
 type DeliveryRow = {
   id: string
@@ -77,7 +78,7 @@ function parseObject(raw: string | null | undefined): Record<string, unknown> {
 }
 
 /** The address in `traits[recipientTrait]`: a non-empty string, or a number written out. */
-export function addressOf(
+function addressOf(
   traits: Record<string, unknown>,
   trait: string,
 ): string | null {
@@ -169,6 +170,9 @@ async function fail(
 const configUnreadable =
   "This channel's saved credentials can no longer be read: ENCRYPTION_KEY changed. Reconnect it and enter every field again, secrets included."
 
+const noUnsubscribeUrl =
+  'No unsubscribe link could be made, so nothing was sent: the var PUBLIC_URL is not the address of this app.'
+
 /** The adapter's sentence, with its detail when it gave one: what `last_error` keeps between attempts. */
 function errorText(result: Extract<SendResult, { ok: false }>): string {
   return result.detail ? `${result.reason} (${result.detail})` : result.reason
@@ -239,8 +243,11 @@ export async function dispatch(
   const writer: Writer = { env, row, now }
 
   // 2. Checks, in order, on the state at this moment.
+  // A deleted product has no live rule: its waiting deliveries end here.
   const rule = await env.DB.prepare(
-    `SELECT id, name, unless_event, channel_id, message, enabled, deleted_at FROM rules WHERE id = ?1 AND product_id = ?2`,
+    `SELECT r.id, r.name, r.unless_event, r.channel_id, r.message, r.enabled, r.deleted_at
+     FROM rules r JOIN products p ON p.id = r.product_id AND p.deleted_at IS NULL
+     WHERE r.id = ?1 AND r.product_id = ?2`,
   )
     .bind(row.rule_id, row.product_id)
     .first<RuleRow>()
@@ -301,7 +308,9 @@ export async function dispatch(
 
   const traits = parseObject(profile?.traits)
 
+  // Only a kind with a per-user address has something to unsubscribe from.
   let to: string | null = null
+  let unsubscribeUrl: string | null = null
   if (adapter.recipientTrait) {
     to = addressOf(traits, adapter.recipientTrait)
     if (to === null) {
@@ -309,14 +318,21 @@ export async function dispatch(
         channelId: channel.id,
       })
     }
-  }
-
-  // A person who replied STOP. Stage 15 adds the per-user suppressions here.
-  if (to !== null && (await isOptedOut(env, row.product_id, adapter, to))) {
-    return skip(writer, 'unsubscribed', null, {
-      channelId: channel.id,
-      toAddress: to,
-    })
+    const recipient = {
+      productId: row.product_id,
+      medium: adapter.medium,
+      userId: row.user_id,
+    }
+    if (await isSuppressed(env, recipient)) {
+      return skip(writer, 'unsubscribed', adapter.medium, {
+        channelId: channel.id,
+        toAddress: to,
+      })
+    }
+    unsubscribeUrl = await unsubscribeUrlFor(env, recipient)
+    if (unsubscribeUrl === null) {
+      return fail(writer, noUnsubscribeUrl, null, channel.id)
+    }
   }
 
   const properties = parseObject(event.properties)
@@ -324,7 +340,7 @@ export async function dispatch(
     event: { name: event.name, properties },
     user: { id: row.user_id, traits },
     product: { name: product.name },
-    unsubscribe_url: null,
+    unsubscribe_url: unsubscribeUrl,
   }
   let rendered: ReturnType<typeof renderMessage>
   try {
@@ -390,7 +406,7 @@ export async function dispatch(
     config,
     to,
     message: rendered.message,
-    unsubscribeUrl: null,
+    unsubscribeUrl,
     context: {
       product: { id: product.id, name: product.name },
       rule: { id: rule.id, name: rule.name },

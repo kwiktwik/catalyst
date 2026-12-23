@@ -10,7 +10,7 @@ import {
 
 /**
  * The Worker as `src/worker/index.ts` builds it, for `channels.spec.ts`, with
- * three test-only additions:
+ * four test-only additions:
  *
  * - the fake kind of `test/fixtures/fake-channel.ts`, added by one
  *   `registerChannel` call (T8);
@@ -18,6 +18,8 @@ import {
  *   `http://`, IP literals and `localhost`, so the spec connects
  *   `https://r-<port>.catalyst.test/...`, and this sends it to
  *   `http://127.0.0.1:<port>/...`;
+ * - calls to Resend go to that receiver too, on the port in the API key
+ *   (`re_e2e_<port>`). Any other key fails, so no spec can reach Resend;
  * - a fake Graph API with one account's templates, so nothing reaches Meta.
  *
  * Every other request is untouched.
@@ -45,6 +47,12 @@ function graphAnswer(path: string, token: string): Response {
 
 globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = new URL(input instanceof Request ? input.url : String(input))
+  if (url.hostname === 'api.resend.com') {
+    const key = new Request(input, init).headers.get('authorization') ?? ''
+    const port = /^Bearer re_e2e_(\d+)$/.exec(key)?.[1]
+    if (!port) return Promise.reject(new TypeError('No local Resend.'))
+    return realFetch(`http://127.0.0.1:${port}${url.pathname}`, init)
+  }
   if (url.hostname === 'graph.facebook.com') {
     const headers = new Headers(
       input instanceof Request ? input.headers : init?.headers,

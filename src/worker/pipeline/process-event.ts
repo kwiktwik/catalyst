@@ -56,6 +56,15 @@ export async function processEvent(
   event: EventMessage,
   now: number,
 ): Promise<void> {
+  // Accepted before the product was deleted, or by a key an isolate still had
+  // cached: dropped. Storing it would leave rows behind, or fail once the
+  // prune has removed the product.
+  const product = await env.DB.prepare(
+    'SELECT 1 AS live FROM products WHERE id = ?1 AND deleted_at IS NULL',
+  )
+    .bind(event.product_id)
+    .first<{ live: number }>()
+  if (!product) return
   await storeEvent(env, event, now)
   await matchRules(env, event, now)
 }

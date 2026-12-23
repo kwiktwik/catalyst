@@ -22,7 +22,10 @@ export function newEmail(): string {
 }
 
 type CallOptions = {
+  /** Sent as JSON. */
   body?: unknown
+  /** Sent as it is, a form body, instead of `body`. */
+  form?: string
   /** The `catalyst_session` cookie value. */
   session?: string
   headers?: Record<string, string>
@@ -49,6 +52,9 @@ export async function call(
   if (options.body !== undefined) {
     headers.set('content-type', 'application/json')
     body = JSON.stringify(options.body)
+  } else if (options.form !== undefined) {
+    headers.set('content-type', 'application/x-www-form-urlencoded')
+    body = options.form
   }
   const ctx = createExecutionContext()
   const response = await worker.fetch(

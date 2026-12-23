@@ -6,6 +6,12 @@ export { conditionHolds, conditionsHold } from './match'
 export { matchRules, processEvent, storeEvent } from './process-event'
 export { upsertProfile } from './profiles'
 export {
+  type PruneCounts,
+  type PruneLimits,
+  prune,
+  readLastPrune,
+} from './prune'
+export {
   claimDue,
   oldestOverdueSeconds,
   repairStuck,

@@ -65,41 +65,43 @@ function NewKey({
   })
 
   return (
-    <div className="space-y-4 rounded-lg border border-[#1c1915] bg-white p-6">
-      <div>
-        <h2 className="font-medium">
-          {autoCopied
-            ? 'Prompt copied with your new write key'
-            : 'Your new write key'}
-        </h2>
-        <p className="mt-1 text-sm text-[#3f3830]">
-          Copy it now. It will not be shown again — after this, the list keeps
-          only the last 4 characters.
-        </p>
-      </div>
-      <div className="flex items-center gap-3">
-        <code className="min-w-0 flex-1 overflow-x-auto rounded-md bg-[#f3efe6] px-3 py-2 font-mono text-sm">
-          {secret}
-        </code>
-        <CopyButton text={secret} label="Copy key" variant="quiet" />
+    <div className="grid gap-6 rounded-xl border border-[#1c1915] bg-white p-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
+      <div className="space-y-4">
+        <div>
+          <h2 className="font-medium">
+            {autoCopied
+              ? 'Prompt copied with your new write key'
+              : 'Your new write key'}
+          </h2>
+          <p className="mt-1 text-sm text-[#3f3830]">
+            Copy it now. It will not be shown again — after this, the list keeps
+            only the last 4 characters.
+          </p>
+        </div>
+        <div className="flex items-center gap-3">
+          <code className="min-w-0 flex-1 overflow-x-auto rounded-md bg-[#f3efe6] px-3 py-2 font-mono text-sm">
+            {secret}
+          </code>
+          <CopyButton text={secret} label="Copy key" variant="quiet" />
+        </div>
+        <div className="flex flex-wrap gap-3 pt-2">
+          <CopyButton text={prompt} label="Copy prompt" />
+          <Link
+            to={`/products/${productId}/events`}
+            className="rounded-md border border-[#cfc6b8] px-4 py-2 text-sm font-medium hover:bg-[#e8e1d4]"
+          >
+            Open Events
+          </Link>
+          <Button variant="quiet" onClick={onDone}>
+            Done
+          </Button>
+        </div>
       </div>
       <div>
         <p className="text-sm font-medium">Paste into your coding agent</p>
-        <pre className="mt-2 max-h-80 overflow-auto whitespace-pre-wrap rounded-md bg-[#1c1915] px-4 py-3 font-mono text-xs leading-relaxed text-[#f3efe6]">
+        <pre className="mt-2 max-h-96 overflow-auto whitespace-pre-wrap rounded-md bg-[#1c1915] px-4 py-3 font-mono text-xs leading-relaxed text-[#f3efe6]">
           {prompt}
         </pre>
-      </div>
-      <div className="flex flex-wrap gap-3">
-        <CopyButton text={prompt} label="Copy prompt" />
-        <Link
-          to={`/products/${productId}/events`}
-          className="rounded-md border border-[#cfc6b8] px-4 py-2 text-sm font-medium hover:bg-[#e8e1d4]"
-        >
-          Open Events
-        </Link>
-        <Button variant="quiet" onClick={onDone}>
-          Done
-        </Button>
       </div>
     </div>
   )
@@ -131,7 +133,7 @@ function CreateKeyForm({
   return (
     <form
       noValidate
-      className="space-y-4 rounded-lg border border-[#ddd4c5] bg-white/60 p-6 text-left"
+      className="max-w-xl space-y-4 rounded-xl border border-[#ddd4c5] bg-white/70 p-6 text-left"
       onSubmit={(event) => {
         event.preventDefault()
         create.mutate(formValue(event.currentTarget, 'name'))
@@ -246,8 +248,19 @@ export function KeysPage() {
 
   return (
     <section>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="font-serif text-2xl">Keys</h2>
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h2 className="font-serif text-2xl">Keys</h2>
+          <p className="mt-1 text-sm text-[#6d6458]">
+            Server-only write keys for{' '}
+            <code className="font-mono">/v1/track</code> and{' '}
+            <code className="font-mono">/v1/identify</code>
+            {list.data
+              ? ` · ${activeCount} of ${limits.activeWriteKeysPerProduct} active`
+              : ''}
+            .
+          </p>
+        </div>
         {keys.length > 0 && !creating && !secret ? (
           <div className="flex gap-2">
             <Button
@@ -305,21 +318,28 @@ export function KeysPage() {
           </EmptyState>
         ) : null}
         {keys.length > 0 ? (
-          <ul className="divide-y divide-[#ddd4c5] rounded-lg border border-[#ddd4c5] bg-white/60">
+          <ul className="grid gap-4 xl:grid-cols-2">
             {keys.map((key) => (
               <li
                 key={key.id}
-                className="flex items-center justify-between gap-4 px-5 py-4"
+                className="flex items-center justify-between gap-4 rounded-xl border border-[#ddd4c5] bg-white/70 px-5 py-4"
               >
                 <div className="min-w-0">
-                  <p className="font-medium">{key.name}</p>
-                  <p className="mt-0.5 text-sm text-[#6d6458]">
+                  <div className="flex items-center gap-2">
+                    <p className="truncate font-medium">{key.name}</p>
+                    <span
+                      className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium ${key.revoked_at ? 'bg-[#f6dcd5] text-[#a8321f]' : 'bg-[#dcebdc] text-[#2f6b3a]'}`}
+                    >
+                      {key.revoked_at ? 'Revoked' : 'Active'}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-sm text-[#6d6458]">
                     <span className="font-mono">ck_…{key.last4}</span> · Created{' '}
                     {formatDate(key.created_at)}
                   </p>
                 </div>
                 {key.revoked_at ? (
-                  <span className="text-sm text-[#a8321f]">
+                  <span className="shrink-0 text-xs text-[#a8321f]">
                     Revoked {formatDate(key.revoked_at)}
                   </span>
                 ) : (

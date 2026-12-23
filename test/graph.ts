@@ -29,6 +29,8 @@ export type Graph = {
   sends: Record<string, unknown>[]
   urls: string[]
   templates: unknown[]
+  /** The ids of the account's phone numbers. */
+  numbers: string[]
   /** Set to answer the template list with this error. */
   listError: { status: number; code: number; message: string } | null
   /** The `wa_id` a send answers with. Default: the number sent to. */
@@ -42,6 +44,7 @@ export function startGraph(
     sends: [],
     urls: [],
     templates,
+    numbers: [phoneNumberId],
     listError: null,
     waId: null,
   }
@@ -61,7 +64,12 @@ export function startGraph(
         })
       }
       if (url.pathname.endsWith(`/${accountId}/phone_numbers`)) {
-        return json({ data: [{ id: phoneNumberId }] })
+        const size = Number(url.searchParams.get('limit'))
+        const from = Number(url.searchParams.get('after') ?? 0)
+        return json({
+          data: graph.numbers.slice(from, from + size).map((id) => ({ id })),
+          paging: { cursors: { after: String(from + size) } },
+        })
       }
       if (url.pathname.endsWith('/message_templates')) {
         if (graph.listError) {

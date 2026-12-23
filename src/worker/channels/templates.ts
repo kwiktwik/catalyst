@@ -147,7 +147,11 @@ export function templateProblem(
   return null
 }
 
-/** One part's text with its values in place, in one pass. An empty value leaves the placeholder. */
+/**
+ * One part's text with its values in place, in one pass. An empty value leaves
+ * the placeholder. Where two placeholders start together the longer one wins,
+ * so one that begins with another is never cut.
+ */
 export function filledPart(
   template: ChannelTemplate,
   part: number,
@@ -162,7 +166,15 @@ export function filledPart(
     let next: { at: number; input: TemplateInput } | null = null
     for (const input of inputs) {
       const at = rest.indexOf(input.placeholder)
-      if (at !== -1 && (next === null || at < next.at)) next = { at, input }
+      if (at === -1) continue
+      if (
+        next === null ||
+        at < next.at ||
+        (at === next.at &&
+          input.placeholder.length > next.input.placeholder.length)
+      ) {
+        next = { at, input }
+      }
     }
     if (next === null) return out + rest
     const { at, input } = next

@@ -1,9 +1,13 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import type { ChannelTemplate } from '../src/worker/channels'
 import { filledPart } from '../src/worker/channels/templates'
+import {
+  componentsOf,
+  readTemplate,
+} from '../src/worker/channels/whatsapp-cloud-templates'
 import { call, login } from './api'
 import { channelsPath } from './channels'
-import { orderShipped } from './fixtures/whatsapp-templates'
+import { orderShipped, phoneNumberId } from './fixtures/whatsapp-templates'
 import {
   config,
   connect,
@@ -152,8 +156,25 @@ it('refuses to connect a number that is not in the account', async () => {
   )
 })
 
+it('looks for the number on every page of the account', async () => {
+  const graph = startGraph()
+  const ingest = await newSendIngest()
+  const others = Array.from({ length: 100 }, (_, i) => `9${i}`)
+  graph.numbers = others
+  const missing = await connect(ingest)
+  expect(missing.status).toBe(422)
+  expect(await missing.text()).toMatch(/does not belong to that/)
+  graph.numbers = [...others, phoneNumberId]
+  expect((await connect(ingest)).status).toBe(201)
+})
+
 it.each([
   ['too few values', { ...shipped, body_params: ['x'] }, 'body_params.1'],
+  [
+    'a blank between two values',
+    { ...shipped, body_params: ['a', '', 'c'] },
+    'body_params.1',
+  ],
   ['too many', { ...shipped, body_params: ['a', 'b', 'c'] }, 'body_params'],
   ['another language', { ...shipped, language: 'en' }, 'template_name'],
   ['a paused one', { ...shipped, template_name: 'old_news' }, 'template_name'],
@@ -275,4 +296,79 @@ it('fills a preview in one pass, so a value that looks like a variable stays', a
   expect(
     filledPart(template, 0, (input) => values[input.index ?? 0] ?? ''),
   ).toBe('Hi {{2}}, your order 981 has shipped.')
+})
+
+it.each([
+  [
+    'Hi {{name}}, see {{name_url}}',
+    ['Asha', 'https://shop.example/a'],
+    'Hi Asha, see https://shop.example/a',
+  ],
+  [
+    '{{1}} {{2}} {{3}} {{4}} {{5}} {{6}} {{7}} {{8}} {{9}} {{10}}',
+    ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j'],
+    'a b c d e f g h i j',
+  ],
+])('fills %s whole', (text, values, filled) => {
+  const template = readTemplate({
+    name: 't',
+    language: 'en',
+    status: 'APPROVED',
+    components: [{ type: 'BODY', text }],
+  })
+  if (!template) throw new Error('no template')
+  expect(
+    filledPart(template, 0, (input) => values[input.index ?? 0] ?? ''),
+  ).toBe(filled)
+})
+
+it('keeps the longer of two placeholders that start together', () => {
+  const input = { key: 'v', label: '', required: true, part: 0 }
+  const template: ChannelTemplate = {
+    id: 't',
+    name: 't',
+    language: null,
+    category: null,
+    status: { label: '', tone: 'good' },
+    problem: null,
+    pick: {},
+    set: {},
+    inputs: [
+      { ...input, index: 0, placeholder: ':name' },
+      { ...input, index: 1, placeholder: ':name_url' },
+    ],
+    parts: [{ role: 'body', text: 'Hi :name, see :name_url' }],
+  }
+  const values = ['Asha', '/a']
+  expect(filledPart(template, 0, (item) => values[item.index ?? 0] ?? '')).toBe(
+    'Hi Asha, see /a',
+  )
+})
+
+it.each([
+  ['New York', 'New%20York'],
+  ['Gonçalves', 'Gon%C3%A7alves'],
+  ['a:b|c&d', 'a%3Ab%7Cc%26d'],
+  ['orders/981', 'orders/981'],
+])('sends the link ending %j as %s, and the coupon as typed', (typed, sent) => {
+  const built = componentsOf({
+    button_slots: ['0 url', '1 copy_code'],
+    button_params: [typed, typed],
+  })
+  expect(built).toMatchObject({
+    ok: true,
+    components: [
+      { parameters: [{ type: 'text', text: sent }] },
+      { parameters: [{ type: 'coupon_code', coupon_code: typed }] },
+    ],
+  })
+})
+
+it('sends a link ending with half an emoji instead of throwing', () => {
+  const built = componentsOf({
+    button_slots: ['0 url'],
+    button_params: ['a\uD83D'],
+  })
+  // As JSON, so a failure can be printed.
+  expect(JSON.stringify(built)).toContain('"a%EF%BF%BD"')
 })
