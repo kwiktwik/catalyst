@@ -542,6 +542,7 @@ function EventPicker({
   seenEvents,
   placeholder,
   emptyLabel,
+  hints,
   invalid,
   onChange,
 }: {
@@ -550,6 +551,8 @@ function EventPicker({
   seenEvents: SeenEventName[]
   placeholder: string
   emptyLabel: string
+  /** Shown while no event is set: one line for the dropdown, one for the text box. */
+  hints?: { list: string; typing: string }
   invalid: boolean
   onChange: (next: string) => void
 }) {
@@ -560,54 +563,66 @@ function EventPicker({
   const typing =
     chosen ??
     (names.length === 0 || (trimmed !== '' && !names.includes(trimmed)))
+  const hint =
+    hints && trimmed === '' ? (
+      <p className="mt-1 text-xs text-[#6d6458]">
+        {typing ? hints.typing : hints.list}
+      </p>
+    ) : null
   if (typing) {
     return (
-      <div className="mt-1 flex gap-2">
-        <input
-          id={id}
-          value={value}
-          placeholder={placeholder}
-          onChange={(event) => onChange(event.target.value)}
-          aria-invalid={invalid ? true : undefined}
-          className={`${inputLook} min-w-0 flex-1 font-mono`}
-        />
-        {names.length > 0 ? (
-          <Button
-            variant="quiet"
-            onClick={() => {
-              setTyping(false)
-              if (!names.includes(trimmed)) onChange('')
-            }}
-          >
-            Choose from list
-          </Button>
-        ) : null}
-      </div>
+      <>
+        <div className="mt-1 flex gap-2">
+          <input
+            id={id}
+            value={value}
+            placeholder={placeholder}
+            onChange={(event) => onChange(event.target.value)}
+            aria-invalid={invalid ? true : undefined}
+            className={`${inputLook} min-w-0 flex-1 font-mono`}
+          />
+          {names.length > 0 ? (
+            <Button
+              variant="quiet"
+              onClick={() => {
+                setTyping(false)
+                if (!names.includes(trimmed)) onChange('')
+              }}
+            >
+              Choose from list
+            </Button>
+          ) : null}
+        </div>
+        {hint}
+      </>
     )
   }
   return (
-    <select
-      id={id}
-      value={value}
-      onChange={(event) => {
-        if (event.target.value === otherEvent) {
-          setTyping(true)
-          onChange('')
-        } else {
-          onChange(event.target.value)
-        }
-      }}
-      aria-invalid={invalid ? true : undefined}
-      className={`${inputLook} mt-1 w-full font-mono`}
-    >
-      <option value="">{emptyLabel}</option>
-      {names.map((name) => (
-        <option key={name} value={name}>
-          {name}
-        </option>
-      ))}
-      <option value={otherEvent}>Another event…</option>
-    </select>
+    <>
+      <select
+        id={id}
+        value={value}
+        onChange={(event) => {
+          if (event.target.value === otherEvent) {
+            setTyping(true)
+            onChange('')
+          } else {
+            onChange(event.target.value)
+          }
+        }}
+        aria-invalid={invalid ? true : undefined}
+        className={`${inputLook} mt-1 w-full font-mono`}
+      >
+        <option value="">{emptyLabel}</option>
+        {names.map((name) => (
+          <option key={name} value={name}>
+            {name}
+          </option>
+        ))}
+        <option value={otherEvent}>Another event…</option>
+      </select>
+      {hint}
+    </>
   )
 }
 
@@ -849,15 +864,14 @@ function RuleEditor({
                 seenEvents={seenEvents}
                 placeholder="signed_up"
                 emptyLabel="Choose an event"
+                hints={{
+                  list: 'Pick one your server already sends, or choose "Another event…" to type a new name.',
+                  typing: 'Type the event name your server sends.',
+                }}
                 invalid={fieldError('event_name') != null}
                 onChange={setEventName}
               />
-              {trimmedEvent === '' ? (
-                <p className="mt-1 text-xs text-[#6d6458]">
-                  Pick one your server already sends, or choose "Another event…"
-                  to type a new name.
-                </p>
-              ) : eventSeen ? (
+              {trimmedEvent === '' ? null : eventSeen ? (
                 <p className="mt-1 flex items-center gap-1.5 text-xs text-[#2f6b3a]">
                   <span
                     aria-hidden="true"

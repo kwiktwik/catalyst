@@ -156,7 +156,7 @@ test('a rule is made by picking a template: empty values are caught, the preview
   await page.goto(`/products/${productId}/rules`)
   await page.getByRole('button', { name: 'New rule' }).click()
   await page.getByLabel('Name', { exact: true }).fill('Sale')
-  await page.getByLabel('When this event arrives').fill('sale_started')
+  await page.getByLabel('When this event arrives').selectOption('sale_started')
   await page.getByRole('button', { name: 'Create rule' }).click()
   await expect(page.getByText('Choose a template.')).toBeVisible()
 
