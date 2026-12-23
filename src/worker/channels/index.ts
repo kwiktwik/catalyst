@@ -12,4 +12,14 @@ import './whatsapp-cloud'
 import './email-resend'
 
 export { getChannel, listChannels, registerChannel } from './registry'
-export type { ChannelAdapter, EventRow, Field, SendResult } from './types'
+export type {
+  ChannelAdapter,
+  ChannelTemplate,
+  ChannelUpdate,
+  EventRow,
+  Field,
+  SendResult,
+  TemplateInput,
+  TemplateList,
+  TemplateListProblem,
+} from './types'

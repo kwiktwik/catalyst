@@ -5,10 +5,12 @@ import { HTTPException } from 'hono/http-exception'
 import { channelKindRoutes, channelRoutes } from './api/channels'
 import { deliveryRoutes } from './api/deliveries'
 import { eventRoutes } from './api/events'
+import { optOutRoutes } from './api/opt-outs'
 import { productRoutes } from './api/products'
 import { ruleRoutes } from './api/rules'
 import { authRoutes } from './auth/routes'
 import { requireSession } from './auth/session'
+import { callbackRoutes } from './callbacks'
 import { readMeta } from './db/meta'
 import { type AppEnv, apiError } from './http'
 import { ingestRoutes } from './ingest'
@@ -121,11 +123,14 @@ const api = new Hono<AppEnv>()
   .route('/products/:id', channelRoutes)
   .route('/products/:id', ruleRoutes)
   .route('/products/:id', deliveryRoutes)
+  .route('/products/:id', optOutRoutes)
   .route('/channel-kinds', channelKindRoutes)
 
 api.all('*', notFound)
 
 app.route('/api', api)
+// Before the write-key routes: a provider has no write key.
+app.route('/v1/callbacks', callbackRoutes)
 app.route('/v1', ingestRoutes)
 app.all('/v1/*', notFound)
 app.all('/u', notFound)

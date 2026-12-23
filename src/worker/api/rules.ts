@@ -2,7 +2,12 @@ import { and, asc, eq, isNull, sql } from 'drizzle-orm'
 import type { Context } from 'hono'
 import { Hono } from 'hono'
 import { z } from 'zod'
-import { getChannel } from '../channels'
+import { type ChannelAdapter, getChannel } from '../channels'
+import {
+  completeMessage,
+  templateOf,
+  templateProblem,
+} from '../channels/templates'
 import { getDb } from '../db/client'
 import { channels, events, products, profiles, rules } from '../db/schema'
 import { type AppEnv, apiError, isoTime, jsonBody } from '../http'
@@ -15,14 +20,19 @@ import {
 } from '../pipeline/match'
 import { messageTemplateProblem, previewMessage } from '../pipeline/message'
 import type { TemplateValues } from '../template'
-import { checkFields } from './channels'
+import {
+  checkFields,
+  configUnreadableProblem,
+  openConfigOrNull,
+} from './channels'
 import { ownProduct } from './own-product'
 
 /**
  * `/api/products/:id/rules…`. A rule is checked whole on save: an event name,
  * up to 10 conditions, a channel of this product, and a message with the
  * fields that channel's kind declares and templates that parse, a wait of
- * 0 to 30 days in seconds, and an optional "unless" event name.
+ * 0 to 30 days in seconds, and an optional "unless" event name. A rule that is
+ * on is also checked against the provider's template, for a kind that lists them.
  */
 
 type RuleRow = typeof rules.$inferSelect
@@ -331,13 +341,63 @@ async function findChannel(c: Context<AppEnv>, channelId: string) {
   return row ?? null
 }
 
-/** The channel and the message against that channel's kind. */
+/**
+ * The message against the provider's template of now. A provider that cannot be
+ * asked does not stop the save: the rule is kept with a `warning`.
+ */
+async function checkTemplate(
+  c: Context<AppEnv>,
+  channel: typeof channels.$inferSelect,
+  adapter: ChannelAdapter,
+  message: Json,
+): Promise<
+  | { ok: true; message: Json; warning: string | null }
+  | { ok: false; problem: Problem }
+> {
+  if (!adapter.listTemplates) return { ok: true, message, warning: null }
+  const config = await openConfigOrNull(c, channel)
+  const list = config
+    ? await adapter.listTemplates(config, message)
+    : { ok: false as const, problem: configUnreadableProblem }
+  if (!list.ok) {
+    return {
+      ok: true,
+      message,
+      warning: list.problem.setup
+        ? null
+        : `Saved, but the template could not be checked. ${list.problem.title} ${list.problem.next.join(' ')}`,
+    }
+  }
+  const template = templateOf(list.templates, message)
+  const whole = template
+    ? completeMessage(template, adapter.messageFields, message)
+    : message
+  const problem = templateProblem(template, adapter.messageFields, whole)
+  if (problem) {
+    return {
+      ok: false,
+      problem: {
+        code: `invalid_message.${problem.field}`,
+        message: problem.message,
+      },
+    }
+  }
+  return { ok: true, message: whole, warning: null }
+}
+
+/** The channel and the message against that channel's kind, and for a rule that is on against its template. */
 async function checkChannelAndMessage(
   c: Context<AppEnv>,
   channelId: string,
   message: Json,
+  enabled: boolean,
 ): Promise<
-  | { ok: true; channel: typeof channels.$inferSelect; message: Json }
+  | {
+      ok: true
+      channel: typeof channels.$inferSelect
+      message: Json
+      warning: string | null
+    }
   | { ok: false; problem: Problem }
 > {
   if (channelId.trim() === '') {
@@ -388,7 +448,12 @@ async function checkChannelAndMessage(
       },
     }
   }
-  return { ok: true, channel, message: checked.values }
+  if (!enabled) {
+    return { ok: true, channel, message: checked.values, warning: null }
+  }
+  const live = await checkTemplate(c, channel, adapter, checked.values)
+  if (!live.ok) return live
+  return { ok: true, channel, message: live.message, warning: live.warning }
 }
 
 function refuse(c: Context<AppEnv>, problem: Problem) {
@@ -456,6 +521,7 @@ export const ruleRoutes = new Hono<AppEnv>()
       c,
       body.channel_id,
       body.message,
+      body.enabled,
     )
     if (!target.ok) return refuse(c, target.problem)
 
@@ -493,6 +559,7 @@ export const ruleRoutes = new Hono<AppEnv>()
           name: target.channel.name,
           kind: target.channel.kind,
         }),
+        warning: target.warning,
       },
       201,
     )
@@ -607,15 +674,18 @@ export const ruleRoutes = new Hono<AppEnv>()
       body.channel_id !== undefined ||
       body.message !== undefined ||
       (body.enabled === true && !row.enabled)
+    let warning: string | null = null
     if (touchesChannel) {
       const target = await checkChannelAndMessage(
         c,
         draft.channel_id,
         draft.message,
+        next.enabled,
       )
       if (!target.ok) return refuse(c, target.problem)
       next.channelId = target.channel.id
       next.message = JSON.stringify(target.message)
+      warning = target.warning
     }
     const [saved] = await getDb(c.env)
       .update(rules)
@@ -625,6 +695,7 @@ export const ruleRoutes = new Hono<AppEnv>()
     if (!saved) return ruleNotFound(c)
     return c.json({
       rule: ruleJson(saved, await channelSummary(c, saved.channelId)),
+      warning,
     })
   })
   /** Sets `deleted_at`. Deliveries not yet sent end as `skipped: rule_off`. */

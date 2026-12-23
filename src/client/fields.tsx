@@ -7,7 +7,7 @@ import { ErrorLine } from './ui'
  * `messageFields`). It knows the five field types and no kind.
  */
 
-const inputLook =
+export const inputLook =
   'mt-1 w-full rounded-md border border-[#cfc6b8] bg-white px-3 py-2 text-[#1c1915] outline-none focus:border-[#1c1915]'
 
 function textOf(value: unknown): string {
@@ -125,6 +125,7 @@ export function FieldInputs({
   return (
     <>
       {fields.map((field) => {
+        if (field.pickerOnly) return null
         const name = `${group}.${field.key}`
         return (
           <FieldInput

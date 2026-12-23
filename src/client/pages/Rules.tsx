@@ -1,10 +1,27 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  useMutation,
+  useQueries,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
-import type { Field } from '../../worker/channels/types'
+import {
+  inputValue,
+  templateOf,
+  templateProblem,
+} from '../../worker/channels/templates'
+import type { ChannelTemplate, Field } from '../../worker/channels/types'
 import { buildRulePrompt } from '../agent-prompt'
 import { api, unwrap } from '../api'
-import { FieldInputs, readFields } from '../fields'
+import {
+  MessageEditor,
+  messageProblem,
+  readMessage,
+  TemplateNudge,
+  TemplatePreview,
+  templatesQuery,
+} from '../message-editor'
 import {
   Button,
   CopyButton,
@@ -26,6 +43,8 @@ type Kind = {
   label: string
   recipientTrait: string | null
   messageFields: Field[]
+  /** The provider's templates can be listed. */
+  templates?: boolean
 }
 
 type Channel = { id: string; name: string; kind: string; kind_label: string }
@@ -321,7 +340,54 @@ function useSettled<T>(value: T, ms: number): T {
   return settled
 }
 
-function Preview({ data }: { data: PreviewData | undefined }) {
+function Preview({
+  data,
+  template,
+  message,
+}: {
+  data: PreviewData | undefined
+  /** The chosen template, drawn as the person will see it. */
+  template: ChannelTemplate | null
+  message: Record<string, unknown>
+}) {
+  if (template) {
+    const rendered = data?.fields
+      ? Object.fromEntries(data.fields.map((f) => [f.key, f.value]))
+      : null
+    const missing = [...new Set(data?.fields?.flatMap((f) => f.missing) ?? [])]
+    const error = data?.fields?.find((f) => f.error)?.error
+    return (
+      <div className="space-y-3">
+        <TemplatePreview
+          template={template}
+          textFor={(input) =>
+            (rendered && inputValue(rendered, input)) ||
+            inputValue(message, input)
+          }
+        />
+        {data?.event ? (
+          <p className="text-xs text-[#6d6458]">
+            Filled in from the latest event of this name, from user{' '}
+            <span className="font-mono">{data.event.user_id}</span>.
+          </p>
+        ) : (
+          <p className="text-xs text-[#6d6458]">
+            Values are filled in once an event of this name has arrived.
+          </p>
+        )}
+        <ErrorLine message={error ?? undefined} />
+        {missing.length > 0 ? (
+          <p className="text-sm text-[#a8321f]">
+            No value for{' '}
+            <code className="font-mono">
+              {missing.map((path) => `{{ ${path} }}`).join(', ')}
+            </code>
+            . This user would be skipped; add a default or a condition.
+          </p>
+        ) : null}
+      </div>
+    )
+  }
   if (!data) return null
   if (!data.event || !data.fields) {
     return (
@@ -378,7 +444,8 @@ function RuleEditor({
   rule: Rule | null
   channels: Channel[]
   kinds: Kind[]
-  onDone: () => void
+  /** `warning`: saved, with something to know. */
+  onDone: (warning?: string | null) => void
 }) {
   const queryClient = useQueryClient()
   const [name, setName] = useState(rule?.name ?? '')
@@ -400,6 +467,18 @@ function RuleEditor({
   const [message, setMessage] = useState<Record<string, unknown>>(
     startMessage ?? {},
   )
+
+  const templates = useQuery({
+    ...templatesQuery(productId, channelId),
+    enabled: channelId !== '' && kind?.templates === true,
+  })
+  const template = templates.data
+    ? templateOf(templates.data.templates, message)
+    : null
+  const [problem, setProblem] = useState<{
+    name: string
+    message: string
+  } | null>(null)
 
   const names = useQuery({
     queryKey: ['event-names', productId],
@@ -458,14 +537,26 @@ function RuleEditor({
               json: { ...body, enabled: true },
             }),
           ),
-    onSuccess: async () => {
+    onSuccess: async (data) => {
       await queryClient.invalidateQueries({ queryKey: rulesKey(productId) })
-      onDone()
+      onDone(data.warning)
     },
   })
 
-  const fieldError = (field: string) => errorFor(save.error, field)
-  const previewData = preview.data as PreviewData | undefined
+  const fieldError = (field: string) =>
+    problem?.name === field ? problem.message : errorFor(save.error, field)
+  const loaded = preview.data as PreviewData | undefined
+  // A field only the picker fills is noise here while it is empty.
+  const previewData = loaded && {
+    ...loaded,
+    fields:
+      loaded.fields?.filter(
+        (field) =>
+          field.value?.length ||
+          !kind?.messageFields.find((item) => item.key === field.key)
+            ?.pickerOnly,
+      ) ?? null,
+  }
 
   return (
     <form
@@ -473,12 +564,25 @@ function RuleEditor({
       className={panel}
       onChange={(event) => {
         if (!kind) return
-        setMessage(
-          readFields(event.currentTarget, 'message', kind.messageFields),
-        )
+        const form = event.currentTarget
+        setProblem(null)
+        setMessage((current) => readMessage(form, kind.messageFields, current))
       }}
       onSubmit={(event) => {
         event.preventDefault()
+        const whole = kind
+          ? readMessage(event.currentTarget, kind.messageFields, message)
+          : {}
+        const found = kind
+          ? messageProblem(
+              templates.data,
+              kind.messageFields,
+              whole,
+              rule?.enabled ?? true,
+            )
+          : null
+        setProblem(found)
+        if (found) return
         save.mutate({
           name,
           event_name: eventName,
@@ -486,9 +590,7 @@ function RuleEditor({
           wait_seconds: waitSecondsOf(waitAmount, waitUnit),
           unless_event: unlessEvent.trim() === '' ? null : unlessEvent,
           channel_id: channelId,
-          message: kind
-            ? readFields(event.currentTarget, 'message', kind.messageFields)
-            : {},
+          message: whole,
         })
       }}
     >
@@ -680,25 +782,33 @@ function RuleEditor({
         <div className="grid gap-5 lg:grid-cols-[1fr_16rem]">
           <div className="space-y-4">
             <h4 className="text-sm font-medium text-[#3f3830]">Message</h4>
-            <FieldInputs
+            <MessageEditor
               key={channelId}
-              group="message"
+              productId={productId}
+              channelId={channelId}
               fields={kind.messageFields}
-              values={startMessage}
+              hasTemplates={kind.templates === true}
+              message={message}
+              startMessage={startMessage}
               errorFor={fieldError}
+              onChange={setMessage}
             />
             <div className="rounded-md border border-dashed border-[#cfc6b8] px-4 py-3">
               <h4 className="mb-2 text-sm font-medium text-[#3f3830]">
                 Preview
               </h4>
-              {eventName.trim() === '' ? (
+              {eventName.trim() === '' && !template ? (
                 <p className="text-sm text-[#6d6458]">
                   Enter the event name to see a preview.
                 </p>
               ) : preview.isError ? (
                 <ErrorLine message={preview.error.message} />
               ) : (
-                <Preview data={previewData} />
+                <Preview
+                  data={eventName.trim() === '' ? undefined : previewData}
+                  template={template}
+                  message={message}
+                />
               )}
             </div>
           </div>
@@ -712,7 +822,7 @@ function RuleEditor({
         <Button type="submit" disabled={save.isPending}>
           {save.isPending ? 'Saving…' : rule ? 'Save' : 'Create rule'}
         </Button>
-        <Button variant="quiet" onClick={onDone}>
+        <Button variant="quiet" onClick={() => onDone()}>
           Cancel
         </Button>
       </div>
@@ -760,6 +870,7 @@ export function RulesPage() {
   const productId = useProductId()
   const queryClient = useQueryClient()
   const [editing, setEditing] = useState<Rule | 'new' | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
   const list = useQuery({
     queryKey: rulesKey(productId),
     queryFn: () =>
@@ -801,8 +912,35 @@ export function RulesPage() {
   const kindList: Kind[] = kinds.data?.kinds ?? []
   const ready = list.data != null && channelList.data != null
   const noChannels = channelList.data != null && channels.length === 0
+  // The templates behind the rules that are on, to say which would fail now.
+  const checked = channels.filter(
+    (channel) =>
+      kindList.find((kind) => kind.kind === channel.kind)?.templates &&
+      rules.some((rule) => rule.enabled && rule.channel_id === channel.id),
+  )
+  const templateLists = useQueries({
+    queries: checked.map((channel) => templatesQuery(productId, channel.id)),
+  })
+  const problemOf = (rule: Rule): string | null => {
+    if (!rule.enabled) return null
+    const at = checked.findIndex((channel) => channel.id === rule.channel_id)
+    const list = templateLists[at]?.data
+    const fields = kindList.find(
+      (kind) => kind.kind === rule.channel?.kind,
+    )?.messageFields
+    if (!list || list.problem || !fields) return null
+    const template = templateOf(list.templates, rule.message)
+    if (!template && list.truncated) return null
+    return templateProblem(template, fields, rule.message)?.message ?? null
+  }
   const newButton = (
-    <Button disabled={noChannels} onClick={() => setEditing('new')}>
+    <Button
+      disabled={noChannels}
+      onClick={() => {
+        setNotice(null)
+        setEditing('new')
+      }}
+    >
       New rule
     </Button>
   )
@@ -818,6 +956,34 @@ export function RulesPage() {
         {channelList.isError ? (
           <ErrorLine message={channelList.error.message} />
         ) : null}
+        {notice ? (
+          <p
+            role="status"
+            className="rounded-md bg-[#f3e8c8] px-3 py-2 text-sm text-[#7a5a12]"
+          >
+            {notice}
+          </p>
+        ) : null}
+        {editing === null
+          ? checked.map((channel, index) => {
+              const list = templateLists[index]
+              const problem = list?.data?.problem
+              // A field never filled in is said in the editor; here it would nag.
+              if (!list || !problem || problem.setup) return null
+              return (
+                <TemplateNudge
+                  key={channel.id}
+                  problem={problem}
+                  productId={productId}
+                  channelId={channel.id}
+                  channelName={channel.name}
+                  sameTab
+                  loading={list.isFetching}
+                  onRetry={() => list.refetch()}
+                />
+              )
+            })
+          : null}
         {noChannels && editing === null ? (
           <p className="text-sm text-[#3f3830]">
             A rule sends through a channel.{' '}
@@ -837,7 +1003,10 @@ export function RulesPage() {
             rule={editing === 'new' ? null : editing}
             channels={channels}
             kinds={kindList}
-            onDone={() => setEditing(null)}
+            onDone={(warning) => {
+              setNotice(warning ?? null)
+              setEditing(null)
+            }}
           />
         ) : null}
         {editing === null && list.data && rules.length === 0 ? (
@@ -879,6 +1048,14 @@ export function RulesPage() {
                     {rule.enabled ? 'On' : 'Off'}
                   </span>
                 </div>
+                {problemOf(rule) ? (
+                  <p
+                    role="alert"
+                    className="mt-3 rounded-md bg-[#f6dcd5]/60 px-3 py-2 text-sm text-[#a8321f]"
+                  >
+                    This rule's messages will fail. {problemOf(rule)}
+                  </p>
+                ) : null}
                 <div className="mt-3 flex flex-wrap gap-2">
                   <RuleCopyButton
                     productId={productId}
@@ -886,7 +1063,13 @@ export function RulesPage() {
                     kinds={kindList}
                     kindsLoading={kinds.isPending}
                   />
-                  <Button variant="quiet" onClick={() => setEditing(rule)}>
+                  <Button
+                    variant="quiet"
+                    onClick={() => {
+                      setNotice(null)
+                      setEditing(rule)
+                    }}
+                  >
                     Edit
                   </Button>
                   <Button

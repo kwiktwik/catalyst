@@ -95,6 +95,34 @@ async function deriveAesKey(encryptionKey: string, info: string) {
   )
 }
 
+/**
+ * The token a provider repeats when it checks a channel's callback URL:
+ * derived from `ENCRYPTION_KEY` and the channel id, so nothing is stored.
+ */
+export async function callbackToken(
+  encryptionKey: string,
+  channelId: string,
+): Promise<string> {
+  const master = await crypto.subtle.importKey(
+    'raw',
+    fromBase64(encryptionKey),
+    'HKDF',
+    false,
+    ['deriveBits'],
+  )
+  const bits = await crypto.subtle.deriveBits(
+    {
+      name: 'HKDF',
+      hash: 'SHA-256',
+      salt: new Uint8Array(0),
+      info: encoder.encode(`catalyst:callback-token:v1:${channelId}`),
+    },
+    master,
+    192,
+  )
+  return toBase64Url(new Uint8Array(bits))
+}
+
 const ivBytes = 12
 const sealedPrefix = 'v1'
 

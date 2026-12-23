@@ -54,6 +54,9 @@ function deliveryJson(row: Joined) {
     last_error: d.lastError,
     due_at: isoTime(d.dueAt),
     sent_at: isoTime(d.sentAt),
+    /** From the provider's callback; `null` until it reports one. */
+    delivered_at: isoTime(d.deliveredAt),
+    read_at: isoTime(d.readAt),
     created_at: isoTime(d.createdAt),
     updated_at: isoTime(d.updatedAt),
   }

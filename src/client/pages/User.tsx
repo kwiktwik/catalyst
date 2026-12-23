@@ -1,9 +1,68 @@
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { Link, useParams } from 'react-router'
 import { api, unwrap } from '../api'
 import { Button, ErrorLine } from '../ui'
-import { EventsTable, JsonBlock } from './Events'
+import { EventsTable, formatTime, JsonBlock } from './Events'
 import { useProductId } from './Product'
+
+/** Mediums this person asked to stop, with a way back. Nothing when there are none. */
+function OptOuts({ productId, userId }: { productId: string; userId: string }) {
+  const list = useQuery({
+    queryKey: ['opt-outs', productId, userId],
+    queryFn: () =>
+      unwrap(
+        api.products[':id'].users[':userId']['opt-outs'].$get({
+          param: { id: productId, userId },
+        }),
+      ),
+  })
+  const allow = useMutation({
+    mutationFn: (medium: string) =>
+      unwrap(
+        api.products[':id'].users[':userId']['opt-outs'][':medium'].$delete({
+          param: { id: productId, userId, medium },
+        }),
+      ),
+    onSettled: () => list.refetch(),
+  })
+  const items = list.data?.opt_outs ?? []
+  if (items.length === 0 && !list.isError) return null
+  return (
+    <div>
+      <h3 className="font-medium">Asked for no more messages</h3>
+      <ErrorLine message={list.error?.message ?? allow.error?.message} />
+      <ul className="mt-2 space-y-2">
+        {items.map((item) => (
+          <li
+            key={item.medium}
+            className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-[#ddd4c5] bg-white/60 px-4 py-3 text-sm"
+          >
+            <span>
+              {item.label}, from{' '}
+              <span className="font-mono">{item.address}</span>, on{' '}
+              {formatTime(item.opted_out_at)}
+            </span>
+            <Button
+              variant="quiet"
+              disabled={allow.isPending}
+              onClick={() => {
+                if (
+                  window.confirm(
+                    `Allow ${item.label} messages to ${item.address} again? Do this only if this person agreed to it.`,
+                  )
+                ) {
+                  allow.mutate(item.medium)
+                }
+              }}
+            >
+              Allow again
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
 
 /** One user of the product: traits, then that user's latest 50 events. */
 export function UserPage() {
@@ -54,6 +113,7 @@ export function UserPage() {
         ) : null}
         {data && !unknown ? (
           <>
+            <OptOuts productId={productId} userId={userId} />
             <div>
               <h3 className="font-medium">Traits</h3>
               <div className="mt-2">

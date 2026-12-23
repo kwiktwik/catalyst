@@ -9,6 +9,7 @@ import type { Bindings } from '../env'
 import { limits } from '../limits'
 import type { TemplateValues } from '../template'
 import { cappedJson, renderMessage } from './message'
+import { isOptedOut } from './opt-outs'
 
 /**
  * The sends consumer for one delivery (PRD section 6, `dispatch`): claim it,
@@ -16,7 +17,7 @@ import { cappedJson, renderMessage } from './message'
  *
  * A retryable failure goes back to `scheduled` on the retry ladder
  * (`resultUpdate`, the one place that decides); the cron sends it again when
- * it is due. Stage 15 adds the `unsubscribed` check where the code says so.
+ * it is due.
  */
 
 /** The skip reasons this stage writes. The Activity screen has a sentence for each (docs/RULES.md). */
@@ -26,6 +27,7 @@ export type SkipReason =
   | 'unless_event_happened'
   | 'no_address'
   | 'missing_variable'
+  | 'unsubscribed'
 
 type DeliveryRow = {
   id: string
@@ -75,7 +77,7 @@ function parseObject(raw: string | null | undefined): Record<string, unknown> {
 }
 
 /** The address in `traits[recipientTrait]`: a non-empty string, or a number written out. */
-function addressOf(
+export function addressOf(
   traits: Record<string, unknown>,
   trait: string,
 ): string | null {
@@ -192,9 +194,14 @@ function resultUpdate(
   if (result.ok) {
     return env.DB.prepare(
       `UPDATE deliveries SET status = 'sent', reason = NULL, last_error = NULL, lease_until = NULL,
-         provider_message_id = ?2, sent_at = ?3, updated_at = ?3
+         provider_message_id = ?2, sent_at = ?3, updated_at = ?3, provider_address = ?4
        WHERE id = ?1 AND status = 'sending'`,
-    ).bind(row.id, result.providerMessageId, now)
+    ).bind(
+      row.id,
+      result.providerMessageId,
+      now,
+      result.providerAddress ?? null,
+    )
   }
   if (result.retryable) {
     const delay = retryDelayMs(row.attempts)
@@ -304,7 +311,13 @@ export async function dispatch(
     }
   }
 
-  // Stage 15: `unsubscribed` goes here.
+  // A person who replied STOP. Stage 15 adds the per-user suppressions here.
+  if (to !== null && (await isOptedOut(env, row.product_id, adapter, to))) {
+    return skip(writer, 'unsubscribed', null, {
+      channelId: channel.id,
+      toAddress: to,
+    })
+  }
 
   const properties = parseObject(event.properties)
   const values: TemplateValues = {

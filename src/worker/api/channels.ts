@@ -8,8 +8,9 @@ import {
   getChannel,
   listChannels,
   type SendResult,
+  type TemplateListProblem,
 } from '../channels'
-import { decryptString, encryptString } from '../crypto'
+import { callbackToken, decryptString, encryptString } from '../crypto'
 import { getDb } from '../db/client'
 import { channels, products } from '../db/schema'
 import { type AppEnv, apiError, isoTime, jsonBody } from '../http'
@@ -32,6 +33,9 @@ function kindJson(adapter: ChannelAdapter) {
     recipientTrait: adapter.recipientTrait,
     configFields: adapter.configFields,
     messageFields: adapter.messageFields,
+    // Only on kinds that have them, so the screens know what to offer.
+    ...(adapter.listTemplates ? { templates: true } : {}),
+    ...(adapter.callback ? { callback: true } : {}),
   }
 }
 
@@ -92,7 +96,7 @@ async function openConfig(
 }
 
 /** For lists: a value that no longer opens (a lost `ENCRYPTION_KEY`) shows no hint instead of failing the list. */
-async function openConfigOrNull(
+export async function openConfigOrNull(
   c: Context<AppEnv>,
   row: ChannelRow,
 ): Promise<Config | null> {
@@ -227,6 +231,13 @@ function kindUnavailable(c: Context<AppEnv>) {
 /** The stored config no longer opens: `ENCRYPTION_KEY` changed or was lost. Only typing every field again helps. */
 const configUnreadableMessage =
   "This channel's saved credentials can no longer be read: ENCRYPTION_KEY changed. Reconnect it and enter every field again, secrets included."
+
+export const configUnreadableProblem: TemplateListProblem = {
+  title: "This channel's saved credentials can no longer be read.",
+  next: ['Edit the channel and enter every field again, secrets included.'],
+  action: 'edit_channel',
+  detail: null,
+}
 
 const channelLimitMessage = `A product can have ${limits.channelsPerProduct} channels. Remove one before you connect another.`
 
@@ -363,6 +374,7 @@ export const channelRoutes = new Hono<AppEnv>()
       configEnc: '',
       status: 'ok',
       statusReason: null,
+      lastCallbackAt: null,
       createdAt: now,
       updatedAt: now,
       deletedAt: null,
@@ -446,6 +458,59 @@ export const channelRoutes = new Hono<AppEnv>()
       .set({ deletedAt: now, updatedAt: now })
       .where(eq(channels.id, row.id))
     return c.json({ ok: true })
+  })
+  /**
+   * The provider's templates, read now. When they cannot be read the list is
+   * empty and `problem` says why and what to do, which the screens show as it is.
+   */
+  .get('/channels/:channelId/templates', ownProduct, async (c) => {
+    const row = await findChannel(c, c.req.param('channelId'))
+    if (!row) return channelNotFound(c)
+    const adapter = getChannel(row.kind)
+    if (!adapter) return kindUnavailable(c)
+    if (!adapter.listTemplates) {
+      return apiError(c, 404, 'not_found', 'This channel has no templates.')
+    }
+    const config = await openConfigOrNull(c, row)
+    const list = config
+      ? await adapter.listTemplates(config)
+      : { ok: false as const, problem: configUnreadableProblem }
+    return c.json(
+      list.ok
+        ? {
+            templates: list.templates,
+            truncated: list.truncated,
+            manage_url: list.manageUrl,
+            problem: null,
+          }
+        : {
+            templates: [],
+            truncated: false,
+            manage_url: null,
+            problem: list.problem,
+          },
+    )
+  })
+  /** What to paste at the provider so it reports deliveries and replies (`src/worker/callbacks.ts` receives them). */
+  .get('/channels/:channelId/callback', ownProduct, async (c) => {
+    const row = await findChannel(c, c.req.param('channelId'))
+    if (!row) return channelNotFound(c)
+    const adapter = getChannel(row.kind)
+    if (!adapter) return kindUnavailable(c)
+    if (!adapter.callback) {
+      return apiError(c, 404, 'not_found', 'This channel takes no updates.')
+    }
+    const config = await openConfigOrNull(c, row)
+    return c.json({
+      url: new URL(`/v1/callbacks/${row.id}`, c.env.PUBLIC_URL).href,
+      token: await callbackToken(c.env.ENCRYPTION_KEY, row.id),
+      steps: adapter.callback.steps,
+      if_silent: adapter.callback.ifSilent,
+      missing: config
+        ? adapter.callback.missing(config)
+        : configUnreadableMessage,
+      last_received_at: isoTime(row.lastCallbackAt),
+    })
   })
   /**
    * Calls the adapter's `send` once with a sample event and user, and records

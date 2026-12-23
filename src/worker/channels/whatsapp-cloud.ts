@@ -1,10 +1,24 @@
 import { limits } from '../limits'
 import { registerChannel } from './registry'
-import type { ChannelAdapter, SendResult } from './types'
+import type {
+  ChannelAdapter,
+  ChannelTemplate,
+  SendResult,
+  TemplateList,
+  TemplateListProblem,
+} from './types'
+import { receiveCallback } from './whatsapp-cloud-callback'
+import {
+  componentsOf,
+  pickerFields,
+  readTemplate,
+} from './whatsapp-cloud-templates'
 
 /**
  * Kind `whatsapp_cloud`: sends an approved template through Meta's WhatsApp
- * Cloud API with the customer's own phone number id and token.
+ * Cloud API with the customer's own phone number id and token. With the
+ * optional account id it also lists the templates; with the optional app
+ * secret it reads Meta's delivery updates and `STOP` replies.
  * What the customer needs and the result table: docs/CHANNELS.md.
  */
 
@@ -15,7 +29,11 @@ const graphBase = `https://graph.facebook.com/${graphApiVersion}`
 const detailChars = 500
 const phoneDigits = { min: 8, max: 15 }
 
-type WhatsAppConfig = { phoneNumberId: string; accessToken: string }
+type WhatsAppConfig = {
+  phoneNumberId: string
+  accessToken: string
+  businessAccountId: string
+}
 
 function readConfig(config: Record<string, unknown>): WhatsAppConfig {
   return {
@@ -25,6 +43,10 @@ function readConfig(config: Record<string, unknown>): WhatsAppConfig {
         : '',
     accessToken:
       typeof config.access_token === 'string' ? config.access_token.trim() : '',
+    businessAccountId:
+      typeof config.business_account_id === 'string'
+        ? config.business_account_id.trim()
+        : '',
   }
 }
 
@@ -146,6 +168,18 @@ function networkSentence(message: string): string {
   return `Meta could not be reached (${message}).`
 }
 
+/** What to do about the refusals a person can fix in the rule. Added to Meta's own message. */
+const templateHints: Record<number, string> = {
+  132000:
+    'The rule gives another number of values than the template has. Choose the template again in the rule.',
+  132001:
+    'Check the template name and language in the rule, and that Meta approved it.',
+  132012:
+    'A value does not fit the template. Choose the template again in the rule.',
+  132015: 'Meta paused this template. Choose another in the rule.',
+  132016: 'Meta disabled this template. Choose another in the rule.',
+}
+
 /** Meta's own message, or a sentence with the status when it sent none. */
 function metaSentence(status: number, error: MetaError | null): string {
   if (error?.message) return error.message
@@ -153,7 +187,7 @@ function metaSentence(status: number, error: MetaError | null): string {
 }
 
 /** The table in docs/CHANNELS.md, kind `whatsapp_cloud`. */
-export function resultOf(answer: Answer): SendResult {
+export function resultOf(answer: Answer, phone: string): SendResult {
   if (answer.kind === 'timeout') {
     return { ok: false, retryable: true, reason: timeoutSentence }
   }
@@ -169,10 +203,21 @@ export function resultOf(answer: Answer): SendResult {
     const messages = record(json)?.messages
     const first = Array.isArray(messages) ? record(messages[0]) : null
     const id = typeof first?.id === 'string' ? first.id : null
-    return { ok: true, providerMessageId: id }
+    // Meta's own form of the number: it differs in a few countries (Brazil, Mexico).
+    const contacts = record(json)?.contacts
+    const contact = Array.isArray(contacts) ? record(contacts[0]) : null
+    const address =
+      typeof contact?.wa_id === 'string' ? normalisePhone(contact.wa_id) : null
+    return {
+      ok: true,
+      providerMessageId: id,
+      ...(address && address !== phone ? { providerAddress: address } : {}),
+    }
   }
   const error = metaError(json)
-  const reason = metaSentence(status, error)
+  const hint = error?.code == null ? undefined : templateHints[error.code]
+  const said = metaSentence(status, error)
+  const reason = hint ? `${said.replace(/\.?$/, '.')} ${hint}` : said
   const detail =
     (error ? error.details : text.slice(0, detailChars)) || undefined
   const code = error?.code ?? null
@@ -192,9 +237,141 @@ export function resultOf(answer: Answer): SendResult {
   return { ok: false, retryable: false, reason, detail }
 }
 
-function stringList(value: unknown): string[] {
-  if (!Array.isArray(value)) return []
-  return value.filter((item): item is string => typeof item === 'string')
+function failure(answer: Answer): string | null {
+  if (answer.kind === 'timeout') return timeoutSentence
+  if (answer.kind === 'network') return networkSentence(answer.message)
+  if (answer.status < 200 || answer.status >= 300) {
+    return metaSentence(answer.status, metaError(answer.json))
+  }
+  return null
+}
+
+/** Why the business account cannot be read, and what the customer does next. */
+function accountProblem(answer: Answer): TemplateListProblem | null {
+  const detail = failure(answer)
+  if (detail === null) return null
+  const error = answer.kind === 'status' ? metaError(answer.json) : null
+  const code = error?.code ?? null
+  const status = answer.kind === 'status' ? answer.status : null
+  if (code === 190 || code === 0 || (code === null && status === 401)) {
+    return {
+      title: 'The access token of this channel expired or was revoked.',
+      next: [
+        'In Meta Business Settings → System users, generate a new token with whatsapp_business_messaging and whatsapp_business_management.',
+        'Paste it in this channel as the Access token and save.',
+      ],
+      action: 'edit_channel',
+      detail,
+    }
+  }
+  if (
+    code === 3 ||
+    code === 10 ||
+    (code !== null && code >= 200 && code <= 299)
+  ) {
+    return {
+      title: 'The access token may not read the templates of this account.',
+      next: [
+        'In Meta Business Settings → System users, give the user the WhatsApp account, then generate a new token that also has whatsapp_business_management.',
+        'Paste it in this channel as the Access token and save.',
+      ],
+      action: 'edit_channel',
+      detail,
+    }
+  }
+  if (
+    (code !== null && retryableCodes.has(code)) ||
+    status === null ||
+    status === 429 ||
+    status >= 500
+  ) {
+    return {
+      title:
+        status === null || status >= 500
+          ? 'Meta is not answering right now.'
+          : 'Meta is limiting how often this account may be read.',
+      next: ['Wait a few minutes, then try again. Nothing is wrong here.'],
+      action: 'retry',
+      detail,
+    }
+  }
+  return {
+    title: 'Meta does not find this WhatsApp Business Account.',
+    next: [
+      'Compare the WhatsApp Business Account ID in this channel with the one under WhatsApp → API Setup. It is not the phone number ID.',
+      'If it is right, give the system user of the access token this WhatsApp account in Meta Business Settings.',
+    ],
+    action: 'edit_channel',
+    detail,
+  }
+}
+
+function dataOf(answer: Answer): unknown[] {
+  const data = answer.kind === 'status' ? record(answer.json)?.data : null
+  return Array.isArray(data) ? data : []
+}
+
+const templateFields =
+  'name,language,status,category,parameter_format,components,rejected_reason'
+
+/** Every template of the account, or with `name` only those Meta finds by it. */
+async function listTemplates(
+  config: WhatsAppConfig,
+  name: string | null,
+): Promise<TemplateList> {
+  if (config.businessAccountId === '') {
+    return {
+      ok: false,
+      problem: {
+        title:
+          'Add the WhatsApp Business Account ID to choose from your approved templates.',
+        next: [
+          'Copy it from developers.facebook.com → your app → WhatsApp → API Setup.',
+          'Paste it in this channel and save.',
+        ],
+        action: 'edit_channel',
+        detail: null,
+        setup: true,
+      },
+    }
+  }
+  const templates: ChannelTemplate[] = []
+  let after: string | null = null
+  for (let page = 0; page < limits.templatePages; page++) {
+    const query = new URLSearchParams({
+      fields: templateFields,
+      limit: String(limits.templatesPerPage),
+    })
+    if (name) query.set('name', name)
+    if (after) query.set('after', after)
+    const answer = await call(
+      `${graphBase}/${config.businessAccountId}/message_templates?${query}`,
+      config.accessToken,
+      { method: 'GET' },
+    )
+    const problem = accountProblem(answer)
+    if (problem) return { ok: false, problem }
+    const data = dataOf(answer)
+    for (const raw of data) {
+      const template = readTemplate(raw)
+      if (template) templates.push(template)
+    }
+    const paging =
+      answer.kind === 'status' ? record(record(answer.json)?.paging) : null
+    const cursor = record(paging?.cursors)?.after
+    after =
+      typeof cursor === 'string' && data.length >= limits.templatesPerPage
+        ? cursor
+        : null
+    if (!after) break
+  }
+  templates.sort((a, b) => a.id.localeCompare(b.id))
+  return {
+    ok: true,
+    templates,
+    truncated: after !== null,
+    manageUrl: `https://business.facebook.com/wa/manage/message-templates/?waba_id=${config.businessAccountId}`,
+  }
 }
 
 export const whatsappCloud: ChannelAdapter = {
@@ -216,7 +393,28 @@ export const whatsappCloud: ChannelAdapter = {
       label: 'Access token',
       type: 'secret',
       required: true,
-      help: 'A system user token from Meta Business Settings with whatsapp_business_messaging. The temporary token on API Setup expires in a day.',
+      help: 'A system user token from Meta Business Settings with whatsapp_business_messaging and whatsapp_business_management. The temporary token on API Setup expires in a day.',
+    },
+    {
+      key: 'business_account_id',
+      label: 'WhatsApp Business Account ID',
+      type: 'text',
+      required: false,
+      help: 'On the same API Setup page. With it, you pick approved templates from a list instead of typing their names.',
+    },
+    {
+      key: 'app_secret',
+      label: 'App secret',
+      type: 'secret',
+      required: false,
+      help: 'Meta App Dashboard → App settings → Basic. With it, Catalyst accepts delivery updates and STOP replies from Meta.',
+    },
+    {
+      key: 'stop_words',
+      label: 'More stop words',
+      type: 'list',
+      required: false,
+      help: 'STOP, UNSUBSCRIBE and "Stop promotions" always work. Add replies in your language or the text of your own opt-out button, one per line.',
     },
   ],
   messageFields: [
@@ -242,6 +440,7 @@ export const whatsappCloud: ChannelAdapter = {
       help: 'One line per variable of the template body, in order: the first line fills {{1}}, the second {{2}}. Leave empty for a template with none.',
       templated: 'text',
     },
+    ...pickerFields,
   ],
 
   async verify(raw) {
@@ -256,19 +455,49 @@ export const whatsappCloud: ChannelAdapter = {
     if (config.accessToken === '') {
       return { ok: false, reason: 'Paste the access token.' }
     }
+    if (config.businessAccountId && !/^\d+$/.test(config.businessAccountId)) {
+      return {
+        ok: false,
+        reason: 'The WhatsApp Business Account ID is a number, digits only.',
+      }
+    }
     const answer = await call(
       `${graphBase}/${config.phoneNumberId}`,
       config.accessToken,
       { method: 'GET' },
     )
-    if (answer.kind === 'timeout') return { ok: false, reason: timeoutSentence }
-    if (answer.kind === 'network') {
-      return { ok: false, reason: networkSentence(answer.message) }
-    }
-    if (answer.status < 200 || answer.status >= 300) {
-      return {
-        ok: false,
-        reason: metaSentence(answer.status, metaError(answer.json)),
+    const reason = failure(answer)
+    if (reason) return { ok: false, reason }
+    if (config.businessAccountId) {
+      const query = `fields=id&limit=${limits.templatesPerPage}`
+      const numbers = await call(
+        `${graphBase}/${config.businessAccountId}/phone_numbers?${query}`,
+        config.accessToken,
+        { method: 'GET' },
+      )
+      const problem = accountProblem(numbers)
+      if (problem) {
+        return {
+          ok: false,
+          reason: [
+            problem.title,
+            ...problem.next.filter((step) => !step.startsWith('Paste it')),
+            problem.detail ? `Meta said: ${problem.detail}` : '',
+          ]
+            .filter(Boolean)
+            .join(' '),
+        }
+      }
+      const ids = dataOf(numbers).map((item) => record(item)?.id)
+      if (
+        ids.length < limits.templatesPerPage &&
+        !ids.includes(config.phoneNumberId)
+      ) {
+        return {
+          ok: false,
+          reason:
+            'This phone number does not belong to that WhatsApp Business Account. Copy both IDs from the same API Setup page.',
+        }
       }
     }
     return { ok: true }
@@ -285,7 +514,10 @@ export const whatsappCloud: ChannelAdapter = {
         detail: `"${to ?? ''}" is not a phone number with country code (${phoneDigits.min} to ${phoneDigits.max} digits).`,
       }
     }
-    const params = stringList(message.body_params)
+    const built = componentsOf(message)
+    if (!built.ok) {
+      return { ok: false, retryable: false, reason: built.reason }
+    }
     const answer = await call(
       `${graphBase}/${config.phoneNumberId}/messages`,
       config.accessToken,
@@ -308,24 +540,37 @@ export const whatsappCloud: ChannelAdapter = {
                   : '',
             },
             // A template with no variables (hello_world) takes no components.
-            ...(params.length > 0
-              ? {
-                  components: [
-                    {
-                      type: 'body',
-                      parameters: params.map((text) => ({
-                        type: 'text',
-                        text,
-                      })),
-                    },
-                  ],
-                }
+            ...(built.components.length > 0
+              ? { components: built.components }
               : {}),
           },
         },
       },
     )
-    return resultOf(answer)
+    return resultOf(answer, phone)
+  },
+
+  normaliseAddress: normalisePhone,
+
+  listTemplates(raw, message) {
+    const name =
+      typeof message?.template_name === 'string' ? message.template_name : null
+    return listTemplates(readConfig(raw), name)
+  },
+
+  callback: {
+    steps: [
+      'Open developers.facebook.com → your app → WhatsApp → Configuration.',
+      'Paste the callback URL and the verify token below, then choose "Verify and save".',
+      'Under the fields on the same page, subscribe to "messages".',
+    ],
+    ifSilent: `If a message is delivered and nothing arrives here, your app is not subscribed to the WhatsApp account. Send POST ${graphBase}/<WhatsApp Business Account ID>/subscribed_apps once, with the access token of this channel.`,
+    missing(config) {
+      return typeof config.app_secret === 'string' && config.app_secret.trim()
+        ? null
+        : 'Add the App secret to this channel first. Without it Catalyst cannot tell that an update is from Meta, and refuses it.'
+    },
+    receive: (input) => receiveCallback(input, normalisePhone),
   },
 }
 

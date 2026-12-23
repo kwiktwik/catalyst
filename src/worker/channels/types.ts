@@ -12,10 +12,77 @@ export type Field = {
   help?: string
   options?: { value: string; label: string }[]
   templated?: 'text' | 'html' // rendered with {{ }} before send; 'html' escapes values
+  /**
+   * Filled by picking a template from `listTemplates`; the plain form does not
+   * show it. Without `templated` it is set by the template alone.
+   */
+  pickerOnly?: true
 }
 
+/** One value a person fills in for a template. It is stored at `message[key]`, or `message[key][index]` for a `list` field. */
+export type TemplateInput = {
+  key: string
+  index?: number
+  label: string
+  required: boolean
+  example?: string
+  help?: string
+  /** The part of the preview this value shows in, and the text it replaces there. */
+  part: number
+  placeholder: string
+}
+
+/** A message template the provider holds. The screens draw it from this alone. */
+export type ChannelTemplate = {
+  /** Unique in one channel's list. */
+  id: string
+  name: string
+  language: string | null
+  category: string | null
+  status: { label: string; tone: 'good' | 'waiting' | 'bad' }
+  /** Why a rule cannot use it, as one sentence; `null` when it can. */
+  problem: string | null
+  /** The message fields that name this template. */
+  pick: Record<string, string>
+  /** The other message fields it sets by itself (`pickerOnly`, not `templated`). */
+  set: Record<string, string | string[]>
+  inputs: TemplateInput[]
+  /** The message as a person sees it, top to bottom. */
+  parts: { role: 'header' | 'body' | 'footer' | 'button'; text: string }[]
+}
+
+/** Why the templates cannot be read, for a person who has to fix it. */
+export type TemplateListProblem = {
+  /** What is wrong, as one sentence. */
+  title: string
+  /** What to do about it, one step a line. */
+  next: string[]
+  /** Where it is fixed: in the channel's own fields, or by asking again. */
+  action: 'edit_channel' | 'retry'
+  /** The provider's own words. */
+  detail: string | null
+  /** An optional field was never filled in. Nothing is broken. */
+  setup?: true
+}
+
+export type TemplateList =
+  | {
+      ok: true
+      templates: ChannelTemplate[]
+      /** More exist than were read. */
+      truncated: boolean
+      /** Where the customer edits them at the provider. */
+      manageUrl: string | null
+    }
+  | { ok: false; problem: TemplateListProblem }
+
 export type SendResult =
-  | { ok: true; providerMessageId: string | null }
+  | {
+      ok: true
+      providerMessageId: string | null
+      /** The address the provider uses for this person, only when it is not the one sent to. */
+      providerAddress?: string
+    }
   | {
       ok: false
       retryable: boolean
@@ -48,6 +115,58 @@ export type SendInput = {
   }
 }
 
+/** What a provider reports after a send, or a person's reply that stops or allows messages. */
+export type ChannelUpdate =
+  | {
+      type: 'receipt'
+      providerMessageId: string
+      status: 'delivered' | 'read' | 'failed'
+      /** UTC milliseconds. */
+      at: number
+      reason?: string
+      detail?: string
+    }
+  | {
+      type: 'opt_out' | 'opt_in'
+      /** Normalised as `normaliseAddress` does; `null` when the provider hid it. */
+      address: string | null
+      /** The message the person answered, when the provider says. */
+      providerMessageId: string | null
+      at: number
+    }
+
+export type CallbackInput = {
+  method: string
+  url: URL
+  headers: Headers
+  /** The raw request body, for the signature. */
+  body: string
+  config: Record<string, unknown>
+  /** The token Catalyst shows next to the callback URL. */
+  token: string
+  /** The public config of every channel of this kind in the product, this one included. */
+  peers: Record<string, unknown>[]
+}
+
+export type CallbackResult = {
+  status: 200 | 400 | 403
+  /** Plain text. */
+  body?: string
+  updates: ChannelUpdate[]
+}
+
+/** Requests the provider makes to Catalyst: receipts and replies. */
+export type ChannelCallback = {
+  /** What to do at the provider, one step a line, shown next to the URL and the token. */
+  steps: string[]
+  /** What to check when messages arrive but no update does. */
+  ifSilent: string
+  /** What the config still lacks before updates are accepted, as one sentence, or `null`. */
+  missing(config: Record<string, unknown>): string | null
+  /** Checks that the request is the provider's, and reads it. Unsigned requests are `403` with no updates. */
+  receive(input: CallbackInput): Promise<CallbackResult>
+}
+
 export interface ChannelAdapter {
   kind: string // 'whatsapp_cloud'
   medium: string // 'whatsapp': what a person unsubscribes from
@@ -60,4 +179,15 @@ export interface ChannelAdapter {
     config: Record<string, unknown>,
   ): Promise<{ ok: true } | { ok: false; reason: string }>
   send(input: SendInput): Promise<SendResult>
+  /** One spelling per address, for opt-outs. Default: the trimmed text. `null` when it is not an address. */
+  normaliseAddress?(raw: string): string | null
+  /**
+   * The provider's templates. With `message`, only the ones that message could
+   * mean are needed. Must not throw.
+   */
+  listTemplates?(
+    config: Record<string, unknown>,
+    message?: Record<string, unknown>,
+  ): Promise<TemplateList>
+  callback?: ChannelCallback
 }

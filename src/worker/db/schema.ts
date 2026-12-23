@@ -167,6 +167,8 @@ export const channels = sqliteTable(
     /** `ok` or `error`. */
     status: text('status', { enum: ['ok', 'error'] }).notNull(),
     statusReason: text('status_reason'),
+    /** The last signed callback from the provider, to the minute. `null`: none yet. */
+    lastCallbackAt: integer('last_callback_at', { mode: 'number' }),
     createdAt: integer('created_at', { mode: 'number' }).notNull(),
     updatedAt: integer('updated_at', { mode: 'number' }).notNull(),
     deletedAt: integer('deleted_at', { mode: 'number' }),
@@ -246,6 +248,11 @@ export const deliveries = sqliteTable(
     /** The adapter's detail; for `missing_variable` the path, for `no_address` the trait. */
     lastError: text('last_error'),
     sentAt: integer('sent_at', { mode: 'number' }),
+    /** The provider's own spelling of the address, only when it differs from the one sent to. */
+    providerAddress: text('provider_address'),
+    /** From the provider's callback. A `failed` one turns a `sent` row to `failed`. */
+    deliveredAt: integer('delivered_at', { mode: 'number' }),
+    readAt: integer('read_at', { mode: 'number' }),
     createdAt: integer('created_at', { mode: 'number' }).notNull(),
     updatedAt: integer('updated_at', { mode: 'number' }).notNull(),
   },
@@ -253,5 +260,36 @@ export const deliveries = sqliteTable(
     index('deliveries_status_due').on(table.status, table.dueAt),
     index('deliveries_product_created').on(table.productId, table.createdAt),
     index('deliveries_product_event').on(table.productId, table.eventId),
+    index('deliveries_product_provider_message').on(
+      table.productId,
+      table.providerMessageId,
+    ),
+    index('deliveries_product_provider_address').on(
+      table.productId,
+      table.providerAddress,
+    ),
+  ],
+)
+
+/**
+ * Addresses that asked for no more messages on a medium (a `STOP` reply). The
+ * row stays when they allow messages again, so a late, older reply changes nothing.
+ */
+export const addressOptOuts = sqliteTable(
+  'address_opt_outs',
+  {
+    productId: text('product_id')
+      .notNull()
+      .references(() => products.id),
+    medium: text('medium').notNull(),
+    /** As the adapter's `normaliseAddress` writes it. */
+    address: text('address').notNull(),
+    optedOut: integer('opted_out', { mode: 'boolean' }).notNull(),
+    source: text('source', { enum: ['reply', 'dashboard'] }).notNull(),
+    /** When the person wrote, not when Catalyst heard. */
+    changedAt: integer('changed_at', { mode: 'number' }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.productId, table.medium, table.address] }),
   ],
 )
