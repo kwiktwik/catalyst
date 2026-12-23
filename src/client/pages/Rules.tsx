@@ -530,6 +530,87 @@ function Preview({
   )
 }
 
+const otherEvent = '\u0000other'
+
+/**
+ * An event name: a dropdown of the names Catalyst has received, and
+ * "Another event…" to type one that has not arrived yet.
+ */
+function EventPicker({
+  id,
+  value,
+  seenEvents,
+  placeholder,
+  emptyLabel,
+  invalid,
+  onChange,
+}: {
+  id: string
+  value: string
+  seenEvents: SeenEventName[]
+  placeholder: string
+  emptyLabel: string
+  invalid: boolean
+  onChange: (next: string) => void
+}) {
+  const names = seenEvents.map((item) => item.name)
+  const trimmed = value.trim()
+  // `null` until the person picks a mode, so a list that loads later still shows.
+  const [chosen, setTyping] = useState<boolean | null>(null)
+  const typing =
+    chosen ??
+    (names.length === 0 || (trimmed !== '' && !names.includes(trimmed)))
+  if (typing) {
+    return (
+      <div className="mt-1 flex gap-2">
+        <input
+          id={id}
+          value={value}
+          placeholder={placeholder}
+          onChange={(event) => onChange(event.target.value)}
+          aria-invalid={invalid ? true : undefined}
+          className={`${inputLook} min-w-0 flex-1 font-mono`}
+        />
+        {names.length > 0 ? (
+          <Button
+            variant="quiet"
+            onClick={() => {
+              setTyping(false)
+              if (!names.includes(trimmed)) onChange('')
+            }}
+          >
+            Choose from list
+          </Button>
+        ) : null}
+      </div>
+    )
+  }
+  return (
+    <select
+      id={id}
+      value={value}
+      onChange={(event) => {
+        if (event.target.value === otherEvent) {
+          setTyping(true)
+          onChange('')
+        } else {
+          onChange(event.target.value)
+        }
+      }}
+      aria-invalid={invalid ? true : undefined}
+      className={`${inputLook} mt-1 w-full font-mono`}
+    >
+      <option value="">{emptyLabel}</option>
+      {names.map((name) => (
+        <option key={name} value={name}>
+          {name}
+        </option>
+      ))}
+      <option value={otherEvent}>Another event…</option>
+    </select>
+  )
+}
+
 function RuleEditor({
   productId,
   rule,
@@ -716,11 +797,6 @@ function RuleEditor({
           </Button>
         </div>
 
-        <datalist id="rule-event-names">
-          {seenEvents.map((item) => (
-            <option key={item.name} value={item.name} />
-          ))}
-        </datalist>
         {conditionPaths.length > 0 ? (
           <datalist id="rule-condition-paths">
             {conditionPaths.map((path) => (
@@ -767,18 +843,19 @@ function RuleEditor({
               >
                 When this event arrives
               </label>
-              <input
+              <EventPicker
                 id="field-event_name"
-                list="rule-event-names"
                 value={eventName}
+                seenEvents={seenEvents}
                 placeholder="signed_up"
-                onChange={(event) => setEventName(event.target.value)}
-                aria-invalid={fieldError('event_name') ? true : undefined}
-                className={`${inputLook} mt-1 w-full font-mono`}
+                emptyLabel="Choose an event"
+                invalid={fieldError('event_name') != null}
+                onChange={setEventName}
               />
               {trimmedEvent === '' ? (
                 <p className="mt-1 text-xs text-[#6d6458]">
-                  Pick one your server already sends, or type a new name.
+                  Pick one your server already sends, or choose "Another event…"
+                  to type a new name.
                 </p>
               ) : eventSeen ? (
                 <p className="mt-1 flex items-center gap-1.5 text-xs text-[#2f6b3a]">
@@ -931,14 +1008,14 @@ function RuleEditor({
                   Unless this event happens{' '}
                   <span className="font-normal text-[#6d6458]">(optional)</span>
                 </label>
-                <input
+                <EventPicker
                   id="field-unless_event"
-                  list="rule-event-names"
                   value={unlessEvent}
+                  seenEvents={seenEvents}
                   placeholder="order_paid"
-                  onChange={(event) => setUnlessEvent(event.target.value)}
-                  aria-invalid={fieldError('unless_event') ? true : undefined}
-                  className={`${inputLook} mt-1 w-full font-mono`}
+                  emptyLabel="No cancelling event"
+                  invalid={fieldError('unless_event') != null}
+                  onChange={setUnlessEvent}
                 />
                 <p className="mt-1 text-xs text-[#6d6458]">
                   Nothing is sent if the same user does this event after the one
