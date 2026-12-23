@@ -57,7 +57,7 @@ it('T6: a deleted product leaves the list, its /api routes answer 404 and its ke
   await trackOk(setup, { event: 'cart_abandoned', user_id: 'u_1' })
   await drainAll(setup)
   const delivery = await onlyDelivery(productId)
-  // Only a kind that lists templates has a templates route to read.
+  // Only some kinds have a templates or a callback route to read.
   startGraph()
   const connected = await connect(setup)
   expect(connected.status).toBe(201)
@@ -84,7 +84,7 @@ it('T6: a deleted product leaves the list, its /api routes answer 404 and its ke
     const [method = '', pattern = ''] = route.split(' ')
     const path = pattern.replace(/:(\w+)/g, (_, name: string) => {
       const value =
-        name === 'channelId' && pattern.endsWith('/templates')
+        name === 'channelId' && /\/(templates|callback)$/.test(pattern)
           ? channel.id
           : params[name]
       if (!value) throw new Error(`no test value for :${name} in ${pattern}`)

@@ -34,6 +34,8 @@ type Delivery = {
   last_error: string | null
   due_at: string | null
   sent_at: string | null
+  delivered_at: string | null
+  read_at: string | null
   created_at: string
 }
 
@@ -53,6 +55,13 @@ const statusLooks: Record<Status, string> = {
   sent: 'bg-[#dcebdc] text-[#2f6b3a]',
   skipped: 'bg-[#f3e8c8] text-[#7a5a12]',
   failed: 'bg-[#f6dcd5] text-[#a8321f]',
+}
+
+/** `Sent` until the provider reports more. */
+function statusLabel(delivery: Delivery): string {
+  if (delivery.status !== 'sent') return statusLabels[delivery.status]
+  if (delivery.read_at) return 'Read'
+  return delivery.delivered_at ? 'Delivered' : 'Sent'
 }
 
 /** Attempts a delivery gets before it ends `failed: retries_exhausted`. */
@@ -101,6 +110,10 @@ export function reasonSentence(delivery: Delivery): string {
   }
   switch (delivery.status) {
     case 'sent':
+      if (delivery.read_at) return `Read at ${formatTime(delivery.read_at)}.`
+      if (delivery.delivered_at) {
+        return `Delivered at ${formatTime(delivery.delivered_at)}.`
+      }
       return 'The provider accepted the message.'
     case 'scheduled': {
       if (!delivery.due_at) return 'Waiting for its time to send.'
@@ -167,6 +180,20 @@ function Detail({
           <span className="font-sans text-[#6d6458]">None</span>
         )}
       </dd>
+      {(
+        [
+          ['Sent', delivery.sent_at],
+          ['Delivered', delivery.delivered_at],
+          ['Read', delivery.read_at],
+        ] as const
+      ).map(([label, at]) =>
+        at ? (
+          <Fragment key={label}>
+            <dt className="text-[#6d6458]">{label}</dt>
+            <dd>{formatTime(at)}</dd>
+          </Fragment>
+        ) : null,
+      )}
       <dt className="text-[#6d6458]">Error</dt>
       <dd className="min-w-0">
         {error ? (
@@ -253,7 +280,7 @@ function ActivityTable({
                     <span
                       className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${statusLooks[delivery.status]}`}
                     >
-                      {statusLabels[delivery.status]}
+                      {statusLabel(delivery)}
                     </span>
                   </td>
                 </tr>

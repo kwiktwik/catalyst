@@ -6,6 +6,7 @@ import { eventMessage } from './pipeline/event-message'
 import { writeMeta } from './pipeline/heartbeat'
 import { pingMessage, pingMetaKey } from './pipeline/ping'
 import { processEvent } from './pipeline/process-event'
+import { applyReceipts, receiptsMessage } from './pipeline/receipts'
 
 const typedMessage = z.object({ type: z.string() })
 
@@ -76,6 +77,27 @@ export async function handleQueue(
           JSON.stringify({
             event: 'queue_delivery_failed',
             delivery_id: delivery.data.id,
+            attempts: message.attempts,
+            message: error instanceof Error ? error.message : 'unknown',
+          }),
+        )
+        message.retry()
+        continue
+      }
+      message.ack()
+      continue
+    }
+
+    const receipts = receiptsMessage.safeParse(message.body)
+    if (receipts.success) {
+      try {
+        await applyReceipts(env, receipts.data, Date.now())
+      } catch (error) {
+        // Safe to run twice: each receipt writes the same times again.
+        console.log(
+          JSON.stringify({
+            event: 'queue_receipts_failed',
+            product_id: receipts.data.product_id,
             attempts: message.attempts,
             message: error instanceof Error ? error.message : 'unknown',
           }),

@@ -7,7 +7,7 @@ import { useProductId } from './Product'
 
 type Suppression = {
   medium: string
-  source: 'link' | 'api' | 'dashboard'
+  source: 'link' | 'api' | 'dashboard' | 'reply'
   created_at: string
 }
 
@@ -15,6 +15,7 @@ const sourceWords: Record<Suppression['source'], string> = {
   link: 'with the link in a message',
   api: 'through the API',
   dashboard: 'on the dashboard',
+  reply: 'by replying to a message',
 }
 
 function MediumRow({

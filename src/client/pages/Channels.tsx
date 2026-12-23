@@ -10,6 +10,7 @@ import {
   MessageEditor,
   messageProblem,
   NoTemplatesNudge,
+  Nudge,
   readMessage,
   TemplateNudge,
   TemplatePreview,
@@ -26,6 +27,7 @@ import {
   MissingKindNote,
   Field as TextField,
 } from '../ui'
+import { formatTime } from './Events'
 import { useProductId } from './Product'
 
 /**
@@ -42,6 +44,8 @@ type Kind = {
   messageFields: Field[]
   /** The provider's templates can be listed. */
   templates?: boolean
+  /** The provider can report deliveries and replies. */
+  callback?: boolean
 }
 
 type Channel = {
@@ -66,6 +70,7 @@ type Mode =
   | { type: 'edit'; channel: Channel; kind: Kind }
   | { type: 'test'; channel: Channel; kind: Kind }
   | { type: 'templates'; channel: Channel }
+  | { type: 'callback'; channel: Channel }
 
 const kindsKey = ['channel-kinds'] as const
 
@@ -439,6 +444,92 @@ function TemplatesPanel({
   )
 }
 
+function CopyRow({ label, value }: { label: string; value: string }) {
+  return (
+    <div>
+      <p className="text-sm font-medium text-[#3f3830]">{label}</p>
+      <div className="mt-1 flex items-center gap-2">
+        <code className="min-w-0 flex-1 rounded-md border border-[#ddd4c5] bg-white px-3 py-2 text-xs break-all">
+          {value}
+        </code>
+        <CopyButton variant="quiet" label="Copy" text={value} />
+      </div>
+    </div>
+  )
+}
+
+/** How to have the provider report deliveries and replies, and whether it does. */
+function CallbackPanel({
+  productId,
+  channel,
+  onEdit,
+  onClose,
+}: {
+  productId: string
+  channel: Channel
+  onEdit: () => void
+  onClose: () => void
+}) {
+  const info = useQuery({
+    queryKey: ['channel-callback', productId, channel.id],
+    queryFn: () =>
+      unwrap(
+        api.products[':id'].channels[':channelId'].callback.$get({
+          param: { id: productId, channelId: channel.id },
+        }),
+      ),
+  })
+  const data = info.data
+  return (
+    <div className={panel}>
+      <h3 className="font-medium">Delivery updates for {channel.name}</h3>
+      <p className="text-sm text-[#3f3830]">
+        Shows on Activity whether each message was delivered and read, and stops
+        messages to a person who replies STOP.
+      </p>
+      {info.isError ? <ErrorLine message={info.error.message} /> : null}
+      {data ? (
+        <>
+          {data.missing ? (
+            <Nudge tone="info" title={data.missing}>
+              <Button onClick={onEdit}>Edit the channel</Button>
+            </Nudge>
+          ) : null}
+          <ol className="list-decimal space-y-1 pl-5 text-sm">
+            {data.steps.map((step) => (
+              <li key={step}>{step}</li>
+            ))}
+          </ol>
+          <CopyRow label="Callback URL" value={data.url} />
+          <CopyRow label="Verify token" value={data.token} />
+          <p className="text-sm text-[#6d6458]">
+            {data.last_received_at
+              ? `Last update received ${formatTime(data.last_received_at)}.`
+              : 'No update received yet. One arrives after the next message is delivered.'}
+          </p>
+          {data.last_received_at ? null : (
+            <p className="text-sm break-words text-[#6d6458]">
+              {data.if_silent}
+            </p>
+          )}
+        </>
+      ) : null}
+      <div className="flex gap-3">
+        <Button
+          variant="quiet"
+          disabled={info.isFetching}
+          onClick={() => info.refetch()}
+        >
+          {info.isFetching ? 'Checking…' : 'Check again'}
+        </Button>
+        <Button variant="quiet" onClick={onClose}>
+          Close
+        </Button>
+      </div>
+    </div>
+  )
+}
+
 function KindPicker({
   kinds,
   onPick,
@@ -570,6 +661,17 @@ export function ChannelsPage() {
             channel={mode.channel}
             onClose={back}
           />
+        ) : mode.type === 'callback' ? (
+          <CallbackPanel
+            key={mode.channel.id}
+            productId={productId}
+            channel={mode.channel}
+            onEdit={() => {
+              const kind = kindOf(mode.channel.kind)
+              if (kind) setMode({ type: 'edit', channel: mode.channel, kind })
+            }}
+            onClose={back}
+          />
         ) : list.data && channels.length === 0 ? (
           <EmptyState title="No channels yet" action={connectButton}>
             A channel is how Catalyst sends a message: a kind and your own
@@ -661,6 +763,16 @@ export function ChannelsPage() {
                             }
                           >
                             Templates
+                          </Button>
+                        ) : null}
+                        {kind.callback ? (
+                          <Button
+                            variant="quiet"
+                            onClick={() =>
+                              setMode({ type: 'callback', channel })
+                            }
+                          >
+                            Delivery updates
                           </Button>
                         ) : null}
                       </>

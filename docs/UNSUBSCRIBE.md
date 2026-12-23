@@ -17,7 +17,7 @@ A person who gets a message can stop them, and Catalyst then sends nothing more 
 
 ## The table
 
-`suppressions` has one row per `(product_id, medium, user_id)`, with `created_at` and `source`: `link` (the page or the mail app's button), `api` (`/v1/unsubscribe`) or `dashboard` (the User page). Unsubscribing again keeps the first row. Subscribing again deletes it.
+`suppressions` has one row per `(product_id, medium, user_id)`, with `created_at` and `source`: `link` (the page or the mail app's button), `api` (`/v1/unsubscribe`), `dashboard` (the User page) or `reply` (a `STOP`). Unsubscribing again keeps the first row, except that a newer `STOP` updates it. Subscribing again deletes it.
 
 ## The check
 
@@ -41,9 +41,18 @@ It does not expire, and the same person always gets the same link. A rule puts i
 
 The pages need no login and no JavaScript.
 
+## STOP and START replies
+
+A channel that takes provider callbacks (docs/CHANNELS.md, "Provider callbacks") also reads replies. `STOP` unsubscribes and `START` subscribes again, whichever way the person unsubscribed. The code is `src/worker/pipeline/replies.ts`.
+
+A reply comes from an address, and an unsubscribe is per user. So it is written for every user of the product whose trait holds that address, however it is spelled, and for the user Catalyst sent to when the provider spells the address another way or hides it.
+
+- **A reply no user matches is not stored.** The log line `reply_unmatched` says so. If a user with that number is added later, they are not unsubscribed.
+- **Order:** the row keeps the time the person wrote. A `START` written before the latest `STOP` changes nothing when it arrives late. A `STOP` that arrives after a newer `START` does unsubscribe: when in doubt, Catalyst does not send.
+
 ## From your own server
 
-For an app with its own preference switch, or a WhatsApp webhook that saw a `STOP`:
+For an app with its own preference switch, or your own webhook that saw a `STOP`:
 
 ```sh
 curl -X POST https://<host>/v1/unsubscribe -H "Authorization: Bearer ck_…" \
@@ -54,7 +63,7 @@ curl -X POST https://<host>/v1/resubscribe -H "Authorization: Bearer ck_…" \
   -d '{"user_id": "u_42", "medium": "whatsapp"}'
 ```
 
-Both answer `200` when repeated, and for a user Catalyst has not seen yet. A medium no registered kind has answers `400 invalid_body`, and the message lists the mediums. The write key, the rate limit and the body size are those of every `/v1` route (docs/EVENTS.md). Catalyst does not read `STOP` replies itself.
+Both answer `200` when repeated, and for a user Catalyst has not seen yet. A medium no registered kind has answers `400 invalid_body`, and the message lists the mediums. The write key, the rate limit and the body size are those of every `/v1` route (docs/EVENTS.md).
 
 ## When it breaks
 

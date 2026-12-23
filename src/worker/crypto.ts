@@ -74,6 +74,7 @@ export async function hmacSha256Hex(
 /** What each key derived from `ENCRYPTION_KEY` is for. One purpose, one key. */
 const channelConfigInfo = 'catalyst:channel-config:v1'
 const unsubscribeInfo = 'catalyst-unsubscribe'
+const callbackTokenInfo = 'catalyst:callback-token:v1'
 
 /**
  * A key derived from `ENCRYPTION_KEY` (32 bytes, base64) with HKDF-SHA256.
@@ -113,14 +114,15 @@ function deriveAesKey(encryptionKey: string, info: string) {
   ])
 }
 
-/** HMAC-SHA256 of an unsubscribe token's payload, base64url, with the key only unsubscribe links use. */
-export async function signUnsubscribe(
+/** HMAC-SHA256 of `payload`, base64url, with the key derived for `info`. */
+async function sign(
   encryptionKey: string,
+  info: string,
   payload: string,
 ): Promise<string> {
   const key = await deriveKey(
     encryptionKey,
-    unsubscribeInfo,
+    info,
     { name: 'HMAC', hash: 'SHA-256', length: 256 },
     ['sign'],
   )
@@ -130,6 +132,25 @@ export async function signUnsubscribe(
     encoder.encode(payload),
   )
   return toBase64Url(new Uint8Array(signature))
+}
+
+/** The signature of an unsubscribe token's payload, with the key only unsubscribe links use. */
+export function signUnsubscribe(
+  encryptionKey: string,
+  payload: string,
+): Promise<string> {
+  return sign(encryptionKey, unsubscribeInfo, payload)
+}
+
+/**
+ * The token a provider repeats when it checks a channel's callback URL. It is
+ * derived from the channel id, so nothing is stored.
+ */
+export function callbackToken(
+  encryptionKey: string,
+  channelId: string,
+): Promise<string> {
+  return sign(encryptionKey, callbackTokenInfo, channelId)
 }
 
 const ivBytes = 12

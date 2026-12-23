@@ -9,6 +9,7 @@ import { productRoutes } from './api/products'
 import { ruleRoutes } from './api/rules'
 import { authRoutes } from './auth/routes'
 import { requireSession } from './auth/session'
+import { callbackRoutes } from './callbacks'
 import { readMeta } from './db/meta'
 import { type AppEnv, apiError } from './http'
 import { ingestRoutes } from './ingest'
@@ -130,6 +131,8 @@ const api = new Hono<AppEnv>()
 api.all('*', notFound)
 
 app.route('/api', api)
+// Before the write-key routes: a provider has no write key.
+app.route('/v1/callbacks', callbackRoutes)
 app.route('/v1', ingestRoutes)
 app.all('/v1/*', notFound)
 app.route('/u', unsubscribeRoutes)

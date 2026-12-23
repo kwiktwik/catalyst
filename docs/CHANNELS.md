@@ -6,21 +6,23 @@ Every kind implements one interface. The routes, the screens and the pipeline (d
 
 ## Where the code is
 
-| Part                                                                  | File                                                                            |
-| --------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| The interface: `Field`, `SendResult`, `EventRow`, `ChannelAdapter`    | `src/worker/channels/types.ts`                                                  |
-| The registry: `registerChannel`, `getChannel(kind)`, `listChannels()` | `src/worker/channels/registry.ts`, exported from `src/worker/channels/index.ts` |
-| The list of kinds (one import line each)                              | `src/worker/channels/index.ts`                                                  |
-| The `webhook` kind                                                    | `src/worker/channels/webhook.ts`                                                |
-| The `whatsapp_cloud` kind                                             | `src/worker/channels/whatsapp-cloud.ts`, `whatsapp-cloud-templates.ts`          |
-| The `email_resend` kind                                               | `src/worker/channels/email-resend.ts`                                           |
-| What templates have in common: match, check, preview                  | `src/worker/channels/templates.ts`                                              |
-| AES-256-GCM, HKDF, HMAC                                               | `src/worker/crypto.ts`                                                          |
-| Table `channels`                                                      | `src/worker/db/schema.ts`, `migrations/0004_channels.sql`                       |
-| `/api/channel-kinds`, `/api/products/:id/channels…`                   | `src/worker/api/channels.ts`                                                    |
-| The Channels screen and the one generic form                          | `src/client/pages/Channels.tsx`, `src/client/fields.tsx`                        |
-| The template picker and preview                                       | `src/client/message-editor.tsx`                                                 |
-| Limits (20 channels a product, field sizes, 10 s send timeout)        | `src/worker/limits.ts`                                                          |
+| Part                                                                  | File                                                                                                 |
+| --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| The interface: `Field`, `SendResult`, `EventRow`, `ChannelAdapter`    | `src/worker/channels/types.ts`                                                                       |
+| The registry: `registerChannel`, `getChannel(kind)`, `listChannels()` | `src/worker/channels/registry.ts`, exported from `src/worker/channels/index.ts`                      |
+| The list of kinds (one import line each)                              | `src/worker/channels/index.ts`                                                                       |
+| The `webhook` kind                                                    | `src/worker/channels/webhook.ts`                                                                     |
+| The `whatsapp_cloud` kind                                             | `src/worker/channels/whatsapp-cloud.ts`, `whatsapp-cloud-templates.ts`, `whatsapp-cloud-callback.ts` |
+| The `email_resend` kind                                               | `src/worker/channels/email-resend.ts`                                                                |
+| What templates have in common: match, check, preview                  | `src/worker/channels/templates.ts`                                                                   |
+| AES-256-GCM, HKDF, HMAC                                               | `src/worker/crypto.ts`                                                                               |
+| Table `channels`                                                      | `src/worker/db/schema.ts`, `migrations/0004_channels.sql`                                            |
+| `/api/channel-kinds`, `/api/products/:id/channels…`                   | `src/worker/api/channels.ts`                                                                         |
+| The Channels screen and the one generic form                          | `src/client/pages/Channels.tsx`, `src/client/fields.tsx`                                             |
+| `/v1/callbacks/:channelId`                                            | `src/worker/callbacks.ts`                                                                            |
+| Receipts, and `STOP` replies                                          | `src/worker/pipeline/receipts.ts`, `src/worker/pipeline/replies.ts`                                  |
+| The template picker and preview                                       | `src/client/message-editor.tsx`                                                                      |
+| Limits (20 channels a product, field sizes, 10 s send timeout)        | `src/worker/limits.ts`                                                                               |
 
 Import channels from `src/worker/channels` (the `index.ts`), never from `registry.ts`: only `index.ts` loads the kind files, so `registry.ts` alone holds no kinds.
 
@@ -97,7 +99,9 @@ Each connected channel row has **Copy for agent** (a prompt for a coding agent w
 | `messageFields`                   | The rule's message editor and the Send test form. `templated: 'text'` or `'html'` marks a field rendered with `{{ }}` before `send`; `'html'` escapes the values.                                                                                                                                                                                                                |
 | `verify(config)`                  | Called on connect and on every edit that sends a config, after the config passed the field checks. Check what you can offline first (formats, lengths), then make one cheap provider call that proves the credentials work. Never send a real message. `{ ok: false, reason }` saves nothing, and `reason` is shown under the form, so write one sentence that says what to fix. |
 | `send(input)`                     | One attempt to send one message. It must not retry by itself (retries are rows, PRD section 6) and must finish within `limits.sendTimeoutMs`: pass `AbortSignal.timeout(limits.sendTimeoutMs)` to `fetch`. It returns a `SendResult` and should not throw; a throw is treated as a retryable failure.                                                                            |
+| `normaliseAddress(raw)`           | Optional. One spelling per address, so a reply finds the person however the trait is written.                                                                                                                                                                                                                                                                                    |
 | `listTemplates(config, message?)` | Optional. For a provider that holds approved templates. See "Templates" below.                                                                                                                                                                                                                                                                                                   |
+| `callback`                        | Optional. For a provider that reports deliveries and replies. See "Provider callbacks" below.                                                                                                                                                                                                                                                                                    |
 
 `send` gets:
 
@@ -134,6 +138,15 @@ A kind whose provider holds approved templates implements `listTemplates`. The s
 
 **When the list cannot be read**, `listTemplates` returns a `TemplateListProblem`: `title` (what is wrong), `next` (the steps to fix it), `action` (`edit_channel` or `retry`, the button shown), `detail` (the provider's own words) and `setup: true` when an optional field was just never filled in. Never return only the provider's error. The person can still type a template's name by hand.
 
+## Provider callbacks
+
+A kind with `callback` gets a public URL per channel, `<PUBLIC_URL>/v1/callbacks/<channel id>`, and a verify token derived from `ENCRYPTION_KEY` and the channel id. Channels → **Delivery updates** shows both, the adapter's `steps`, and when the last update came.
+
+`receive` must prove that the request is the provider's (a signature over the raw body) before it reads it. It returns `ChannelUpdate`s:
+
+- `receipt` (`delivered`, `read`, `failed`) is put on `catalyst-sends` with a 10 second delay, because it can arrive before the send has stored its message id. It is matched by `provider_message_id` inside the channel's product. `failed` turns a `sent` delivery that never arrived to `failed` with the provider's reason. It is not sent again.
+- `opt_out` and `opt_in` are a person's `STOP` and `START`. They write the same `suppressions` rows as an unsubscribe link, for the kind's medium, in the request (docs/UNSUBSCRIBE.md, "STOP and START replies").
+
 ## Credentials
 
 - `config_enc` holds the whole config as JSON, encrypted with AES-256-GCM. The key is derived from the Worker secret `ENCRYPTION_KEY` with HKDF-SHA256 (info `catalyst:channel-config:v1`). Every value gets a fresh 12-byte IV, stored next to the ciphertext as `v1.<iv base64>.<ciphertext base64>`. The channel id is the additional data, so a value copied to another row does not decrypt.
@@ -155,6 +168,7 @@ All under the session cookie (docs/ACCOUNTS.md). Another account's product or ch
 | `DELETE /api/products/:id/channels/:channelId`        | Sets `deleted_at`. `{ ok: true }`.                                                                                                                                                                                                                                                                                                                                            |
 | `POST /api/products/:id/channels/:channelId/test`     | `{ to?, message }`. Calls `send` once with a sample event (`catalyst_test`) and user (`catalyst_test_user`), records no delivery, and returns `{ result, channel }`, where `result` is the `SendResult`. `channelBroken` sets status `error` with the reason; a success sets `ok`. `message` is sent as typed: Send test does not render templates (rules do, docs/RULES.md). |
 | `GET /api/products/:id/channels/:channelId/templates` | `{ templates, truncated, manage_url, problem }`, read from the provider now. When the list cannot be read, `templates` is empty and `problem` says why and what to do.                                                                                                                                                                                                        |
+| `GET /api/products/:id/channels/:channelId/callback`  | `{ url, token, steps, if_silent, missing, last_received_at }`: what to paste at the provider. `404` for a kind without `callback`.                                                                                                                                                                                                                                            |
 
 Errors (`{ error: { code, message } }`):
 
@@ -242,6 +256,8 @@ A ping (`{ "type": "ping" }`) is signed the same way; answer it `200`.
 | **Access token**                            | business.facebook.com → Business Settings → Users → System users: add a system user, give it the app and the WhatsApp account, and generate a token with `whatsapp_business_messaging` (and `whatsapp_business_management`). Choose no expiry. The temporary token on API Setup expires in 24 hours. |
 | An approved template                        | WhatsApp Manager → Message templates. Catalyst lists and sends templates; it does not create them.                                                                                                                                                                                                   |
 | **WhatsApp Business Account ID** (optional) | The same API Setup page. With it a rule picks its template from a list. The token then also needs `whatsapp_business_management`.                                                                                                                                                                    |
+| **App secret** (optional)                   | Your app → App settings → Basic. With it Catalyst accepts delivery updates and `STOP` replies.                                                                                                                                                                                                       |
+| **More stop words** (optional)              | Replies that also mean stop: your language, or the text of your own opt-out button.                                                                                                                                                                                                                  |
 
 **Connect** (verify): the phone number ID must be digits. Then Catalyst calls `GET /v26.0/<phone number id>` with the token. Anything but `2xx` is refused with Meta's own message (for example "Error validating access token: Session has expired…") and nothing is saved. No message is sent. With a business account ID it also calls `GET /v26.0/<account id>/phone_numbers`, and refuses an account that cannot be read or that does not have this number.
 
@@ -279,11 +295,19 @@ Quick reply and phone buttons need no value. Templates with a carousel, a locati
 | A rate limit, `5xx`, a timeout, a network error | Wait and try again.                                                     |
 | Anything else                                   | The account ID is wrong, or the token's user was not given the account. |
 
+### Delivery updates and STOP
+
+Channels → **Delivery updates** has the callback URL, the verify token and the steps in the Meta app dashboard; subscribe to the `messages` field. Meta also needs the app subscribed to the account (`POST /<account id>/subscribed_apps`); do it once if no update arrives. Requests are checked with `X-Hub-Signature-256` and the app secret. Without an app secret all are refused.
+
+A reply counts as stop when the whole text, or the pressed button's text, is `STOP`, `STOP ALL`, `UNSUBSCRIBE`, `OPT OUT`, `STOP PROMOTIONS` or one of the channel's own words. `START`, `UNSTOP`, `SUBSCRIBE` and `OPT IN` undo it. Case and punctuation do not matter. Catalyst sends no answer.
+
+One Meta app has one callback URL. Two numbers of one product can share it. For numbers of different products use one app each, or Meta's callback override per account or number: receipts and replies reach only the product whose channel is in the URL.
+
 ### Send
 
 - `to` is the user's `phone` trait, normalised: `+`, spaces, dashes, dots and brackets are removed, so `+91 98000-00000` is sent as `919800000000`. Write numbers with the country code. A number with any other character, or with fewer than 8 or more than 15 digits, ends `failed: invalid_address` without a call to Meta. A user with no `phone` is `skipped: no_address`.
 - `POST /v26.0/<phone number id>/messages` with `Authorization: Bearer <token>` and `{ "messaging_product": "whatsapp", "recipient_type": "individual", "to": "<digits>", "type": "template", "template": { "name", "language": { "code" }, "components": [{ "type": "body", "parameters": [{ "type": "text", "text": "…" }] }] } }`. The `components` key is left out when the message has no values. A header and buttons are further components.
-- `providerMessageId` is the returned `messages[0].id` (a `wamid.…`). `sent` means Meta accepted the message; delivery and read receipts are not tracked.
+- `providerMessageId` is the returned `messages[0].id` (a `wamid.…`). `sent` means Meta accepted the message. Whether it was delivered and read comes later, through the callback. When Meta's `wa_id` is not the number sent to, it is kept in `provider_address`, so a `STOP` from it finds the person.
 
 ### Result mapping
 

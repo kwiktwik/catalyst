@@ -21,6 +21,7 @@ export {
 export type {
   ChannelAdapter,
   ChannelTemplate,
+  ChannelUpdate,
   EventRow,
   Field,
   SendResult,

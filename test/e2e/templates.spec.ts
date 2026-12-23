@@ -1,9 +1,10 @@
+import { createHmac } from 'node:crypto'
 import type { Page } from '@playwright/test'
 import { accountId, phoneNumberId } from '../fixtures/whatsapp-templates'
 import { createProduct, expect, logIn, test } from './helpers'
 import { api, listRules, writeKey } from './rules-setup'
 
-/** The template list, and the picker, against the fake Graph API of `channels-worker.ts`. */
+/** The template list, the picker and delivery updates, against the fake Graph API of `channels-worker.ts`. */
 
 async function whatsApp(page: Page, extra: Record<string, unknown> = {}) {
   await logIn(page)
@@ -45,6 +46,81 @@ test('the Channels screen lists the templates', async ({ page }) => {
   await page.getByLabel('Search templates').fill('big')
   await expect(page.getByText('order_shipped')).toHaveCount(0)
   await page.getByRole('button', { name: 'Close' }).click()
+})
+
+test('Delivery updates says what to set up, and a STOP reply shows on the User screen, where it can be undone', async ({
+  page,
+}) => {
+  const { productId, channelId } = await whatsApp(page)
+  await page.goto(`/products/${productId}/channels`)
+  await page.getByRole('button', { name: 'Delivery updates' }).click()
+  await expect(page.getByText(`/v1/callbacks/${channelId}`)).toBeVisible()
+  await expect(page.getByText(/Add the App secret/)).toBeVisible()
+  await page.getByRole('button', { name: 'Edit the channel' }).click()
+  await page.getByLabel('App secret').fill('e2e-app-secret')
+  await page.getByRole('button', { name: 'Save' }).click()
+  await expect(page.getByRole('heading', { name: /^Edit/ })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Delivery updates' }).click()
+  await expect(page.getByText('No update received yet.')).toBeVisible()
+  await expect(page.getByText(/Add the App secret/)).toHaveCount(0)
+
+  const key = await writeKey(page, productId)
+  const identified = await page.request.post('/v1/identify', {
+    headers: { authorization: `Bearer ${key}` },
+    data: { user_id: 'u_1', traits: { phone: '+91 98000-00000' } },
+  })
+  expect(identified.ok()).toBe(true)
+  const user = `/api/products/${productId}/users/u_1`
+  await expect
+    .poll(
+      async () =>
+        (await api<{ profile: unknown }>(page, 'GET', user)).body.profile,
+      { timeout: 15_000 },
+    )
+    .not.toBeNull()
+
+  const body = JSON.stringify({
+    entry: [
+      {
+        changes: [
+          {
+            field: 'messages',
+            value: {
+              metadata: { phone_number_id: phoneNumberId },
+              messages: [
+                {
+                  from: '919800000000',
+                  timestamp: String(Math.floor(Date.now() / 1000)),
+                  type: 'text',
+                  text: { body: 'STOP' },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    ],
+  })
+  const signature = createHmac('sha256', 'e2e-app-secret')
+    .update(body)
+    .digest('hex')
+  const received = await page.request.post(`/v1/callbacks/${channelId}`, {
+    headers: {
+      'content-type': 'application/json',
+      'x-hub-signature-256': `sha256=${signature}`,
+    },
+    data: body,
+  })
+  expect(received.status()).toBe(200)
+  await page.getByRole('button', { name: 'Check again' }).click()
+  await expect(page.getByText(/^Last update received/)).toBeVisible()
+
+  await page.goto(`/products/${productId}/users/u_1`)
+  await expect(page.getByText(/by replying to a message/)).toBeVisible()
+  const off = page.getByRole('switch', { name: 'Unsubscribed from whatsapp' })
+  await expect(off).toBeChecked()
+  await off.click()
+  await expect(off).not.toBeChecked()
 })
 
 test('a rule is made by picking a template: empty values are caught, the preview fills in, and it saves and opens again', async ({

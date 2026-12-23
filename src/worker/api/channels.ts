@@ -10,7 +10,7 @@ import {
   type SendResult,
   type TemplateListProblem,
 } from '../channels'
-import { decryptString, encryptString } from '../crypto'
+import { callbackToken, decryptString, encryptString } from '../crypto'
 import { getDb } from '../db/client'
 import { channels, products } from '../db/schema'
 import { type AppEnv, apiError, isoTime, jsonBody } from '../http'
@@ -36,6 +36,7 @@ function kindJson(adapter: ChannelAdapter) {
     messageFields: adapter.messageFields,
     // Only on kinds that have them, so the screens know what to offer.
     ...(adapter.listTemplates ? { templates: true } : {}),
+    ...(adapter.callback ? { callback: true } : {}),
   }
 }
 
@@ -377,6 +378,7 @@ export const channelRoutes = new Hono<AppEnv>()
       configEnc: '',
       status: 'ok',
       statusReason: null,
+      lastCallbackAt: null,
       createdAt: now,
       updatedAt: now,
       deletedAt: null,
@@ -492,6 +494,35 @@ export const channelRoutes = new Hono<AppEnv>()
             problem: list.problem,
           },
     )
+  })
+  /** What to paste at the provider so it reports deliveries and replies (`src/worker/callbacks.ts` receives them). */
+  .get('/channels/:channelId/callback', ownProduct, async (c) => {
+    const row = await findChannel(c, c.req.param('channelId'))
+    if (!row) return channelNotFound(c)
+    const adapter = getChannel(row.kind)
+    if (!adapter) return kindUnavailable(c)
+    if (!adapter.callback) {
+      return apiError(c, 404, 'not_found', 'This channel takes no updates.')
+    }
+    if (!URL.canParse(c.env.PUBLIC_URL)) {
+      return apiError(
+        c,
+        500,
+        'public_url_invalid',
+        'The var PUBLIC_URL is not the address of this app, so there is no callback URL. Set it and deploy.',
+      )
+    }
+    const config = await openConfigOrNull(c, row)
+    return c.json({
+      url: new URL(`/v1/callbacks/${row.id}`, c.env.PUBLIC_URL).href,
+      token: await callbackToken(c.env.ENCRYPTION_KEY, row.id),
+      steps: adapter.callback.steps,
+      if_silent: adapter.callback.ifSilent,
+      missing: config
+        ? adapter.callback.missing(config)
+        : configUnreadableMessage,
+      last_received_at: isoTime(row.lastCallbackAt),
+    })
   })
   /**
    * Calls the adapter's `send` once with a sample event and user, and records

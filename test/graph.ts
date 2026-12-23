@@ -1,5 +1,6 @@
 import { vi } from 'vitest'
-import { call } from './api'
+import { hmacSha256Hex } from '../src/worker/crypto'
+import { call, origin } from './api'
 import { channelsPath } from './channels'
 import {
   accountId,
@@ -10,13 +11,17 @@ import {
   saleNamed,
 } from './fixtures/whatsapp-templates'
 import { newSendIngest, type SendIngest } from './rules'
+import worker from './worker-entry'
 
 /** A fake Graph API holding one WhatsApp account's templates. Nothing reaches Meta. Call `vi.unstubAllGlobals()` after each test. */
+
+export const appSecret = 'app_secret_0123456789'
 
 export const config = {
   phone_number_id: phoneNumberId,
   access_token: 'EAAGtest_token',
   business_account_id: accountId,
+  app_secret: appSecret,
 }
 
 export type Graph = {
@@ -28,6 +33,8 @@ export type Graph = {
   numbers: string[]
   /** Set to answer the template list with this error. */
   listError: { status: number; code: number; message: string } | null
+  /** The `wa_id` a send answers with. Default: the number sent to. */
+  waId: string | null
 }
 
 export function startGraph(
@@ -39,6 +46,7 @@ export function startGraph(
     templates,
     numbers: [phoneNumberId],
     listError: null,
+    waId: null,
   }
   const json = (body: unknown, status = 200) => Response.json(body, { status })
   vi.stubGlobal(
@@ -51,7 +59,7 @@ export function startGraph(
         const body = (await request.json()) as Record<string, unknown>
         graph.sends.push(body)
         return json({
-          contacts: [{ input: body.to, wa_id: body.to }],
+          contacts: [{ input: body.to, wa_id: graph.waId ?? body.to }],
           messages: [{ id: `wamid.${graph.sends.length}` }],
         })
       }
@@ -113,3 +121,49 @@ export async function newWhatsApp(
   graph.urls.length = 0
   return { ...ingest, channelId: channel.id, graph }
 }
+
+/** A request as Meta makes it: no session and no `Origin`. */
+export async function callback(
+  setup: WhatsApp,
+  payload: unknown,
+  secret = appSecret,
+): Promise<Response> {
+  const body = JSON.stringify(payload)
+  return worker.fetch(
+    new Request(`${origin}/v1/callbacks/${setup.channelId}`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-hub-signature-256': `sha256=${await hmacSha256Hex(secret, body)}`,
+      },
+      body,
+    }),
+    setup.env,
+  )
+}
+
+export function change(
+  value: Record<string, unknown>,
+  numberId = phoneNumberId,
+) {
+  return {
+    object: 'whatsapp_business_account',
+    entry: [
+      {
+        id: accountId,
+        changes: [
+          {
+            field: 'messages',
+            value: {
+              messaging_product: 'whatsapp',
+              metadata: { phone_number_id: numberId },
+              ...value,
+            },
+          },
+        ],
+      },
+    ],
+  }
+}
+
+export const seconds = (ms: number) => String(Math.floor(ms / 1000))

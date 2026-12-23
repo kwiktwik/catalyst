@@ -168,6 +168,8 @@ export const channels = sqliteTable(
     /** `ok` or `error`. */
     status: text('status', { enum: ['ok', 'error'] }).notNull(),
     statusReason: text('status_reason'),
+    /** The last signed callback from the provider, to the minute. `null`: none yet. */
+    lastCallbackAt: integer('last_callback_at', { mode: 'number' }),
     createdAt: integer('created_at', { mode: 'number' }).notNull(),
     updatedAt: integer('updated_at', { mode: 'number' }).notNull(),
     deletedAt: integer('deleted_at', { mode: 'number' }),
@@ -209,7 +211,7 @@ export const rules = sqliteTable(
   ],
 )
 
-export const suppressionSources = ['link', 'api', 'dashboard'] as const
+export const suppressionSources = ['link', 'api', 'dashboard', 'reply'] as const
 
 export type SuppressionSource = (typeof suppressionSources)[number]
 
@@ -223,7 +225,7 @@ export const suppressions = sqliteTable(
     /** A channel kind's `medium`: `email`, `whatsapp`. */
     medium: text('medium').notNull(),
     userId: text('user_id').notNull(),
-    /** How the person unsubscribed: the link in a message, `/v1/unsubscribe`, or the User page. */
+    /** How the person unsubscribed: the link in a message, `/v1/unsubscribe`, the User page, or a `STOP` reply. */
     source: text('source', { enum: suppressionSources }).notNull(),
     createdAt: integer('created_at', { mode: 'number' }).notNull(),
   },
@@ -270,6 +272,11 @@ export const deliveries = sqliteTable(
     /** The adapter's detail; for `missing_variable` the path, for `no_address` the trait, for `unsubscribed` the medium. */
     lastError: text('last_error'),
     sentAt: integer('sent_at', { mode: 'number' }),
+    /** The provider's own spelling of the address, only when it differs from the one sent to. */
+    providerAddress: text('provider_address'),
+    /** From the provider's callback. A `failed` one turns a `sent` row to `failed`. */
+    deliveredAt: integer('delivered_at', { mode: 'number' }),
+    readAt: integer('read_at', { mode: 'number' }),
     createdAt: integer('created_at', { mode: 'number' }).notNull(),
     updatedAt: integer('updated_at', { mode: 'number' }).notNull(),
   },
@@ -279,6 +286,15 @@ export const deliveries = sqliteTable(
     index('deliveries_product_event').on(table.productId, table.eventId),
     // Deleting one user (`user-data.ts`).
     index('deliveries_product_user').on(table.productId, table.userId),
+    // Receipts and replies (`pipeline/receipts.ts`, `pipeline/replies.ts`).
+    index('deliveries_product_provider_message').on(
+      table.productId,
+      table.providerMessageId,
+    ),
+    index('deliveries_product_provider_address').on(
+      table.productId,
+      table.providerAddress,
+    ),
     // The nightly prune (`pipeline/prune.ts`). Only finished rows are in it, so a send in progress never writes to it.
     index('deliveries_finished_updated')
       .on(table.updatedAt)

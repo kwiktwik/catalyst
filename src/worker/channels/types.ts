@@ -77,7 +77,12 @@ export type TemplateList =
   | { ok: false; problem: TemplateListProblem }
 
 export type SendResult =
-  | { ok: true; providerMessageId: string | null }
+  | {
+      ok: true
+      providerMessageId: string | null
+      /** The address the provider uses for this person, only when it is not the one sent to. */
+      providerAddress?: string
+    }
   | {
       ok: false
       retryable: boolean
@@ -110,6 +115,58 @@ export type SendInput = {
   }
 }
 
+/** What a provider reports after a send, or a person's reply that stops or allows messages. */
+export type ChannelUpdate =
+  | {
+      type: 'receipt'
+      providerMessageId: string
+      status: 'delivered' | 'read' | 'failed'
+      /** UTC milliseconds. */
+      at: number
+      reason?: string
+      detail?: string
+    }
+  | {
+      type: 'opt_out' | 'opt_in'
+      /** Normalised as `normaliseAddress` does; `null` when the provider hid it. */
+      address: string | null
+      /** The message the person answered, when the provider says. */
+      providerMessageId: string | null
+      at: number
+    }
+
+export type CallbackInput = {
+  method: string
+  url: URL
+  headers: Headers
+  /** The raw request body, for the signature. */
+  body: string
+  config: Record<string, unknown>
+  /** The token Catalyst shows next to the callback URL. */
+  token: string
+  /** The public config of every channel of this kind in the product, this one included. */
+  peers: Record<string, unknown>[]
+}
+
+export type CallbackResult = {
+  status: 200 | 400 | 403
+  /** Plain text. */
+  body?: string
+  updates: ChannelUpdate[]
+}
+
+/** Requests the provider makes to Catalyst: receipts and replies. */
+export type ChannelCallback = {
+  /** What to do at the provider, one step a line, shown next to the URL and the token. */
+  steps: string[]
+  /** What to check when messages arrive but no update does. */
+  ifSilent: string
+  /** What the config still lacks before updates are accepted, as one sentence, or `null`. */
+  missing(config: Record<string, unknown>): string | null
+  /** Checks that the request is the provider's, and reads it. Unsigned requests are `403` with no updates. */
+  receive(input: CallbackInput): Promise<CallbackResult>
+}
+
 export interface ChannelAdapter {
   kind: string // 'whatsapp_cloud'
   medium: string // 'whatsapp': what a person unsubscribes from
@@ -124,6 +181,8 @@ export interface ChannelAdapter {
     config: Record<string, unknown>,
   ): Promise<{ ok: true } | { ok: false; reason: string }>
   send(input: SendInput): Promise<SendResult>
+  /** One spelling per address, so a reply finds the person however the trait is written. Default: the trimmed text. `null` when it is not an address. */
+  normaliseAddress?(raw: string): string | null
   /**
    * The provider's templates. With `message`, only the ones that message could
    * mean are needed. Must not throw.
@@ -132,4 +191,5 @@ export interface ChannelAdapter {
     config: Record<string, unknown>,
     message?: Record<string, unknown>,
   ): Promise<TemplateList>
+  callback?: ChannelCallback
 }

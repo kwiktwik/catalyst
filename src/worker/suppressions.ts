@@ -51,6 +51,35 @@ export async function unsuppress(
   await getDb(env).delete(suppressions).where(rowOf(recipient))
 }
 
+/**
+ * A `STOP` or `START` from these users, written at `at`. A newer `STOP` moves
+ * the row's time forward, so a `START` that arrives late, but was written
+ * before it, removes nothing.
+ */
+export async function applyReply(
+  env: Bindings,
+  { productId, medium }: Omit<Recipient, 'userId'>,
+  userIds: string[],
+  stop: boolean,
+  at: number,
+): Promise<void> {
+  const ids = JSON.stringify(userIds)
+  const statement = stop
+    ? env.DB.prepare(
+        `INSERT INTO suppressions (product_id, medium, user_id, source, created_at)
+         SELECT ?1, ?2, value, 'reply', ?4 FROM json_each(?3) WHERE true
+         ON CONFLICT (product_id, medium, user_id) DO UPDATE SET
+           source = excluded.source, created_at = excluded.created_at
+         WHERE excluded.created_at > suppressions.created_at`,
+      )
+    : env.DB.prepare(
+        `DELETE FROM suppressions
+         WHERE product_id = ?1 AND medium = ?2 AND created_at <= ?4
+           AND user_id IN (SELECT value FROM json_each(?3))`,
+      )
+  await statement.bind(productId, medium, ids, at).run()
+}
+
 /** A user's rows on the mediums of the registered kinds. */
 export async function listSuppressions(
   env: Bindings,

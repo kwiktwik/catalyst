@@ -7,6 +7,7 @@ import type {
   TemplateList,
   TemplateListProblem,
 } from './types'
+import { receiveCallback } from './whatsapp-cloud-callback'
 import {
   componentsOf,
   pickerFields,
@@ -16,7 +17,8 @@ import {
 /**
  * Kind `whatsapp_cloud`: sends an approved template through Meta's WhatsApp
  * Cloud API with the customer's own phone number id and token. With the
- * optional account id it also lists the templates.
+ * optional account id it also lists the templates; with the optional app
+ * secret it reads Meta's delivery updates and `STOP` replies.
  * What the customer needs and the result table: docs/CHANNELS.md.
  */
 
@@ -185,7 +187,7 @@ function metaSentence(status: number, error: MetaError | null): string {
 }
 
 /** The table in docs/CHANNELS.md, kind `whatsapp_cloud`. */
-export function resultOf(answer: Answer): SendResult {
+export function resultOf(answer: Answer, phone: string): SendResult {
   if (answer.kind === 'timeout') {
     return { ok: false, retryable: true, reason: timeoutSentence }
   }
@@ -201,7 +203,16 @@ export function resultOf(answer: Answer): SendResult {
     const messages = record(json)?.messages
     const first = Array.isArray(messages) ? record(messages[0]) : null
     const id = typeof first?.id === 'string' ? first.id : null
-    return { ok: true, providerMessageId: id }
+    // Meta's own form of the number: it differs in a few countries (Brazil, Mexico).
+    const contacts = record(json)?.contacts
+    const contact = Array.isArray(contacts) ? record(contacts[0]) : null
+    const address =
+      typeof contact?.wa_id === 'string' ? normalisePhone(contact.wa_id) : null
+    return {
+      ok: true,
+      providerMessageId: id,
+      ...(address && address !== phone ? { providerAddress: address } : {}),
+    }
   }
   const error = metaError(json)
   const hint = error?.code == null ? undefined : templateHints[error.code]
@@ -440,6 +451,20 @@ export const whatsappCloud: ChannelAdapter = {
       required: false,
       help: 'On the same API Setup page. With it, you pick approved templates from a list instead of typing their names.',
     },
+    {
+      key: 'app_secret',
+      label: 'App secret',
+      type: 'secret',
+      required: false,
+      help: 'Meta App Dashboard → App settings → Basic. With it, Catalyst accepts delivery updates and STOP replies from Meta.',
+    },
+    {
+      key: 'stop_words',
+      label: 'More stop words',
+      type: 'list',
+      required: false,
+      help: 'STOP, UNSUBSCRIBE and "Stop promotions" always work. Add replies in your language or the text of your own opt-out button, one per line.',
+    },
   ],
   messageFields: [
     {
@@ -539,13 +564,30 @@ export const whatsappCloud: ChannelAdapter = {
         },
       },
     )
-    return resultOf(answer)
+    return resultOf(answer, phone)
   },
+
+  normaliseAddress: normalisePhone,
 
   listTemplates(raw, message) {
     const name =
       typeof message?.template_name === 'string' ? message.template_name : null
     return listTemplates(readConfig(raw), name)
+  },
+
+  callback: {
+    steps: [
+      'Open developers.facebook.com → your app → WhatsApp → Configuration.',
+      'Paste the callback URL and the verify token below, then choose "Verify and save".',
+      'Under the fields on the same page, subscribe to "messages".',
+    ],
+    ifSilent: `If a message is delivered and nothing arrives here, your app is not subscribed to the WhatsApp account. Send POST ${graphBase}/<WhatsApp Business Account ID>/subscribed_apps once, with the access token of this channel.`,
+    missing(config) {
+      return typeof config.app_secret === 'string' && config.app_secret.trim()
+        ? null
+        : 'Add the App secret to this channel first. Without it Catalyst cannot tell that an update is from Meta, and refuses it.'
+    },
+    receive: (input) => receiveCallback(input, normalisePhone),
   },
 }
 
