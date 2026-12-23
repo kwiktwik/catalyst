@@ -262,7 +262,7 @@ test('T11: the preview renders the latest event of that name and names a variabl
 
   await openRules(page, productId)
   await page.getByRole('button', { name: 'New rule' }).click()
-  await page.getByLabel('When this event arrives').fill('signed_up')
+  await page.getByLabel('When this event arrives').selectOption('signed_up')
   await page
     .getByLabel('Text')
     .fill(
@@ -281,6 +281,13 @@ test('T11: the preview renders the latest event of that name and names a variabl
     '{{ user.traits.city }}',
   )
 
+  // A name that has not arrived is typed, through "Another event…".
+  await page
+    .getByLabel('When this event arrives')
+    .selectOption({ label: 'Another event…' })
+  await expect(
+    page.getByText('Type the event name your server sends.'),
+  ).toBeVisible()
   await page.getByLabel('When this event arrives').fill('never_sent')
   await expect(
     page.getByText(
