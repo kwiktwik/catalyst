@@ -1,6 +1,6 @@
 # Changes: the log, and two people on one rule
 
-Every write a person makes on a screen leaves one row in `changes`: who, what and when. Agents get the same functions, so their writes will be there too. And a save made from an old copy of a rule or channel is refused, so two people never overwrite each other without knowing.
+Every write a person makes on a screen, or an agent over `/mcp`, leaves one row in `changes`: who, what and when. And a save made from an old copy of a rule or channel is refused, so two people never overwrite each other without knowing.
 
 ## Where the code is
 
@@ -43,13 +43,13 @@ On the screens an editor keeps the revision its form was filled in from:
 
 ## The log
 
-| Column                     | What it holds                                                                                                                    |
-| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `actor_type`, `actor_id`   | `person` and the account's id, or `agent` and the agent key's id. The email or the key's name is looked up when the log is read. |
-| `action`                   | `created`, `edited`, `turned_on`, `turned_off`, `deleted`, `revoked`, `unsubscribed`, `resubscribed`                             |
-| `target_type`, `target_id` | `product`, `rule`, `channel`, `write_key`, `agent_key` or `user`. For a user the id is only in `user_id`.                        |
-| `user_id`                  | The customer's user the write is about, else `null`.                                                                             |
-| `details`                  | JSON: the `name`, the `fields` that were edited, the `medium`. Never a value, so no message text, setting or key can be in it.   |
+| Column                     | What it holds                                                                                                                                                                                                     |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `actor_type`, `actor_id`   | `person` and the account's id, or `agent` and the agent key's id. The email or the key's name is looked up when the log is read.                                                                                  |
+| `action`                   | `created`, `edited`, `turned_on`, `turned_off`, `deleted`, `revoked`, `unsubscribed`, `resubscribed`                                                                                                              |
+| `target_type`, `target_id` | `product`, `rule`, `channel`, `write_key`, `agent_key` or `user`. For a user the id is only in `user_id`.                                                                                                         |
+| `user_id`                  | The customer's user the write is about, else `null`.                                                                                                                                                              |
+| `details`                  | JSON: the `name`, the `fields` that were edited, the `medium`, and `asked_by`, the agent's name when a person approved its request (docs/MCP.md). Never a value, so no message text, setting or key can be in it. |
 
 - The row is written in the same D1 batch as the write, right after it, and only when that write changed a row (`changes() > 0`). A refused write or a second revoke leaves none.
 - Not in the log: calls of the customer's own app on `/v1`, unsubscribe links and replies, sample events, Test, and test messages. They change no set-up, or no person or agent made them.

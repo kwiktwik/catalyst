@@ -53,8 +53,7 @@ it.each([
   [{ name: ' ', access: 'read' }, 'invalid_name'],
   [{ name: 'x'.repeat(101), access: 'read' }, 'invalid_name'],
   [{ name: 'Claude' }, 'invalid_access'],
-  // Until the tools that change things exist.
-  [{ name: 'Claude', access: 'build' }, 'invalid_access'],
+  [{ name: 'Claude', access: 'approve' }, 'invalid_access'],
 ])('5.3: %j is refused with %s', async (body, code) => {
   const response = await createAgentKey(await newOwner(), body)
   expect(response.status).toBe(400)

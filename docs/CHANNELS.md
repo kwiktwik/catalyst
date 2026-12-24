@@ -6,24 +6,24 @@ Every kind implements one interface. The routes, the screens and the pipeline (d
 
 ## Where the code is
 
-| Part                                                                   | File                                                                                                 |
-| ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| The interface: `Field`, `SendResult`, `EventRow`, `ChannelAdapter`     | `src/worker/channels/types.ts`                                                                       |
-| The registry: `registerChannel`, `getChannel(kind)`, `listChannels()`  | `src/worker/channels/registry.ts`, exported from `src/worker/channels/index.ts`                      |
-| The list of kinds (one import line each)                               | `src/worker/channels/index.ts`                                                                       |
-| The `webhook` kind                                                     | `src/worker/channels/webhook.ts`                                                                     |
-| The `whatsapp_cloud` kind                                              | `src/worker/channels/whatsapp-cloud.ts`, `whatsapp-cloud-templates.ts`, `whatsapp-cloud-callback.ts` |
-| The `email_resend` kind                                                | `src/worker/channels/email-resend.ts`                                                                |
-| What templates have in common: match, check, preview                   | `src/worker/channels/templates.ts`                                                                   |
-| AES-256-GCM, HKDF, HMAC                                                | `src/worker/crypto.ts`                                                                               |
-| Table `channels`                                                       | `src/worker/db/schema.ts`, `migrations/0004_channels.sql`                                            |
-| Connecting, editing, testing and removing, for `/api` and later `/mcp` | `src/worker/services/channel-writes.ts`                                                              |
-| `/api/channel-kinds`, `/api/products/:id/channels…`                    | `src/worker/api/channels.ts`                                                                         |
-| The Channels screen and the one generic form                           | `src/client/pages/Channels.tsx`, `src/client/fields.tsx`                                             |
-| `/v1/callbacks/:channelId`                                             | `src/worker/callbacks.ts`                                                                            |
-| Receipts, and `STOP` replies                                           | `src/worker/pipeline/receipts.ts`, `src/worker/pipeline/replies.ts`                                  |
-| The template picker and preview                                        | `src/client/message-editor.tsx`                                                                      |
-| Limits (20 channels a product, field sizes, 10 s send timeout)         | `src/worker/limits.ts`                                                                               |
+| Part                                                                  | File                                                                                                 |
+| --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| The interface: `Field`, `SendResult`, `EventRow`, `ChannelAdapter`    | `src/worker/channels/types.ts`                                                                       |
+| The registry: `registerChannel`, `getChannel(kind)`, `listChannels()` | `src/worker/channels/registry.ts`, exported from `src/worker/channels/index.ts`                      |
+| The list of kinds (one import line each)                              | `src/worker/channels/index.ts`                                                                       |
+| The `webhook` kind                                                    | `src/worker/channels/webhook.ts`                                                                     |
+| The `whatsapp_cloud` kind                                             | `src/worker/channels/whatsapp-cloud.ts`, `whatsapp-cloud-templates.ts`, `whatsapp-cloud-callback.ts` |
+| The `email_resend` kind                                               | `src/worker/channels/email-resend.ts`                                                                |
+| What templates have in common: match, check, preview                  | `src/worker/channels/templates.ts`                                                                   |
+| AES-256-GCM, HKDF, HMAC                                               | `src/worker/crypto.ts`                                                                               |
+| Table `channels`                                                      | `src/worker/db/schema.ts`, `migrations/0004_channels.sql`                                            |
+| Connecting, editing, testing and removing, for `/api` and `/mcp`      | `src/worker/services/channel-writes.ts`                                                              |
+| `/api/channel-kinds`, `/api/products/:id/channels…`                   | `src/worker/api/channels.ts`                                                                         |
+| The Channels screen and the one generic form                          | `src/client/pages/Channels.tsx`, `src/client/fields.tsx`                                             |
+| `/v1/callbacks/:channelId`                                            | `src/worker/callbacks.ts`                                                                            |
+| Receipts, and `STOP` replies                                          | `src/worker/pipeline/receipts.ts`, `src/worker/pipeline/replies.ts`                                  |
+| The template picker and preview                                       | `src/client/message-editor.tsx`                                                                      |
+| Limits (20 channels a product, field sizes, 10 s send timeout)        | `src/worker/limits.ts`                                                                               |
 
 Import channels from `src/worker/channels` (the `index.ts`), never from `registry.ts`: only `index.ts` loads the kind files, so `registry.ts` alone holds no kinds.
 
@@ -86,7 +86,7 @@ That is all. `GET /api/channel-kinds` now lists it, the Channels screen offers i
 
 Connecting is three steps: choose a kind (`/channels/new`), then **What you need and where to find it** (the kind's `setup`) and **Fill in and check** (`/channels/new/<kind>`). Opened from Home, it leads back to Home.
 
-Each channel has a card with its name, kind, Working or the error, when it last sent a rule's message, and Send test (Reconnect when it is in error). Behind `⋯` is **Copy for agent** (a prompt for a coding agent with the webhook or API contract for that kind) and the rest. These appear once the kind has loaded from `GET /api/channel-kinds`; until then the card says "Loading channel kinds…", or asks for a reload if the list failed.
+Each channel has a card with its name, kind, Working or the error, when it last sent a rule's message, and Send test (Reconnect when it is in error). Behind `⋯` is **Copy for agent** (the block of docs/MCP.md with the webhook or API contract for that kind) and the rest. These appear once the kind has loaded from `GET /api/channel-kinds`; until then the card says "Loading channel kinds…", or asks for a reload if the list failed.
 
 ## The interface
 

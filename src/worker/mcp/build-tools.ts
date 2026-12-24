@@ -660,7 +660,8 @@ function approvalOut(context: ToolContext, approval: ApprovalJson) {
         ? maskAnyAddress(approval.sentence)
         : approval.sentence,
     asks_to: approval.ask,
-    result: approval.result,
+    // When it failed this holds the same words, unmasked.
+    result: approval.status === 'done' ? approval.result : null,
     expires_at: approval.expires_at,
     decided_at: approval.decided_at,
     approval_url: approvalUrl(context, approval.id),

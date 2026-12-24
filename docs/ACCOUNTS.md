@@ -52,6 +52,7 @@ Drop the `services` and `routes` entries from `wrangler.jsonc`, set `PUBLIC_URL`
 
 ## Sessions
 
+- A link opened without a session, like an approval, opens after Log in. The address waits in `sessionStorage`; after Log out it does not.
 - A login sets the cookie `catalyst_session`: 32 random bytes in base64url, HttpOnly, Secure, SameSite=Lax, path `/`, 30 days. The `sessions` row id is the SHA-256 of that token, so D1 holds no usable token. Log out deletes the row and the cookie; the old cookie then answers `401`.
 - Every `/api` route except `GET /api/auth/providers` and `POST /api/auth/login/:provider` needs a live session, or answers `401 not_logged_in`. The app sends any `401` from `/api` to the Log in screen.
 - A `POST`, `PATCH`, `PUT` or `DELETE` to `/api` whose `Origin` is neither the request's own origin nor `PUBLIC_URL` answers `403 forbidden_origin`. `/v1` has no Origin check; it uses the write key.
@@ -69,10 +70,12 @@ With no product yet, `/products` asks one question, the product's name, and open
 
 ## Write keys
 
-`GET /api/products/:id/keys`, `POST /api/products/:id/keys` (`name`), `DELETE /api/products/:id/keys/:keyId` (revoke).
+`GET /api/products/:id/keys`, `POST /api/products/:id/keys` (`name`, `scope`), `DELETE /api/products/:id/keys/:keyId` (revoke).
 
 - A key is `ck_` plus 32 random bytes in base64url (`ck_` and 43 characters). Only the create call returns it, in `secret`. D1 keeps its SHA-256 (`key_hash`) and its last 4 characters; the Home, Settings → Write keys and empty Events screens can create a key and embed it once straight into a copy-ready agent prompt (`src/worker/agent-prompt.ts`) that lives only in screen state. The Write keys screen also supports naming a key manually.
 - A product has at most 5 active keys. The sixth create answers `409 key_limit`. The insert counts the active keys in the same statement, so two creates at once cannot both pass.
+- `scope` is `full` (the default, and what every key from before it has) or `ingest`. An `ingest` key may call `ping`, `track`, `identify` and `unsubscribe`; `DELETE /v1/users/:user_id` and `POST /v1/resubscribe` answer it `403 key_scope`. The list shows it as "Limited access".
+- An agent cannot make a write key. `request_write_key` (docs/MCP.md) gives a link to `/settings/keys/new?name=…`, where the person creates it, limited unless they choose full access, and sees it once.
 - Revoke sets `revoked_at`. The row stays and is listed as revoked.
 
 Agent keys (`ca_…`) are another kind, for `/mcp` only: docs/MCP.md.

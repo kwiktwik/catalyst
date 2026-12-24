@@ -124,7 +124,7 @@ async function newWorld(): Promise<World> {
     last_error: `${JSON.stringify({ to: written, link })} ${'x'.repeat(400)}${email.slice(0, 12)}`,
     provider_address: '919876543210',
   })
-  return { setup, mcp: await mcpFor(setup), link, messageId }
+  return { setup, mcp: await mcpFor(setup, 'build'), link, messageId }
 }
 
 it('5.7: an address and an unsubscribe link in every place are in no tool’s result', async () => {
@@ -158,6 +158,10 @@ it('5.7: an address and an unsubscribe link in every place are in no tool’s re
   const rules = (await mcp.tool('list_rules')).json.rules as {
     rule_id: string
   }[]
+  const ruleId = rules[0]?.rule_id ?? ''
+  const writeKeys = (await mcp.tool('check_setup')).json.write_keys as {
+    write_key_id: string
+  }[]
   const calls: Record<string, Record<string, unknown>[]> = {
     check_setup: [{}],
     get_guide: [{}, { step: 'connect_app' }],
@@ -182,15 +186,52 @@ it('5.7: an address and an unsubscribe link in every place are in no tool’s re
     list_messages: [{}, { status: 'failed' }],
     explain: [{ id: 'e:2' }, { id: messageId }],
     get_person: [{ user_id: 'u_1' }],
+    get_approval: [],
+    request_write_key: [{ name: 'Server' }],
+    revoke_write_key: writeKeys.map(({ write_key_id }) => ({ write_key_id })),
+    rename_channel: [{ channel_id: channelId, name: 'Post', revision: 1 }],
+    request_channel_connection: [{ kind: 'email_resend' }],
+    request_channel_change: [{ channel_id: channelId, name: 'New' }],
+    send_test_message: [
+      {
+        channel_id: channelId,
+        to: email,
+        message: { subject: `For ${email}`, html: link },
+      },
+    ],
+    remove_channel: [{ channel_id: channelId, revision: 2 }],
+    create_rule: [
+      {
+        request_id: 'one',
+        name: 'By trait',
+        event_name: 'signed_up',
+        channel_id: channelId,
+        message: { subject: '{{ user.traits.email }}', html: 'x' },
+      },
+    ],
+    update_rule: [{ rule_id: ruleId, revision: 1, name: 'Hello' }],
+    test_rule: [{ rule_id: ruleId, event_id: 'e:2' }],
+    turn_on_rule: [{ rule_id: ruleId, revision: 1 }],
+    turn_off_rule: [{ rule_id: ruleId }],
+    delete_rule: [{ rule_id: ruleId, revision: 2 }],
+    unsubscribe_person: [{ user_id: 'u_1', medium: 'email' }],
+    resubscribe_person: [{ user_id: 'u_1', medium: 'email' }],
+    delete_person: [{ user_id: 'u_1' }],
   }
   const { tools } = await mcp.client.listTools()
   expect(Object.keys(calls)).toEqual(tools.map((tool) => tool.name))
   const seen: Record<string, string> = {}
   for (const [name, inputs] of Object.entries(calls)) {
     for (const input of inputs) {
-      const { text } = await mcp.tool(name, input)
+      const { text, json } = await mcp.tool(name, input)
       expect(leaks(text), `${name}: ${text}`).toEqual([])
       seen[name] = (seen[name] ?? '') + text
+      if (!json.approval_id) continue
+      const asked = await mcp.tool('get_approval', {
+        approval_id: json.approval_id,
+      })
+      expect(asked.json.status, name).toBe('pending')
+      expect(leaks(asked.text), `${name}: ${asked.text}`).toEqual([])
     }
   }
   // Masked, not dropped: the last 4 characters are left, and the ids tools need.
@@ -200,6 +241,7 @@ it('5.7: an address and an unsubscribe link in every place are in no tool’s re
     'list_messages',
     'explain',
     'get_person',
+    'test_rule',
   ]) {
     expect(seen[name], name).toContain('••••.com')
     expect(seen[name], name).toContain('••••3210')

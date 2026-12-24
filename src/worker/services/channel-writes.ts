@@ -35,8 +35,9 @@ import {
 import { invalid, notFound, Refusal } from './refusal'
 
 /**
- * Connecting, editing, testing and removing channels, for `/api` and `/mcp`. Every check and send goes through the adapter the registry holds;
- * nothing here names a kind.
+ * Connecting, editing, testing and removing channels, for `/api` and `/mcp`.
+ * Every check and send goes through the adapter the registry holds; nothing
+ * here names a kind.
  */
 
 const nameField = z

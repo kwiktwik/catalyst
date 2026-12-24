@@ -39,10 +39,13 @@ export function createAgentKey(
   })
 }
 
+export type Access = 'read' | 'build'
+
 export async function createAgentKeyOk(
   owner: Owner,
+  access: Access = 'read',
 ): Promise<{ key: AgentKey; secret: string }> {
-  const response = await createAgentKey(owner)
+  const response = await createAgentKey(owner, { name: 'Claude', access })
   if (response.status !== 201) {
     throw new Error(`create agent key answered ${response.status}`)
   }
@@ -123,6 +126,9 @@ export async function connectMcp(
 }
 
 /** A new agent key of this product, and the client on it. */
-export async function mcpFor(owner: Owner): Promise<Mcp> {
-  return connectMcp((await createAgentKeyOk(owner)).secret)
+export async function mcpFor(
+  owner: Owner,
+  access: Access = 'read',
+): Promise<Mcp> {
+  return connectMcp((await createAgentKeyOk(owner, access)).secret)
 }

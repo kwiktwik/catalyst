@@ -21,7 +21,7 @@ Waits and retries are rows in `deliveries` with a `due_at`: no delayed queue mes
 | Why a message did or did not go out, in words                               | `src/worker/explain.ts`                                                        |
 | `/api/products/:id/deliveries…`                                             | `src/worker/api/deliveries.ts`                                                 |
 | One message's drawer                                                        | `src/client/message-drawer.tsx`                                                |
-| Checking, saving and deleting a rule, for `/api` and later `/mcp`           | `src/worker/services/rule-writes.ts`                                           |
+| Checking, saving and deleting a rule, for `/api` and `/mcp`                 | `src/worker/services/rule-writes.ts`                                           |
 | Screens: the list, a rule's page, Test, Messages                            | `Rules.tsx`, `Rule.tsx`, `RuleTest.tsx`, `Messages.tsx` in `src/client/pages/` |
 | The rule editor and what the rule screens share                             | `src/client/rules/`                                                            |
 | Every number on this page: limits, waits, the retry ladder, leases          | `src/worker/limits.ts`                                                         |
@@ -151,7 +151,7 @@ Errors (`{ error: { code, message } }`):
 
 ## Screens
 
-**Rules** (product menu): each rule with its name, event, number of conditions, channel, wait ("at once", "after 2 hours"), "unless" event and On or Off, with Edit, and behind `⋯` Copy for agent (a prompt for a coding agent with the identify and track calls that rule needs; shown once the rule's channel kind has loaded), Turn off/on and Delete. With no rules it says what a rule is; with no channel it points to the Channels screen.
+**Rules** (product menu): each rule with its name, event, number of conditions, channel, wait ("at once", "after 2 hours"), "unless" event and On or Off, with Edit, and behind `⋯` Copy for agent (the block of docs/MCP.md with the identify and track calls that rule needs; shown once the rule's channel kind has loaded), Turn off/on and Delete. With no rules it says what a rule is; with no channel it points to the Channels screen.
 
 **A rule's page** (`/rules/new`, `/rules/<rule id>`): the editor. A new rule is created off, and its page then offers **Turn on**. A rule that is off is turned on once its changes are saved, so what goes live is what is on the screen. Saving a rule that is on says **Save and apply now**. Leaving with unsaved changes asks first (docs/SCREENS.md). The editor has the name, the event (suggestions from the events seen), the conditions builder (field, comparison, value and its type: text, number, true or false), the wait (a number and minutes, hours or days), the "unless" event (the same suggestions as the trigger), the channel, the message fields of that channel's kind (the same form component as the Channels screen), a preview rendered with the latest event of that name that names each variable with no value, and the list of variables. A refused save shows the server's sentence at its field.
 
