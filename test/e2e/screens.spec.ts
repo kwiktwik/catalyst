@@ -122,7 +122,9 @@ for (const { name: size, width, height } of sizes) {
       const productId = await createProduct(page, 'Shop')
       for (const [path, heading] of [
         ['home', 'With your coding agent'],
-        ['rules', 'No rules yet'],
+        ['flows', 'No flows yet'],
+        ['flows/new', 'New flow'],
+        ['flows/none', 'No such flow'],
         ['rules/new', 'Connect a channel first'],
         ['rules/none', 'No such rule'],
         ['rules/none/test', 'No such rule'],
@@ -137,13 +139,6 @@ for (const { name: size, width, height } of sizes) {
         await page.goto(`/products/${productId}/${path}`)
         await expect(page.getByRole('heading', { name: heading })).toBeVisible()
         await check(page, `${path.replaceAll('/', ' ')} empty`, size)
-      }
-
-      // Flows are not finished: without the preview feature nothing leads there.
-      await expect(page.getByRole('link', { name: 'Flows' })).toHaveCount(0)
-      for (const path of ['flows', 'flows/new', 'flows/flow_1']) {
-        await page.goto(`/products/${productId}/${path}`)
-        await expect(page).toHaveURL(/\/products$/)
       }
     })
 
@@ -175,7 +170,7 @@ for (const { name: size, width, height } of sizes) {
       ).toBeVisible()
       await check(page, 'product switcher', size)
 
-      await open('rules')
+      await open('flows')
       await expect(page.getByText('Waiting for')).toHaveCount(0)
       await check(page, 'rules', size)
       await more('Cart reminder')
@@ -199,7 +194,7 @@ for (const { name: size, width, height } of sizes) {
         page.getByRole('button', { name: 'Load theirs' }),
       ).toBeVisible()
       await check(page, 'rules editor changed since', size)
-      await page.getByRole('link', { name: 'Back to rules' }).click()
+      await page.getByRole('link', { name: 'Back to Flows' }).click()
       await expect(page.getByRole('alertdialog')).toBeVisible()
       await check(page, 'rules editor leave', size)
       await page.getByRole('button', { name: 'Leave' }).click()
@@ -489,6 +484,7 @@ for (const { name: size, width, height } of sizes) {
           '/messages?status=failed&rule_id=r',
         ],
         ['/keys?a=1', '/settings/keys?a=1'],
+        ['/rules?a=1', '/flows?a=1'],
         ['/users/a%20b%3Fc%25?a=1', '/people/a%20b%3Fc%25?a=1'],
       ] as const) {
         await page.goto(`${base}${from}`)

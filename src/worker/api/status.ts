@@ -37,7 +37,7 @@ export const statusRoutes = new Hono<AppEnv>()
         c,
         409,
         'rule_on',
-        'A rule is on, so Catalyst takes only events from your app now.',
+        'A rule or flow is on, so Catalyst takes only events from your app now.',
       )
     }
     const now = Date.now()

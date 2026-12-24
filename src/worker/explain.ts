@@ -1,4 +1,7 @@
+import type { DraftCondition } from './flows/definition'
+import { conditionText, durationLabel } from './flows/words'
 import { limits } from './limits'
+import type { RunEnd } from './pipeline/flow-runs'
 import type { Outcome } from './pipeline/outcomes'
 
 /**
@@ -9,7 +12,11 @@ import type { Outcome } from './pipeline/outcomes'
  */
 
 /** Where a fix is made. The screens turn it into a link. */
-export type Place = 'rule' | 'new_rule' | 'channel' | 'person'
+export type Place =
+  'rule' | 'new_rule' | 'flow' | 'new_flow' | 'channel' | 'person'
+
+/** What a message comes from, as the word for it. */
+type Source = 'rule' | 'flow'
 
 export type Fix = {
   text: string
@@ -17,16 +24,32 @@ export type Fix = {
   link: { place: Place; label: string } | null
 }
 
+/** The builder of a flow, below `/products/<id>/`; with a step, that step open. */
+export function flowPlace(flowId: string, stepId?: string | null): string {
+  const path = `flows/${encodeURIComponent(flowId)}`
+  return stepId ? `${path}?step=${encodeURIComponent(stepId)}` : path
+}
+
 /** The address of a place, below `/products/<id>/`. */
 export function placePath(
   place: Place,
-  ids: { rule_id: string; channel_id: string; user_id: string },
+  ids: {
+    /** Of the rule, or of the flow. */
+    rule_id: string
+    flow_step_id?: string | null
+    channel_id: string
+    user_id: string
+  },
 ): string {
   switch (place) {
     case 'rule':
       return `rules/${encodeURIComponent(ids.rule_id)}`
     case 'new_rule':
       return 'rules/new'
+    case 'flow':
+      return flowPlace(ids.rule_id, ids.flow_step_id)
+    case 'new_flow':
+      return 'flows/new'
     case 'channel':
       return `channels/${encodeURIComponent(ids.channel_id)}/edit`
     case 'person':
@@ -37,7 +60,8 @@ export function placePath(
 type Explained = {
   /** `detail` is the delivery's `last_error`. */
   sentence: (detail: string | null) => string
-  fix: (detail: string | null) => Fix
+  /** A link to `rule` goes to the flow when the message comes from one. */
+  fix: (detail: string | null, from: Source) => Fix
 }
 
 function at(place: Place, label: string, text: string): Fix {
@@ -54,7 +78,8 @@ export const reasons = {
   },
   channel_removed: {
     sentence: () => 'The channel was removed before the message went out.',
-    fix: () => at('rule', 'Open rule', 'Choose another channel in the rule.'),
+    fix: (_, from) =>
+      at('rule', `Open ${from}`, `Choose another channel in the ${from}.`),
   },
   unless_event_happened: {
     sentence: (event) =>
@@ -151,8 +176,8 @@ export const reasons = {
       `The person did an exit event of the flow${event ? ` (${event})` : ''} after entering it, so nothing was sent.`,
     fix: () =>
       at(
-        'person',
-        'Open person',
+        'flow',
+        'Open flow',
         'Nothing is wrong. To send anyway, take the exit event out of the flow.',
       ),
   },
@@ -161,8 +186,8 @@ export const reasons = {
       'The flow was stopped or deleted before the message went out.',
     fix: () =>
       at(
-        'person',
-        'Open person',
+        'flow',
+        'Open flow',
         'Turn the flow on if it should send again. It then starts for new events, not for people who were stopped.',
       ),
   },
@@ -202,7 +227,7 @@ export const failures = {
   templateBroken: {
     sentence:
       "The rule's message has a template that does not parse. Edit the rule and save it again.",
-    fix: at('rule', 'Edit message', 'Correct the message and save the rule.'),
+    fix: at('rule', 'Edit message', 'Correct the message and save it.'),
   },
   sourceGone: {
     sentence: 'The event or product behind this delivery no longer exists.',
@@ -219,6 +244,9 @@ export type ExplainedDelivery = {
   due_at: string | null
   delivered_at: string | null
   read_at: string | null
+  /** The flow the message comes from, `null` for a rule's. */
+  flow_id: string | null
+  /** The rule or the flow is deleted. */
   rule_deleted: boolean
   channel_removed: boolean
 }
@@ -229,6 +257,8 @@ export function deliverySentence(
   time: (iso: string) => string,
 ): string {
   const { reason, last_error: detail } = delivery
+  if (delivery.flow_id !== null && reason === failures.templateBroken.sentence)
+    return "The flow's message has a template that does not parse. Edit the flow and publish it again."
   if (reason !== null) {
     return Object.hasOwn(reasons, reason)
       ? reasons[reason as ReasonCode].sentence(detail)
@@ -256,7 +286,10 @@ export function deliverySentence(
   }
 }
 
-function rawFix({ status, reason, last_error, attempts }: ExplainedDelivery) {
+function rawFix(
+  { status, reason, last_error, attempts }: ExplainedDelivery,
+  from: Source,
+) {
   if (reason === null) {
     return status === 'scheduled' && attempts > 0
       ? at(
@@ -267,7 +300,7 @@ function rawFix({ status, reason, last_error, attempts }: ExplainedDelivery) {
       : null
   }
   if (Object.hasOwn(reasons, reason)) {
-    return reasons[reason as ReasonCode].fix(last_error)
+    return reasons[reason as ReasonCode].fix(last_error, from)
   }
   const own = Object.values(failures).find((item) => item.sentence === reason)
   // Anything else is the provider's own answer.
@@ -283,25 +316,30 @@ function rawFix({ status, reason, last_error, attempts }: ExplainedDelivery) {
 
 /** The one thing to do about it, or `null` when nothing went wrong. */
 export function deliveryFix(delivery: ExplainedDelivery): Fix | null {
-  const fix = rawFix(delivery)
-  const place = fix?.link?.place
-  const toRule =
-    place === 'rule' || (place === 'channel' && delivery.channel_removed)
-  if (toRule && delivery.rule_deleted) {
+  const from: Source = delivery.flow_id === null ? 'rule' : 'flow'
+  const fix = rawFix(delivery, from)
+  if (!fix?.link) return fix
+  const { place, label } = fix.link
+  const toSource =
+    place === 'rule' ||
+    place === 'flow' ||
+    (place === 'channel' && delivery.channel_removed)
+  if (!toSource) return fix
+  if (delivery.rule_deleted) {
     return at(
-      'new_rule',
-      'Create a rule',
-      'The rule was deleted. Create a new one if this message should still go out.',
+      `new_${from}`,
+      `Create a ${from}`,
+      `The ${from} was deleted. Create a new one if this message should still go out.`,
     )
   }
-  if (place === 'channel' && delivery.channel_removed) {
+  if (place === 'channel') {
     return at(
-      'rule',
-      'Open rule',
-      'The channel was removed. Choose another one in the rule.',
+      from,
+      `Open ${from}`,
+      `The channel was removed. Choose another one in the ${from}.`,
     )
   }
-  return fix
+  return at(from, label, fix.text)
 }
 
 /** A skipped or failed message is over: said next to its fix. */
@@ -325,14 +363,24 @@ export function deliverySteps(
   },
   /** `null` once the event is past its retention. */
   event: { name: string; received_at: string } | null,
+  /** When the person entered the flow; `null` for a rule's message. */
+  enteredAt: string | null = null,
 ): Step[] {
   const { status, attempts, sent_at, delivered_at, read_at } = delivery
   const steps: Step[] = []
+  const from =
+    delivery.rule_name === null
+      ? `a ${delivery.flow_id === null ? 'rule' : 'flow'}`
+      : `"${delivery.rule_name}"`
   if (event)
     steps.push({ at: event.received_at, text: `${event.name} received` })
+  if (enteredAt) steps.push({ at: enteredAt, text: `Entered ${from}` })
   steps.push({
     at: delivery.created_at,
-    text: `Matched ${delivery.rule_name === null ? 'a rule' : `"${delivery.rule_name}"`}`,
+    text:
+      delivery.flow_id === null
+        ? `Matched ${from}`
+        : `Reached this message${enteredAt ? '' : ` in ${from}`}`,
   })
   if (sent_at) {
     steps.push({
@@ -409,7 +457,9 @@ export function conditionSentence(
 ): string {
   const { path, op, found, needed } = outcome
   if (path === undefined) {
-    return 'Its conditions cannot be read. Open the rule and save it again.'
+    return 'flow_id' in outcome
+      ? 'Its conditions cannot be read. Open the flow and publish it again.'
+      : 'Its conditions cannot be read. Open the rule and save it again.'
   }
   const was =
     found === undefined || found === 'null'
@@ -423,7 +473,7 @@ export function conditionSentence(
 }
 
 export const tooOldSentence =
-  'This event happened more than 24 hours before it reached Catalyst, and an event that old starts no rule.'
+  'This event happened more than 24 hours before it reached Catalyst, and an event that old starts no rule and no flow.'
 
 export const tooOldForFlowSentence =
   'This event happened more than 24 hours before it reached Catalyst, and an event that old starts no flow.'
@@ -444,13 +494,13 @@ export function eventConditionSentence(condition: {
 }
 
 export const sampleSentence =
-  'Nothing. This is a sample event sent from Home, and a sample starts no rule.'
+  'Nothing. This is a sample event sent from Home, and a sample starts no rule and no flow.'
 
 /** One result of an event as a sentence. `rule` is the name of the rule or flow. */
 export function outcomeSentence(outcome: Outcome, rule: string): string {
   switch (outcome.result) {
     case 'matched':
-      return `${rule}: matched.`
+      return `${rule}: ${'flow_id' in outcome ? 'started' : 'matched'}.`
     case 'condition_failed':
       return `${rule}: ${'flow_id' in outcome ? 'not started' : 'not sent'}. ${conditionSentence(outcome)}`
     case 'already_in_flow':
@@ -463,7 +513,39 @@ export function outcomeSentence(outcome: Outcome, rule: string): string {
 }
 
 export function noListenerSentence(eventName: string): string {
-  return `No rule listens to ${eventName}.`
+  return `No rule or flow listens to ${eventName}.`
+}
+
+/** One thing that happened to a person in a flow, its messages left out: they say it themselves. */
+export type FlowMoment =
+  | { what: 'entered' }
+  | { what: 'waited'; seconds: number }
+  | { what: 'checked'; conditions: DraftCondition[]; held: boolean }
+  /** `reason` is `null` for who came to the end. */
+  | { what: 'left'; reason: string | null }
+
+const leftSentences: Record<RunEnd, string> = {
+  exit_event_happened: 'Left: the person did an exit event of the flow.',
+  flow_off: 'Left: the flow was stopped or deleted.',
+  held_too_long:
+    'Left: flows were paused, and this person was more than 24 hours late when they went on.',
+  event_gone: 'Left: the event that started it was removed.',
+}
+
+export function flowMomentSentence(moment: FlowMoment): string {
+  switch (moment.what) {
+    case 'entered':
+      return 'Entered the flow.'
+    case 'waited':
+      return `Waited ${durationLabel(moment.seconds)}.`
+    case 'checked':
+      return `Checked "${moment.conditions.map(conditionText).join(' and ')}": ${moment.held ? 'yes' : 'no'}.`
+    case 'left':
+      if (moment.reason === null) return 'Came to the end of the flow.'
+      return Object.hasOwn(leftSentences, moment.reason)
+        ? leftSentences[moment.reason as RunEnd]
+        : 'Left the flow.'
+  }
 }
 
 export const notRecordedSentence =

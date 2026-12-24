@@ -157,7 +157,7 @@ it('declares the Worker, D1, queues, crons, rate limiters, secret and vars', () 
     LOGIN_PROVIDERS: 'kwiktwik',
     EVENT_RETENTION_DAYS: '90',
     DELIVERY_RETENTION_DAYS: '180',
-    PREVIEW_FEATURES: '',
+    PREVIEW_FEATURES: 'flows',
   })
   expect(config.vars.PUBLIC_URL).toMatch(/^https:\/\/.+/)
 })

@@ -6,12 +6,13 @@ import {
   createRule,
   type LocalReceiver,
   listRules,
+  newRule,
   productWithWebhook,
   startLocalReceiver,
   writeKey,
 } from './rules-setup'
 
-/** The Rules screen (KWIK-1726 T1, T11) against a local webhook receiver. */
+/** Rules in the list of flows (KWIK-1726 T1, T11) against a local webhook receiver. */
 
 let receiver: LocalReceiver
 
@@ -24,8 +25,8 @@ test.afterAll(async () => {
 })
 
 async function openRules(page: Page, productId: string) {
-  await page.getByRole('link', { name: 'Rules', exact: true }).click()
-  await expect(page).toHaveURL(new RegExp(`/products/${productId}/rules$`))
+  await page.getByRole('link', { name: 'Flows', exact: true }).click()
+  await expect(page).toHaveURL(new RegExp(`/products/${productId}/flows$`))
 }
 
 function ruleItem(page: Page, name: string) {
@@ -34,22 +35,17 @@ function ruleItem(page: Page, name: string) {
     .filter({ has: page.getByText(name, { exact: true }) })
 }
 
-test('T1: the empty Rules screen says what a rule is; a rule is created, edited, turned off and on, and deleted', async ({
+test('T1: a rule is created from the list of flows, edited, turned off and on, and deleted', async ({
   page,
 }) => {
   const { productId, channelId } = await productWithWebhook(page, receiver.url)
   await openRules(page, productId)
   await expect(
-    page.getByRole('heading', { name: 'No rules yet' }),
-  ).toBeVisible()
-  await expect(
-    page.getByText(
-      'A rule sends a message on one of your channels when an event you choose arrives and its conditions hold.',
-    ),
+    page.getByRole('heading', { name: 'No flows yet' }),
   ).toBeVisible()
 
   // Create.
-  await page.getByRole('link', { name: 'New rule' }).click()
+  await newRule(page)
   await page.getByLabel('Name', { exact: true }).fill('Welcome')
   await page.getByLabel('When this event arrives').fill('signed_up')
   await page.getByRole('button', { name: 'Add condition' }).click()
@@ -73,7 +69,7 @@ test('T1: the empty Rules screen says what a rule is; a rule is created, edited,
   await expect(
     page.getByRole('button', { name: 'Save and apply now' }),
   ).toBeVisible()
-  await page.getByRole('link', { name: 'Back to rules' }).click()
+  await page.getByRole('link', { name: 'Back to Flows' }).click()
 
   const item = ruleItem(page, 'Welcome')
   await expect(item).toContainText(
@@ -123,7 +119,7 @@ test('T1: the empty Rules screen says what a rule is; a rule is created, edited,
     .getByRole('button', { name: 'Delete' })
     .click()
   await expect(
-    page.getByRole('heading', { name: 'No rules yet' }),
+    page.getByRole('heading', { name: 'No flows yet' }),
   ).toBeVisible()
   expect(await listRules(page, productId)).toEqual([])
 })
@@ -133,7 +129,7 @@ test('T1: a bad condition, an unclosed {{ and a channel removed before Save each
 }) => {
   const { productId, channelId } = await productWithWebhook(page, receiver.url)
   await openRules(page, productId)
-  await page.getByRole('link', { name: 'New rule' }).click()
+  await newRule(page)
   await page.getByLabel('Name', { exact: true }).fill('Bad one')
   await page.getByLabel('When this event arrives').fill('signed_up')
 
@@ -282,7 +278,7 @@ test('T11: the preview renders the latest event of that name and names a variabl
   await waitForStored(page.request, productId, 2)
 
   await openRules(page, productId)
-  await page.getByRole('link', { name: 'New rule' }).click()
+  await newRule(page)
   await page.getByLabel('When this event arrives').selectOption('signed_up')
   await page
     .getByLabel('Text')

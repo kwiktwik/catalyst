@@ -213,5 +213,7 @@ it('9.12: /health says how late the oldest run is', async () => {
   const { oldest_overdue_run_seconds: late } = await health(setup.env)
   expect(late).toBeGreaterThanOrEqual(300)
   expect(late).toBeLessThanOrEqual(305)
-  expect((await health(env)).oldest_overdue_run_seconds).toBe(0)
+  expect(
+    (await health({ ...env, PREVIEW_FEATURES: '' })).oldest_overdue_run_seconds,
+  ).toBe(0)
 })

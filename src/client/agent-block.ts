@@ -153,7 +153,7 @@ export function eventTask(event: { event_id: string }): AgentTask {
   const id = quoted(event.event_id)
   return {
     access: 'read',
-    task: `Find out what the Catalyst event ${id} did. Call explain with {"id": ${id}}. For each message it made, call explain with that message_id. Tell me which rules sent a message and, for each one that did not, why and the one thing to change.`,
+    task: `Find out what the Catalyst event ${id} did. Call explain with {"id": ${id}}. For each message it made, call explain with that message_id. Tell me which rules and flows sent a message and, for each one that did not, why and the one thing to change.`,
     check: `explain with {"id": ${id}} returns "kind": "event", and your answer repeats its reasons. If something in this app's code has to change, a new event shows the result: list_events, then explain.`,
   }
 }

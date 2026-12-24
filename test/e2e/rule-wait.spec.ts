@@ -3,6 +3,7 @@ import { expect, test } from './helpers'
 import {
   type LocalReceiver,
   listRules,
+  newRule,
   productWithWebhook,
   startLocalReceiver,
 } from './rules-setup'
@@ -22,9 +23,9 @@ test.afterAll(async () => {
 const tooLong = 'A wait is at most 30 days. Choose 30 days or less.'
 
 async function openRules(page: Page, productId: string, unsaved?: 'leave') {
-  await page.getByRole('link', { name: 'Rules', exact: true }).click()
+  await page.getByRole('link', { name: 'Flows', exact: true }).click()
   if (unsaved) await page.getByRole('button', { name: 'Leave' }).click()
-  await expect(page).toHaveURL(new RegExp(`/products/${productId}/rules$`))
+  await expect(page).toHaveURL(new RegExp(`/products/${productId}/flows$`))
 }
 
 function ruleItem(page: Page, name: string) {
@@ -50,7 +51,7 @@ test('T1: a rule saved with a 3 day wait and an unless event shows both after a 
   await openRules(page, productId)
 
   // Create with "3 days" and "unless order_paid".
-  await page.getByRole('link', { name: 'New rule' }).click()
+  await newRule(page)
   await page.getByLabel('Name', { exact: true }).fill('Cart reminder')
   await page.getByLabel('When this event arrives').fill('cart_abandoned')
   await page.getByLabel('Wait before sending').fill('3')
@@ -58,7 +59,7 @@ test('T1: a rule saved with a 3 day wait and an unless event shows both after a 
   await page.getByLabel('Unless this event happens').fill('order_paid')
   await page.getByLabel('Text').fill('Your cart is waiting')
   await page.getByRole('button', { name: 'Create rule' }).click()
-  await page.getByRole('link', { name: 'Back to rules' }).click()
+  await page.getByRole('link', { name: 'Back to Flows' }).click()
 
   const summary =
     'When cart_abandoned, every time, send through Orders hook after 3 days, unless order_paid happens before then'
@@ -96,7 +97,7 @@ test('T1: a rule saved with a 3 day wait and an unless event shows both after a 
   await expect(ruleItem(page, 'Cart reminder')).toContainText(summary)
 
   // 31 days on a new rule: the sentence, and no second rule.
-  await page.getByRole('link', { name: 'New rule' }).click()
+  await newRule(page)
   await page.getByLabel('Name', { exact: true }).fill('Too long')
   await page.getByLabel('When this event arrives').fill('cart_abandoned')
   await page.getByLabel('Wait before sending').fill('31')

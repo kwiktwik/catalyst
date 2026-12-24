@@ -6,10 +6,12 @@ import {
   useQueryClient,
 } from '@tanstack/react-query'
 import { useState } from 'react'
-import { Link, useParams } from 'react-router'
+import { Link, useNavigate, useParams } from 'react-router'
+import { type FlowMoment, flowMomentSentence } from '../../worker/explain'
 import { personTask } from '../agent-block'
 import { AskAgent } from '../agent-key'
 import { api, unwrap } from '../api'
+import { flowPath } from '../flows/model'
 import { type Delivery, MessageDrawer, MessageStatus } from '../message-drawer'
 import {
   Button,
@@ -27,7 +29,7 @@ import {
   useToast,
 } from '../ui'
 import { EventDrawer, type EventItem, JsonBlock } from './Events'
-import { useProductId } from './Product'
+import { useFlowsOn, useProductId } from './Product'
 
 type Suppression = {
   medium: string
@@ -188,6 +190,14 @@ function DeleteUser({
 type TimelineItem = { at: string } & (
   | { type: 'event'; event: EventItem }
   | { type: 'message'; delivery: Delivery }
+  | {
+      type: 'flow'
+      id: string
+      flow_id: string
+      flow_name: string | null
+      flow_deleted: boolean
+      moment: FlowMoment
+    }
   | { type: 'unsubscribe'; medium: string; source: Suppression['source'] }
 )
 
@@ -197,6 +207,8 @@ function itemKey(item: TimelineItem): string {
       return `event ${item.event.event_id}`
     case 'message':
       return `message ${item.delivery.id}`
+    case 'flow':
+      return `flow ${item.id}`
     case 'unsubscribe':
       return `unsubscribe ${item.medium}`
   }
@@ -212,6 +224,8 @@ const timelineColumns: Column<TimelineItem>[] = [
           return <span className="font-mono">{item.event.name}</span>
         case 'message':
           return `Message: ${item.delivery.rule_name ?? item.delivery.rule_id}`
+        case 'flow':
+          return `Flow: ${item.flow_name ?? item.flow_id}`
         case 'unsubscribe':
           return <span className="font-medium">Unsubscribed</span>
       }
@@ -229,6 +243,8 @@ const timelineColumns: Column<TimelineItem>[] = [
               ? JSON.stringify(item.event.properties)
               : 'No properties'}
           </p>
+        ) : item.type === 'flow' ? (
+          <p className="text-muted">{flowMomentSentence(item.moment)}</p>
         ) : (
           <p className="text-muted">
             From {item.medium}, {sourceWords[item.source]}
@@ -253,7 +269,7 @@ function timelineKey(productId: string, userId: string) {
   return ['user', productId, userId, 'timeline'] as const
 }
 
-/** Events, messages and unsubscribes in one list, newest first. */
+/** Events, messages, steps in flows and unsubscribes in one list, newest first. */
 function Timeline({
   productId,
   userId,
@@ -262,6 +278,8 @@ function Timeline({
   userId: string
 }) {
   const [opened, setOpened] = useState<TimelineItem | null>(null)
+  const navigate = useNavigate()
+  const flowsOn = useFlowsOn()
   const list = useInfiniteQuery({
     queryKey: timelineKey(productId, userId),
     initialPageParam: '',
@@ -297,8 +315,16 @@ function Timeline({
             columns={timelineColumns}
             rows={items}
             rowKey={itemKey}
-            onOpen={setOpened}
-            canOpen={(item) => item.type !== 'unsubscribe'}
+            onOpen={(item) =>
+              item.type === 'flow'
+                ? navigate(flowPath(productId, item.flow_id))
+                : setOpened(item)
+            }
+            canOpen={(item) =>
+              item.type === 'flow'
+                ? flowsOn === true && !item.flow_deleted
+                : item.type !== 'unsubscribe'
+            }
           />
         ) : null}
         {list.hasNextPage ? (

@@ -43,27 +43,37 @@ function NextAction({
 }) {
   const { next } = step
   if (!next) return null
-  const { rule, action } = next
+  const { rule, action, other } = next
   const task = agentTask(step)
   return (
     <>
       <p className="max-w-3xl">{next.text}</p>
-      {step.id === 'turn_on' && rule ? (
-        <Button
-          disabled={turn.isPending}
-          onClick={() => turn.mutate({ ...rule, enabled: false })}
-        >
-          Turn on
-        </Button>
-      ) : action ? (
-        <ButtonLink
-          to={`/products/${productId}/${action.path}`}
-          state={fromHome}
-          variant="primary"
-        >
-          {action.label}
-        </ButtonLink>
-      ) : null}
+      <div className="flex flex-wrap gap-3 empty:hidden">
+        {step.id === 'turn_on' && rule ? (
+          <Button
+            disabled={turn.isPending}
+            onClick={() => turn.mutate({ ...rule, enabled: false })}
+          >
+            Turn on
+          </Button>
+        ) : action ? (
+          <ButtonLink
+            to={`/products/${productId}/${action.path}`}
+            state={fromHome}
+            variant="primary"
+          >
+            {action.label}
+          </ButtonLink>
+        ) : null}
+        {other ? (
+          <ButtonLink
+            to={`/products/${productId}/${other.path}`}
+            state={fromHome}
+          >
+            {other.label}
+          </ButtonLink>
+        ) : null}
+      </div>
       <ErrorLine message={turn.error?.message} />
       {task ? <AskAgent productId={productId} task={task} /> : null}
     </>

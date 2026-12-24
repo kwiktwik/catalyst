@@ -19,14 +19,19 @@ export function stepsAfter(steps: FlowStep[], id: string): FlowStep[] | null {
   return null
 }
 
-export function findMessage(steps: FlowStep[], id: string): MessageStep | null {
+export function findStep(steps: FlowStep[], id: string): FlowStep | null {
   for (const step of steps) {
-    if (step.id === id) return step.type === 'message' ? step : null
+    if (step.id === id) return step
     if (step.type !== 'condition') continue
-    const inside = findMessage(step.yes, id) ?? findMessage(step.no, id)
+    const inside = findStep(step.yes, id) ?? findStep(step.no, id)
     if (inside) return inside
   }
   return null
+}
+
+export function findMessage(steps: FlowStep[], id: string): MessageStep | null {
+  const step = findStep(steps, id)
+  return step?.type === 'message' ? step : null
 }
 
 /** The names the conditions among these steps ask for with `happened` or `not_happened`. */

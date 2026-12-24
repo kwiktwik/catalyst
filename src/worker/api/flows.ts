@@ -2,7 +2,7 @@ import { Hono } from 'hono'
 import { z } from 'zod'
 import { type AppEnv, jsonBody } from '../http'
 import { onlyPreview } from '../preview'
-import { revisionQuery } from '../services/changes'
+import { lastChanges, revisionQuery } from '../services/changes'
 import { flowSendBody, sendFlowMessages } from '../services/flow-send'
 import {
   checkFlowDraft,
@@ -33,9 +33,19 @@ export const flowRoutes = new Hono<AppEnv>()
   // Not `*`: these paths are shared with every other route of a product.
   .use('/flows', onlyPreview('flows'))
   .use('/flows/*', onlyPreview('flows'))
-  .get('/flows', ownProduct, async (c) =>
-    c.json({ flows: await listFlows(c.env, c.var.productId) }),
-  )
+  .get('/flows', ownProduct, async (c) => {
+    const { productId } = c.var
+    const list = await listFlows(c.env, productId)
+    const ids = list.map((flow) => flow.id)
+    const last = await lastChanges(c.env, productId, ids)
+    return c.json({
+      flows: list.map((flow) => ({
+        ...flow,
+        /** `null` when the log does not have it. */
+        last_change: last.get(flow.id) ?? null,
+      })),
+    })
+  })
   .post('/flows', ownProduct, jsonBody(newFlowBody), async (c) =>
     c.json(
       {

@@ -62,9 +62,9 @@ export default defineConfig({
         },
       },
       {
-        // The queue and send-once suites again, with flows on and live (test/ingest.ts).
+        // The queue and send-once suites again, with flows live on the same events (test/ingest.ts).
         define: { __GIT_SHA__: JSON.stringify('test') },
-        plugins: [worker({ PREVIEW_FEATURES: 'flows' })],
+        plugins: [worker({ LIVE_FLOWS: 'yes' })],
         test: {
           name: 'flows-live',
           include: [

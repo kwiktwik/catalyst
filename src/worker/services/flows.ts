@@ -3,7 +3,12 @@ import { z } from 'zod'
 import { getDb } from '../db/client'
 import { events, flowRuns, flows, flowVersions } from '../db/schema'
 import type { Bindings } from '../env'
-import { type CheckedFlow, checkFlow, type FlowProblem } from '../flows/check'
+import {
+  allSteps,
+  type CheckedFlow,
+  checkFlow,
+  type FlowProblem,
+} from '../flows/check'
 import {
   type Flow,
   type FlowDraft,
@@ -135,30 +140,41 @@ async function withStanding(env: Bindings, row: FlowRow) {
 /** Oldest first, without the drafts; deleted flows left out. */
 export async function listFlows(env: Bindings, productId: string) {
   const rows = await getDb(env)
-    .select({
-      id: flows.id,
-      name: flows.name,
-      status: flows.status,
-      event: sql<string>`json_extract(${flows.draft}, '$.trigger.event')`,
-      testedAt: flows.testedAt,
-      createdAt: flows.createdAt,
-      updatedAt: flows.updatedAt,
-      revision: flows.draftRevision,
-    })
+    .select({ flow: flows, definition: flowVersions.definition })
     .from(flows)
+    .leftJoin(flowVersions, eq(flowVersions.id, flows.liveVersionId))
     .where(and(eq(flows.productId, productId), isNull(flows.deletedAt)))
     .orderBy(asc(flows.createdAt), asc(flows.id))
-  return rows.map((row) => ({
-    id: row.id,
-    name: row.name,
-    status: row.status,
-    /** The event of the draft's trigger; `''` when none is chosen yet. */
-    trigger_event: row.event,
-    tested_at: isoTime(row.testedAt),
-    created_at: isoTime(row.createdAt),
-    updated_at: isoTime(row.updatedAt),
-    revision: row.revision,
-  }))
+  return rows.map(({ flow: row, definition }) => {
+    // Written by `readDraft` and `publishFlow` only.
+    const draft = JSON.parse(row.draft) as FlowDraft
+    const live =
+      definition === null ? null : (JSON.parse(definition) as FlowDraft)
+    // What people go through now, before the first publish what is being written.
+    const { trigger, steps } = live ?? draft
+    const messages = [...allSteps(steps)].flatMap((step) =>
+      step.type === 'message' ? [step] : [],
+    )
+    return {
+      id: row.id,
+      name: row.name,
+      status: row.status,
+      unpublished_changes: live !== null && !isSame(draft, live),
+      /** What starts it; `''` when no event is chosen yet. */
+      trigger_event: trigger.event,
+      /** How many conditions the event has to meet. */
+      conditions: trigger.conditions.length,
+      messages: messages.length,
+      /** Of its messages, each once. */
+      channel_ids: [
+        ...new Set(messages.flatMap((step) => step.channel_id ?? [])),
+      ],
+      tested_at: isoTime(row.testedAt),
+      created_at: isoTime(row.createdAt),
+      updated_at: isoTime(row.updatedAt),
+      revision: row.draftRevision,
+    }
+  })
 }
 
 async function findFlow(

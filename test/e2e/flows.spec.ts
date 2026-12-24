@@ -13,13 +13,10 @@ import {
 import { check, sizes } from './screen-check'
 
 /**
- * KWIK-2176: the flow builder, on the port 5176 dev server, whose preview
- * feature `flows` is on. Emails go to a receiver the spec starts
+ * KWIK-2176: the flow builder, on the port 5175 dev server. Emails go to a receiver the spec starts
  * (`channels-worker.ts`). Waits end by moving `due_at`, and the dev server
  * runs a cron only when it is asked to.
  */
-
-const state = '.wrangler/e2e-flows'
 
 test.use({ actionTimeout: 10_000 })
 
@@ -137,7 +134,6 @@ const publish = async (page: Page, { productId }: Shop, id: string) => {
 async function endWaits(page: Page, { productId }: Shop) {
   d1(
     `UPDATE flow_runs SET due_at = ${Date.now() - 1000} WHERE product_id = ${q(productId)} AND status = 'active' AND due_at IS NOT NULL`,
-    state,
   )
   const response = await page.request.get(
     '/cdn-cgi/handler/scheduled?cron=*+*+*+*+*',
@@ -661,7 +657,7 @@ test('10.1, 10.3: the list, a flow that is gone, a blank one, and a message pick
 
   await page.goto(flows)
   await expect(
-    page.getByRole('button', { name: 'New flow', exact: true }),
+    page.getByRole('heading', { name: 'New flow', exact: true }),
   ).toBeVisible()
   await check(page, 'flows', 'laptop')
   await page.setViewportSize({ width: 390, height: 844 })
@@ -688,9 +684,9 @@ test('10.1: a step is dragged into a condition, and leaving saves first', async 
   await expect(
     page.locator('fieldset', { hasText: 'No' }).locator('[data-part="w1"]'),
   ).toBeVisible()
-  await page.getByRole('link', { name: 'Rules' }).click()
+  await page.getByRole('link', { name: 'Messages' }).click()
   await expect(
-    page.getByRole('heading', { name: 'Rules', exact: true }),
+    page.getByRole('heading', { name: 'Messages', exact: true }),
   ).toBeVisible()
   const [step] = (await readFlow(page, demo, id)).draft.steps
   expect(step).toMatchObject({ id: 'c1', no: [{ id: 'w1' }] })

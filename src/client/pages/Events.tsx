@@ -17,6 +17,7 @@ import type { Outcome } from '../../worker/pipeline/outcomes'
 import { eventTask } from '../agent-block'
 import { AskAgent } from '../agent-key'
 import { api, live, unwrap } from '../api'
+import { flowPath } from '../flows/model'
 import { type Status, statusLabels } from '../message-drawer'
 import { messagePath, personPath } from '../paths'
 import { rulePath } from '../rules/model'
@@ -46,7 +47,7 @@ import {
   Table,
   ValueBlock,
 } from '../ui'
-import { productKey, useProductId } from './Product'
+import { productKey, useFlowsOn, useProductId } from './Product'
 
 export type EventItem = {
   event_id: string
@@ -57,13 +58,14 @@ export type EventItem = {
   properties: Record<string, unknown>
   /** Sent from Home, not from an app. */
   sample: boolean
-  /** `null`: not recorded. Empty: no rule listened. */
+  /** `null`: not recorded. Empty: no rule or flow listened. */
   outcomes: OutcomeItem[] | null
 }
 
 type OutcomeItem = Outcome & {
   rule_name?: string | null
   flow_name?: string | null
+  deliveries?: { id: string; status: Status }[]
   delivery?: { id: string; status: Status } | null
 }
 
@@ -71,7 +73,7 @@ export function JsonBlock({ value }: { value: unknown }) {
   return <ValueBlock>{JSON.stringify(value, null, 2)}</ValueBlock>
 }
 
-/** One line per rule that listened: whether it matched, and if not, what stopped it. */
+/** One line per rule and flow that listened: whether it matched, and if not, what stopped it. */
 function WhatItDid({
   productId,
   event,
@@ -79,6 +81,7 @@ function WhatItDid({
   productId: string
   event: EventItem
 }) {
+  const flowsOn = useFlowsOn()
   const { outcomes } = event
   const whole = wholeEventSentence(event)
   if (event.sample) return <p>{whole}</p>
@@ -126,6 +129,24 @@ function WhatItDid({
           ) : item.result === 'condition_failed' && 'rule_id' in item ? (
             <Link to={rulePath(productId, item.rule_id)} className={linkLook}>
               Open rule
+            </Link>
+          ) : null}
+          {/* A flow makes its messages one after the other. */}
+          {item.deliveries?.map((delivery, index) => (
+            <span key={delivery.id}>
+              {index > 0 ? ', ' : null}
+              <Link
+                to={messagePath(productId, delivery.id)}
+                className={linkLook}
+              >
+                Message {index + 1}:{' '}
+                {statusLabels[delivery.status].toLowerCase()}
+              </Link>
+            </span>
+          ))}
+          {flowsOn && 'flow_id' in item && !item.deliveries?.length ? (
+            <Link to={flowPath(productId, item.flow_id)} className={linkLook}>
+              Open flow
             </Link>
           ) : null}
         </li>

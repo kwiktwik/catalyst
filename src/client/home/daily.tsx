@@ -26,7 +26,9 @@ export function NeedsAttention({
         </StatusBadge>
       </div>
       {problems.length === 0 ? (
-        <p className="text-muted">Nothing. Your channels and rules work.</p>
+        <p className="text-muted">
+          Nothing. Your channels work, and so does what sends through them.
+        </p>
       ) : (
         <ul className={`${cardLook} divide-y divide-line`}>
           {problems.map((problem) => (

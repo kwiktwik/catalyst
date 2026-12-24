@@ -222,7 +222,10 @@ function detail(page: Page, label: string): Locator {
 
 async function filter(page: Page, status: string, rule: string) {
   // Each label wraps its select, so its name also holds the options' text.
-  await page.locator('select[name="status"]').selectOption({ label: status })
+  const statuses = page.locator('select[name="status"]')
+  const [value = ''] = await statuses.selectOption({ label: status })
+  // It shows what the address has. A second pick before that would undo it.
+  await expect(statuses).toHaveValue(value)
   await page.locator('select[name="rule_id"]').selectOption({ label: rule })
 }
 
@@ -252,7 +255,7 @@ test('T9: Messages lists deliveries newest first with a sentence for each status
   ).toBeVisible()
   await expect(
     page.getByText(
-      "Each time an event matches one of your rules, its message shows here: sent, skipped with the reason, or failed with the provider's error.",
+      "Each message of your rules and flows shows here: sent, skipped with the reason, or failed with the provider's error.",
     ),
   ).toBeVisible()
 
@@ -310,7 +313,10 @@ test('T9: Messages lists deliveries newest first with a sentence for each status
 
   // Newest first: the real one, then the seeds from the last written.
   const expectedOrder = ['u_real', ...seeds.map((s) => s.user).reverse()]
-  await expect(dataRows(page)).toHaveCount(expectedOrder.length)
+  await expect(dataRows(page)).toHaveCount(expectedOrder.length, {
+    // The list reads them again by itself.
+    timeout: 15_000,
+  })
   await expect(dataRows(page).locator('td:nth-child(1)')).toHaveText(
     expectedOrder,
   )
@@ -329,7 +335,7 @@ test('T9: Messages lists deliveries newest first with a sentence for each status
   )
 
   // The status filter narrows the list.
-  await filter(page, 'Failed', 'All rules')
+  await filter(page, 'Failed', 'All rules and flows')
   await expect(page).toHaveURL(/[?&]status=failed(&|$)/)
   const failed = seeds.filter((s) => s.status === 'failed').map((s) => s.user)
   await expect(dataRows(page).locator('td:nth-child(1)')).toHaveText(

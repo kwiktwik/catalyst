@@ -1,6 +1,8 @@
 import { z } from 'zod'
+import type { Bindings } from '../env'
 import { type Fix, placePath } from '../explain'
 import { limits } from '../limits'
+import { previewOn } from '../preview'
 import { notFound } from '../services/refusal'
 import type { RuleJson } from '../services/rules'
 import type { ToolContext } from './tool'
@@ -26,16 +28,23 @@ export function screen(
   return `${origin}/products/${encodeURIComponent(productId)}/${path}`
 }
 
+/** The link of a fix, `null` when it leads to a flow while those are off. */
+function reachable(env: Bindings, { link }: Fix): Fix['link'] {
+  const toFlow = link?.place === 'flow' || link?.place === 'new_flow'
+  return toFlow && !previewOn(env, 'flows') ? null : link
+}
+
 export function fixJson(
   context: ToolContext,
   fix: Fix | null,
-  ids: { rule_id: string; channel_id: string; user_id: string },
+  ids: Parameters<typeof placePath>[1],
 ) {
   if (!fix) return null
+  const link = reachable(context.env, fix)
   return {
     text: fix.text,
-    label: fix.link?.label ?? null,
-    url: fix.link ? screen(context, placePath(fix.link.place, ids)) : null,
+    label: link?.label ?? null,
+    url: link ? screen(context, placePath(link.place, ids)) : null,
   }
 }
 

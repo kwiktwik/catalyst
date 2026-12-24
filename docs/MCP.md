@@ -98,6 +98,7 @@ A request with an `Origin` is not refused. The key never travels by itself as a 
 - `request_write_key` gives a link to **Settings → Write keys → new**. The person creates the key there and sees it once (docs/ACCOUNTS.md).
 - A list has at most 50 rows. `next_before` is the `before` of the next page, `null` on the last one.
 - In a list, properties or a message over 2000 characters are left out and the row says which call gives them whole. One page has to fit in an agent's context.
+- A flow's message has `flow_id` and a `rule_id` of `null`; its `rule_name` is the flow's name. `rule_id` in `list_messages` also takes the id of a flow. An event names the flows it started with their `messages`, and `get_person` has the steps of a flow in the timeline as sentences. There are no tools that change a flow yet: `check_setup` and `get_guide` give the link to its builder.
 - `explain` takes an event id or a message id. The sentence and the fix are the ones of the screen, from `src/worker/explain.ts`. Its times are in UTC.
 - `get_channel_setup` does not return the verify token. The person copies it from the channel's page. No tool returns a channel's settings.
 - Channel kinds come from the registry. No tool names one.
@@ -159,11 +160,11 @@ Every result goes through `redact`:
 
 ## "Copy for agent"
 
-One block to paste into a coding agent, always with four parts: **Connect**, **Task**, **Do not**, **Check**. It is on Agents, Channels and Rules, on each step of Home, on an open event, message and person, and behind `⋯` of a channel and a rule. The flow builder has one too, about what the app has to send: agents have no tools for flows yet. `buildAgentBlock` writes it, and one function per place writes the task with the real ids. Ids and names from outside go in as JSON strings on one line.
+One block to paste into a coding agent, always with four parts: **Connect**, **Task**, **Do not**, **Check**. It is on Agents, Channels and Flows, on each step of Home, on an open event, message and person, and behind `⋯` of a channel and a rule. The flow builder has one too, about what the app has to send: agents have no tools for flows yet. `buildAgentBlock` writes it, and one function per place writes the task with the real ids. Ids and names from outside go in as JSON strings on one line.
 
 A key is in it only after the person presses **Create key and copy** (on Home **Create key & copy prompt**, which also makes the write key for the server). Without one it says `YOUR_AGENT_KEY` and links to the Agents screen. The key lives in the screen's state only and is gone after a reload.
 
-Each task has the access it needs. The blocks that set something up (Channels, Rules, Home) make a Build key, the ones that only look (event, message, person, flow) a Read key, and on Agents the person chooses.
+Each task has the access it needs. The blocks that set something up (Channels, Flows, Home) make a Build key, the ones that only look (event, message, person, flow) a Read key, and on Agents the person chooses.
 
 ## When it breaks
 

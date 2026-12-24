@@ -2,6 +2,7 @@ import { z } from 'zod'
 import {
   deliveryFix,
   deliverySentence,
+  flowMomentSentence,
   isOver,
   notSentAgainSentence,
   outcomeSentence,
@@ -29,6 +30,7 @@ import {
   listMessages,
   messageFilters,
   readMessage,
+  sourceExists,
 } from '../services/messages'
 import { readPerson, readTimeline } from '../services/people'
 import { invalidBefore, notFound, Refusal } from '../services/refusal'
@@ -37,7 +39,6 @@ import {
   previewBody,
   previewMessage,
   readRule,
-  ruleExists,
 } from '../services/rules'
 import { listWriteKeys } from '../services/write-keys'
 import { productStatus, stepIds } from '../status'
@@ -109,7 +110,9 @@ function messageJson(
     fix: fixJson(context, deliveryFix(delivery), delivery),
     event_id: delivery.event_id,
     user_id: delivery.user_id,
-    rule_id: delivery.rule_id,
+    /** Of the rule or the flow it is from: the other one's id is `null`. */
+    rule_id: delivery.flow_id === null ? delivery.rule_id : null,
+    flow_id: delivery.flow_id,
     rule_name: delivery.rule_name,
     rule_deleted: delivery.rule_deleted,
     channel_id: delivery.channel_id,
@@ -144,7 +147,7 @@ function eventJson(
     occurred_at: event.occurred_at,
     received_at: event.received_at,
     sample: event.sample,
-    /** One sentence for the whole event, `null` when each rule has its own below. */
+    /** One sentence for the whole event, `null` when each rule and flow has its own below. */
     what_it_did: wholeEventSentence(event),
     rules: event.sample
       ? []
@@ -159,9 +162,19 @@ function eventJson(
           const delivery = 'delivery' in outcome ? outcome.delivery : null
           return {
             rule_id: ruleId,
+            flow_id: 'flow_id' in outcome ? outcome.flow_id : null,
             sentence: outcomeSentence(outcome, name),
             message_id: delivery?.id ?? null,
             message_status: delivery?.status ?? null,
+            /** What a flow sent for this event so far, oldest first. */
+            ...('flow_id' in outcome
+              ? {
+                  messages: outcome.deliveries.map(({ id, status }) => ({
+                    message_id: id,
+                    message_status: status,
+                  })),
+                }
+              : {}),
           }
         }),
     url: screen(
@@ -211,6 +224,7 @@ const setupTools: Tool[] = [
                 ? screen(context, step.next.action.path)
                 : null,
               rule_id: step.next.rule?.id ?? null,
+              flow_id: step.next.flow?.id ?? null,
             },
           })),
           problems: status.problems.map((problem) => ({
@@ -539,9 +553,12 @@ const whyTools: Tool[] = [
     name: 'list_messages',
     title: 'List messages',
     description:
-      'Messages Catalyst sent, skipped, failed or still has to send, newest first, 50 a page, each with why and what to do. Filter by status, rule, person and time.',
+      'Messages Catalyst sent, skipped, failed or still has to send, newest first, 50 a page, each with why and what to do. Filter by status, rule or flow, person and time.',
     input: z.strictObject({
       ...messageFilters.shape,
+      rule_id: messageFilters.shape.rule_id.describe(
+        'Only messages of this rule or this flow.',
+      ),
       status: messageFilters.shape.status
         .unwrap()
         .options[0].optional()
@@ -556,8 +573,11 @@ const whyTools: Tool[] = [
     ifNotFound: `${ruleIds} ${personHelp}`,
     async run(context, input) {
       const { env, productId } = context
-      if (input.rule_id && !(await ruleExists(env, productId, input.rule_id))) {
-        throw notFound('There is no rule with this id.')
+      if (
+        input.rule_id &&
+        !(await sourceExists(env, productId, input.rule_id))
+      ) {
+        throw notFound('There is no rule or flow with this id.')
       }
       const page = await listMessages(env, productId, input)
       if (
@@ -583,7 +603,7 @@ const whyTools: Tool[] = [
     name: 'explain',
     title: 'Explain an event or a message',
     description:
-      'Why a message did or did not go out, and the one thing to do about it: the same words as the screen. Takes the id of a message, or of an event for what each rule did with it.',
+      'Why a message did or did not go out, and the one thing to do about it: the same words as the screen. Takes the id of a message, or of an event for what each rule and flow did with it.',
     input: z.strictObject({
       id: id('an event id or a message id').describe(
         'An event id (event_id) or a message id (message_id).',
@@ -629,7 +649,9 @@ async function explain(context: ToolContext, anyId: string) {
       kind: 'event',
       ...eventJson(context, event, { whole: true }),
       next_step: (event.outcomes ?? []).some(
-        (outcome) => 'delivery' in outcome && outcome.delivery,
+        (outcome) =>
+          ('delivery' in outcome && outcome.delivery) ||
+          ('deliveries' in outcome && outcome.deliveries.length > 0),
       )
         ? 'Call explain with a message_id above for why that message did or did not go out.'
         : null,
@@ -643,7 +665,7 @@ const peopleTools: Tool[] = [
     name: 'get_person',
     title: 'Get a person',
     description:
-      'One person by the user id the app sends: traits, what they unsubscribed from, and their events, messages and unsubscribes together, newest first, 50 a page.',
+      'One person by the user id the app sends: traits, what they unsubscribed from, and their events, messages, steps in flows and unsubscribes together, newest first, 50 a page.',
     input: z.strictObject({
       user_id: userId,
       before,
@@ -682,7 +704,16 @@ const peopleTools: Tool[] = [
                     at: item.at,
                     ...messageJson(context, item.delivery, { whole: false }),
                   }
-                : item,
+                : item.type === 'flow'
+                  ? {
+                      type: item.type,
+                      at: item.at,
+                      flow_id: item.flow_id,
+                      flow_name: item.flow_name,
+                      flow_deleted: item.flow_deleted,
+                      sentence: flowMomentSentence(item.moment),
+                    }
+                  : item,
           ),
           next_before: timeline.next_before,
           note: dataNote,

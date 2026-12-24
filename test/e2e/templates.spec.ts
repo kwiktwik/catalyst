@@ -9,7 +9,7 @@ import {
   logIn,
   test,
 } from './helpers'
-import { api, listRules, writeKey } from './rules-setup'
+import { api, listRules, newRule, writeKey } from './rules-setup'
 
 /** The template list, the picker and delivery updates, against the fake Graph API of `channels-worker.ts`. */
 
@@ -164,7 +164,7 @@ test('a rule is made by picking a template: empty values are caught, the preview
     .toBe(1)
 
   await page.goto(`/products/${productId}/rules`)
-  await page.getByRole('link', { name: 'New rule' }).click()
+  await newRule(page)
   await page.getByLabel('Name', { exact: true }).fill('Sale')
   await page.getByLabel('When this event arrives').selectOption('sale_started')
   await page.getByRole('button', { name: 'Create rule' }).click()
@@ -218,7 +218,7 @@ test('without the account id the name is typed as before; a rule whose template 
 }) => {
   const { productId, channelId } = await whatsApp(page)
   await page.goto(`/products/${productId}/rules`)
-  await page.getByRole('link', { name: 'New rule' }).click()
+  await newRule(page)
   await expect(
     page.getByText(/Add the WhatsApp Business Account ID/),
   ).toBeVisible()
@@ -232,7 +232,7 @@ test('without the account id the name is typed as before; a rule whose template 
   await page.getByRole('button', { name: 'Turn on' }).click()
   await confirmTurnOn(page)
   await expect(page.getByRole('button', { name: 'Turn off' })).toBeVisible()
-  await page.getByRole('link', { name: 'Back to rules' }).click()
+  await page.getByRole('link', { name: 'Back to Flows' }).click()
   await expect(page.getByRole('link', { name: 'Edit' })).toBeVisible()
   await expect(page.getByText(/messages will fail/)).toHaveCount(0)
 
@@ -263,7 +263,7 @@ test('templates that cannot be read say what is wrong, and lead to the channel a
     access_token: 'EAAG-expired',
   })
   await page.goto(`/products/${productId}/rules`)
-  await page.getByRole('link', { name: 'New rule' }).click()
+  await newRule(page)
   const nudge = page.getByRole('alert').filter({ hasText: 'access token' })
   await expect(nudge).toContainText('expired or was revoked')
   await expect(nudge).toContainText('generate a new token')

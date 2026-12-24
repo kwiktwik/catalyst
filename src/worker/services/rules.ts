@@ -171,17 +171,3 @@ export async function previewMessage(
     fields,
   }
 }
-
-/** Also for a deleted rule: its messages are still there. */
-export async function ruleExists(
-  env: Bindings,
-  productId: string,
-  ruleId: string,
-): Promise<boolean> {
-  const [row] = await getDb(env)
-    .select({ id: rules.id })
-    .from(rules)
-    .where(and(eq(rules.id, ruleId), eq(rules.productId, productId)))
-    .limit(1)
-  return row !== undefined
-}

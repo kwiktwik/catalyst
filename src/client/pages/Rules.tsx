@@ -4,24 +4,37 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
+import { Link } from 'react-router'
 import { buildRulePrompt } from '../../worker/agent-prompt'
 import { templateOf, templateProblem } from '../../worker/channels/templates'
+import type { SourceCounts } from '../../worker/services/counts'
 import { createRuleTask, ruleTask } from '../agent-block'
 import { AskAgent, useCopyBlock } from '../agent-key'
-import { api, unwrap } from '../api'
+import { api, live, unwrap } from '../api'
 import { LastChanged, useAskOnConflict } from '../changes'
+import {
+  flowPath,
+  flowsQuery,
+  type ListedFlow,
+  people,
+  stateOf,
+} from '../flows/model'
 import {
   missingKindItem,
   TemplateNudge,
   templatesQuery,
 } from '../message-editor'
+import { Moved } from '../moved'
+import { messagePath } from '../paths'
 import {
   type Channel,
   channelsQuery,
   conditionSummary,
+  countsQuery,
   eventNamesQuery,
   type Kind,
   kindsQuery,
+  plural,
   type Rule,
   rulePath,
   rulesKey,
@@ -39,6 +52,7 @@ import {
   EmptyState,
   ErrorLine,
   ErrorState,
+  linkLook,
   type MenuItem,
   PageHeader,
   RowMenu,
@@ -47,14 +61,152 @@ import {
   useConfirm,
   useToast,
 } from '../ui'
-import { useProductId } from './Product'
+import { useFlowsOn, useProductId } from './Product'
 
 /**
- * The Rules screen: the list. A rule is written on its own page (`Rule.tsx`,
- * drawn by `../rules/`). This file names no channel kind.
+ * The list of what sends messages: `/flows` has the flows and the rules, a rule
+ * being the flow with a single message. With flows switched off it is `/rules`,
+ * the rules alone. A rule is written on its own page (`Rule.tsx`), a flow in
+ * its builder (`Flow.tsx`). This file names no channel kind.
  */
 
+export function FlowsPage() {
+  return <SourcesPage withFlows />
+}
+
+/** `/rules`, which moved into Flows. */
 export function RulesPage() {
+  const flowsOn = useFlowsOn()
+  if (flowsOn === undefined) return <SkeletonRows />
+  return flowsOn ? <Moved to="../flows" /> : <SourcesPage withFlows={false} />
+}
+
+/** Who is inside now, and what went out. */
+function Counts({
+  productId,
+  id,
+  counts,
+}: {
+  productId: string
+  id: string
+  counts: Record<string, SourceCounts> | undefined
+}) {
+  if (!counts) return null
+  const { people_inside, sent_7_days } = counts[id] ?? {
+    people_inside: 0,
+    sent_7_days: 0,
+  }
+  return (
+    <p className="mt-1 text-muted">
+      {people(people_inside)} inside ·{' '}
+      {sent_7_days > 0 ? (
+        <Link
+          to={`${messagePath(productId)}?rule_id=${encodeURIComponent(id)}`}
+          className={linkLook}
+        >
+          {sent_7_days.toLocaleString()} sent in 7 days
+        </Link>
+      ) : (
+        '0 sent in 7 days'
+      )}
+    </p>
+  )
+}
+
+/** One flow of the list. What it says is what people go through now, not the draft. */
+function FlowRow({
+  productId,
+  flow,
+  channels,
+  waiting,
+  counts,
+}: {
+  productId: string
+  flow: ListedFlow
+  /** `undefined` until they are read. */
+  channels: Channel[] | undefined
+  /** Its event has not arrived yet. */
+  waiting: boolean
+  counts: Record<string, SourceCounts> | undefined
+}) {
+  const { tone, label } = stateOf(flow)
+  const runs = flow.status === 'on' || flow.status === 'finishing'
+  const gone =
+    channels !== undefined &&
+    flow.channel_ids.some((id) => !channels.some((one) => one.id === id))
+  const broken = channels?.find(
+    (one) => one.status === 'error' && flow.channel_ids.includes(one.id),
+  )
+  return (
+    <li className="space-y-3 p-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0 flex-1 basis-60">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="min-w-0 font-semibold [overflow-wrap:anywhere]">
+              {flow.name}
+            </h2>
+            <StatusBadge tone={tone}>{label}</StatusBadge>
+            {flow.status === 'on' && waiting ? (
+              <StatusBadge tone="warn">
+                Waiting for {flow.trigger_event}
+              </StatusBadge>
+            ) : null}
+          </div>
+          <p className="mt-1 [overflow-wrap:anywhere]">
+            {flow.trigger_event ? (
+              <>
+                When <span className="font-mono">{flow.trigger_event}</span>,{' '}
+                {conditionSummary(flow.conditions)},{' '}
+                {flow.messages === 0
+                  ? 'no message yet'
+                  : `send ${plural(flow.messages, 'message')}`}
+              </>
+            ) : (
+              'No event starts it yet'
+            )}
+          </p>
+          <Counts productId={productId} id={flow.id} counts={counts} />
+          <div className="mt-1">
+            <LastChanged
+              change={flow.last_change}
+              updatedAt={flow.updated_at}
+            />
+          </div>
+        </div>
+        <ButtonLink to={flowPath(productId, flow.id)}>Edit</ButtonLink>
+      </div>
+      {runs && gone ? (
+        <Callout
+          tone="bad"
+          role="alert"
+          action={
+            <ButtonLink to={flowPath(productId, flow.id)}>
+              Choose channel
+            </ButtonLink>
+          }
+        >
+          A channel of this flow was removed, so its messages there are skipped.
+        </Callout>
+      ) : null}
+      {runs && broken ? (
+        <Callout
+          tone="bad"
+          role="alert"
+          action={
+            <ButtonLink to={`/products/${productId}/channels`}>
+              Fix channel
+            </ButtonLink>
+          }
+        >
+          Channel "{broken.name}" has an error
+          {broken.status_reason ? `: ${broken.status_reason}` : '.'}
+        </Callout>
+      ) : null}
+    </li>
+  )
+}
+
+function SourcesPage({ withFlows }: { withFlows: boolean }) {
   const productId = useProductId()
   const queryClient = useQueryClient()
   const confirm = useConfirm()
@@ -65,6 +217,12 @@ export function RulesPage() {
   const channelList = useQuery(channelsQuery(productId))
   const kinds = useQuery(kindsQuery)
   const eventNames = useQuery(eventNamesQuery(productId))
+  const flowList = useQuery({
+    ...flowsQuery(productId),
+    enabled: withFlows,
+    ...live,
+  })
+  const counted = useQuery(countsQuery(productId))
   const toggle = useSwitchRule(productId)
   const remove = useMutation({
     mutationFn: (rule: Rule) =>
@@ -84,6 +242,12 @@ export function RulesPage() {
   })
 
   const rules: Rule[] = list.data?.rules ?? []
+  const flows: ListedFlow[] = (withFlows && flowList.data?.flows) || []
+  // One list, oldest first. ISO times sort as text.
+  const sources = [
+    ...rules.map((rule) => ({ rule, flow: null, at: rule.created_at })),
+    ...flows.map((flow) => ({ rule: null, flow, at: flow.created_at })),
+  ].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
   const channels: Channel[] = channelList.data?.channels ?? []
   const kindList: Kind[] = kinds.data?.kinds ?? []
   const seenEvents: SeenEventName[] = eventNames.data?.event_names ?? []
@@ -120,7 +284,11 @@ export function RulesPage() {
     })
     if (yes) remove.mutate(rule)
   }
-  const newButton = noChannels ? (
+  const newButton = withFlows ? (
+    <ButtonLink to={flowPath(productId, 'new')} variant="primary">
+      New flow
+    </ButtonLink>
+  ) : noChannels ? (
     <Button disabled>New rule</Button>
   ) : (
     <ButtonLink to={rulePath(productId, 'new')} variant="primary">
@@ -213,15 +381,27 @@ export function RulesPage() {
 
   return (
     <section className="space-y-6">
-      <PageHeader title="Rules" actions={rules.length > 0 ? newButton : null}>
-        Decide which incoming event sends a message, when it goes out, and on
-        which channel.
+      <PageHeader
+        title={withFlows ? 'Flows' : 'Rules'}
+        actions={sources.length > 0 ? newButton : null}
+      >
+        {withFlows
+          ? 'What sends your messages. A flow takes a person through several steps after an event; a rule sends a single message.'
+          : 'Decide which incoming event sends a message, when it goes out, and on which channel.'}
       </PageHeader>
-      {list.isPending ? <SkeletonRows /> : null}
+      {list.isPending || (withFlows && flowList.isPending) ? (
+        <SkeletonRows />
+      ) : null}
       {list.isError ? (
         <ErrorState
           message={list.error.message}
           onRetry={() => list.refetch()}
+        />
+      ) : null}
+      {withFlows && flowList.isError ? (
+        <ErrorState
+          message={flowList.error.message}
+          onRetry={() => flowList.refetch()}
         />
       ) : null}
       {channelList.isError ? (
@@ -230,6 +410,13 @@ export function RulesPage() {
           onRetry={() => channelList.refetch()}
         />
       ) : null}
+      <ErrorLine
+        message={
+          counted.isError
+            ? `The numbers could not be read. ${counted.error.message}`
+            : undefined
+        }
+      />
       <ErrorLine message={toggle.error?.message} />
       <ErrorLine message={remove.error?.message} />
       {toggle.data?.warning ? (
@@ -255,7 +442,14 @@ export function RulesPage() {
           />
         )
       })}
-      {list.data && channelList.data && !rules.length ? (
+      {withFlows && list.data && flowList.data && sources.length === 0 ? (
+        <EmptyState title="No flows yet" action={newButton}>
+          A flow sends more than one message, or waits and checks before it
+          does: a reminder an hour after a cart was left, that stops when the
+          order is paid.
+        </EmptyState>
+      ) : null}
+      {!withFlows && list.data && channelList.data && !rules.length ? (
         <EmptyState
           title="No rules yet"
           action={
@@ -287,7 +481,10 @@ export function RulesPage() {
           choose arrives and its conditions hold.
         </EmptyState>
       ) : null}
-      {rules.length > 0 && channelList.data ? (
+      {rules.length > 0 &&
+      channelList.data &&
+      // It speaks of the rules only: not while a flow sends.
+      !flows.some((flow) => flow.status === 'on') ? (
         <NextStepBanner
           productId={productId}
           rules={rules}
@@ -296,9 +493,27 @@ export function RulesPage() {
           eventsLoaded={eventNames.data != null}
         />
       ) : null}
-      {rules.length > 0 ? (
-        <ul className={`${cardLook} divide-y divide-line`}>
-          {rules.map((rule) => {
+      {sources.length > 0 ? (
+        <ul
+          aria-label={withFlows ? 'Flows and rules' : 'Rules'}
+          className={`${cardLook} divide-y divide-line`}
+        >
+          {sources.map(({ rule, flow }) => {
+            if (!rule) {
+              return (
+                <FlowRow
+                  key={flow.id}
+                  productId={productId}
+                  flow={flow}
+                  channels={channelList.data?.channels}
+                  waiting={
+                    eventNames.data != null &&
+                    !seenNames.has(flow.trigger_event)
+                  }
+                  counts={counted.data?.counts}
+                />
+              )
+            }
             const trait = kindList.find(
               (item) => item.kind === rule.channel?.kind,
             )?.recipientTrait
@@ -313,6 +528,9 @@ export function RulesPage() {
                       <StatusBadge tone={rule.enabled ? 'good' : 'idle'}>
                         {rule.enabled ? 'On' : 'Off'}
                       </StatusBadge>
+                      {withFlows ? (
+                        <span className="text-xs text-muted">Rule</span>
+                      ) : null}
                       {waiting ? (
                         <StatusBadge tone="warn">
                           Waiting for {rule.event_name}
@@ -342,6 +560,11 @@ export function RulesPage() {
                         <span className="font-mono">{trait}</span>
                       </p>
                     ) : null}
+                    <Counts
+                      productId={productId}
+                      id={rule.id}
+                      counts={counted.data?.counts}
+                    />
                     <div className="mt-1">
                       <LastChanged
                         change={rule.last_change}

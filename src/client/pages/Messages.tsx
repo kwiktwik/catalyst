@@ -6,6 +6,7 @@ import {
   useSearchParams,
 } from 'react-router'
 import { api, live, unwrap } from '../api'
+import { flowsQuery } from '../flows/model'
 import {
   type Delivery,
   MessageDrawer,
@@ -28,7 +29,7 @@ import {
   SkeletonRows,
   Table,
 } from '../ui'
-import { useProductId } from './Product'
+import { useFlowsOn, useProductId, useRuleList } from './Product'
 
 /**
  * The Messages screen: every delivery, newest first, with its status and one
@@ -73,10 +74,13 @@ function dayStart(day: string, daysLater = 0): string | undefined {
 }
 
 function Filters({
-  rules,
+  sources,
+  flowsOn,
   filters: { values, filtered, set, clear },
 }: {
-  rules: { id: string; name: string }[]
+  /** The rules and, while they are on, the flows. */
+  sources: { id: string; name: string }[]
+  flowsOn: boolean
   filters: ReturnType<typeof useFilters>
 }) {
   const { status, rule_id: ruleId } = values
@@ -104,20 +108,24 @@ function Filters({
         </select>
       </label>
       <label className="w-full sm:w-52">
-        <span className={labelLook}>Rule</span>
+        <span className={labelLook}>{flowsOn ? 'Rule or flow' : 'Rule'}</span>
         <select
           name="rule_id"
           value={ruleId}
           onChange={(event) => set('rule_id', event.target.value)}
           className={inputLook}
         >
-          <option value="">All rules</option>
-          {ruleId && !rules.some((rule) => rule.id === ruleId) ? (
-            <option value={ruleId}>A deleted rule</option>
+          <option value="">
+            {flowsOn ? 'All rules and flows' : 'All rules'}
+          </option>
+          {ruleId && !sources.some((source) => source.id === ruleId) ? (
+            <option value={ruleId}>
+              {flowsOn ? 'A deleted rule or flow' : 'A deleted rule'}
+            </option>
           ) : null}
-          {rules.map((rule) => (
-            <option key={rule.id} value={rule.id}>
-              {rule.name}
+          {sources.map((source) => (
+            <option key={source.id} value={source.id}>
+              {source.name}
             </option>
           ))}
         </select>
@@ -177,7 +185,10 @@ export function MessagesPage() {
   const { search } = useLocation()
   const filters = useFilters()
   const { values, filtered } = filters
+  const flowsOn = useFlowsOn() ?? false
+  const ruleList = useRuleList()
   const rules = useQuery(rulesQuery(productId))
+  const flows = useQuery({ ...flowsQuery(productId), enabled: flowsOn })
   const list = useInfiniteQuery({
     queryKey: ['deliveries', productId, values],
     initialPageParam: '',
@@ -215,11 +226,18 @@ export function MessagesPage() {
   return (
     <section className="space-y-6">
       <PageHeader title="Messages">
-        Every message your rules made, newest first, and why it went out or did
-        not.
+        Every message your {flowsOn ? 'rules and flows' : 'rules'} made, newest
+        first, and why it went out or did not.
       </PageHeader>
       {filtered || deliveries.length > 0 || list.isPlaceholderData ? (
-        <Filters rules={rules.data?.rules ?? []} filters={filters} />
+        <Filters
+          sources={[
+            ...(rules.data?.rules ?? []),
+            ...((flowsOn && flows.data?.flows) || []),
+          ]}
+          flowsOn={flowsOn}
+          filters={filters}
+        />
       ) : null}
       {list.isPending ? <SkeletonRows rows={5} /> : null}
       {list.isError ? (
@@ -232,13 +250,14 @@ export function MessagesPage() {
         <EmptyState
           title="No messages yet"
           action={
-            <ButtonLink to={`/products/${productId}/rules`} variant="primary">
-              Go to Rules
+            <ButtonLink to={ruleList.path} variant="primary">
+              Go to {ruleList.name}
             </ButtonLink>
           }
         >
-          Each time an event matches one of your rules, its message shows here:
-          sent, skipped with the reason, or failed with the provider's error.
+          Each message of your {flowsOn ? 'rules and flows' : 'rules'} shows
+          here: sent, skipped with the reason, or failed with the provider's
+          error.
         </EmptyState>
       ) : null}
       {empty && filtered ? (

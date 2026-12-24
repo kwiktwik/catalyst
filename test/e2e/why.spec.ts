@@ -77,7 +77,9 @@ test('an event says why nothing was sent, a replay after a new rule sends once, 
   // No listener: the link starts a rule for this event.
   await page.goto(`/products/${productId}/events`)
   await page.getByRole('button', { name: 'signed_up' }).click()
-  await expect(drawer(page)).toContainText('No rule listens to signed_up.')
+  await expect(drawer(page)).toContainText(
+    'No rule or flow listens to signed_up.',
+  )
   await drawer(page).getByRole('link', { name: 'Create one' }).click()
   await expect(page).toHaveURL(
     `/products/${productId}/rules/new?event=signed_up`,

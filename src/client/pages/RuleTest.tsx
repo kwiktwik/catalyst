@@ -32,7 +32,7 @@ import {
   PageHeader,
   SkeletonRows,
 } from '../ui'
-import { useProductId } from './Product'
+import { useProductId, useRuleList } from './Product'
 
 /** Where a fix is made, for the person whose event was tried. */
 function fixPath(
@@ -260,6 +260,7 @@ function TestRule({ productId, rule }: { productId: string; rule: Rule }) {
 /** `/rules/:ruleId/test`: what a rule would do with one event that arrived. It sends nothing. */
 export function RuleTestPage() {
   const productId = useProductId()
+  const ruleList = useRuleList()
   const { ruleId } = useParams()
   const rules = useQuery(rulesQuery(productId))
   if (!rules.data) {
@@ -278,8 +279,8 @@ export function RuleTestPage() {
       <EmptyState
         title="No such rule"
         action={
-          <ButtonLink to={rulePath(productId)} variant="primary">
-            Go to Rules
+          <ButtonLink to={ruleList.path} variant="primary">
+            Go to {ruleList.name}
           </ButtonLink>
         }
       >

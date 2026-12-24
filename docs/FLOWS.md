@@ -1,26 +1,29 @@
 # Flows
 
-A flow takes one person through several steps after an event: wait, message, condition, end. **It is not finished.** With `flows` missing from the var `PREVIEW_FEATURES` (docs/DEPLOY.md) every route here answers `404`, no screen shows or links to a flow, and nothing runs. Rules (docs/RULES.md) work the same either way.
+A flow takes one person through several steps after an event: wait, message, condition, end. A rule (docs/RULES.md) sends a single message and stays a rule: the two are listed together, and live side by side on the same event.
+
+The var `PREVIEW_FEATURES` in `wrangler.jsonc` has `flows` in it. Taking it out is [the off switch](#the-off-switch): every route here answers `404`, no screen links to a flow, and nothing runs. Rules work the same either way.
 
 ## Where the code is
 
-| Part                                                             | File                                                                                      |
-| ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| What a flow is; `readDraft`, what a save refuses                 | `src/worker/flows/definition.ts`                                                          |
-| `checkFlow`, the full check                                      | `src/worker/flows/check.ts`                                                               |
-| `tryFlow`, the walk of Test                                      | `src/worker/flows/try.ts`                                                                 |
-| List, read, create, edit, check, test, publish, turn off, delete | `src/worker/services/flows.ts`                                                            |
-| `walk`, a person's way from one wait to the next                 | `src/worker/flows/walk.ts`                                                                |
-| `decideFlows`, what an event starts and ends                     | `src/worker/pipeline/flow-events.ts`                                                      |
-| `advanceRun`, `tickRuns`, runs going on                          | `src/worker/pipeline/flow-runs.ts`                                                        |
-| A flow's message before it is sent: `flowMessage`                | `src/worker/pipeline/dispatch.ts`                                                         |
-| "Send to me"                                                     | `src/worker/services/flow-send.ts`                                                        |
-| Routes                                                           | `src/worker/api/flows.ts`                                                                 |
-| The builder                                                      | `src/client/flows/`; its pages are `Flow.tsx` and `Flows.tsx` in `src/client/pages/`      |
-| The switch                                                       | `src/worker/preview.ts`                                                                   |
-| Limits                                                           | `src/worker/limits.ts`                                                                    |
-| `flows`, `flow_versions`, `flow_runs`, `flow_run_steps`          | `src/worker/db/schema.ts`, `migrations/0015_flows.sql`, `migrations/0016_flow_engine.sql` |
-| Tests                                                            | `test/flow-*.test.ts`, `test/e2e/flows.spec.ts`; helpers in `test/flows.ts`               |
+| Part                                                             | File                                                                                                                          |
+| ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| What a flow is; `readDraft`, what a save refuses                 | `src/worker/flows/definition.ts`                                                                                              |
+| `checkFlow`, the full check                                      | `src/worker/flows/check.ts`                                                                                                   |
+| `tryFlow`, the walk of Test                                      | `src/worker/flows/try.ts`                                                                                                     |
+| List, read, create, edit, check, test, publish, turn off, delete | `src/worker/services/flows.ts`                                                                                                |
+| `walk`, a person's way from one wait to the next                 | `src/worker/flows/walk.ts`                                                                                                    |
+| `decideFlows`, what an event starts and ends                     | `src/worker/pipeline/flow-events.ts`                                                                                          |
+| `advanceRun`, `tickRuns`, runs going on                          | `src/worker/pipeline/flow-runs.ts`                                                                                            |
+| A flow's message before it is sent: `flowMessage`                | `src/worker/pipeline/dispatch.ts`                                                                                             |
+| "Send to me"                                                     | `src/worker/services/flow-send.ts`                                                                                            |
+| Routes                                                           | `src/worker/api/flows.ts`                                                                                                     |
+| The builder                                                      | `src/client/flows/`; its pages are `Flow.tsx` and `Flows.tsx` in `src/client/pages/`                                          |
+| The switch                                                       | `src/worker/preview.ts`                                                                                                       |
+| The list of flows and rules, and its numbers                     | `src/client/pages/Rules.tsx`, `src/worker/services/counts.ts`                                                                 |
+| Limits                                                           | `src/worker/limits.ts`                                                                                                        |
+| `flows`, `flow_versions`, `flow_runs`, `flow_run_steps`          | `src/worker/db/schema.ts`, `migrations/0015_flows.sql`, `migrations/0016_flow_engine.sql`                                     |
+| Tests                                                            | `test/flow-*.test.ts`; `flows.spec.ts`, `flow-why.spec.ts` and `flows-off.spec.ts` in `test/e2e/`; helpers in `test/flows.ts` |
 
 ## The definition
 
@@ -104,18 +107,18 @@ Two messages with no wait between them, on any way through the flow, are a warni
 
 All under `/api/products/:id`, with the session cookie.
 
-| Route                          | What it does                                                                                                           |
-| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
-| `GET /flows`                   | Oldest first, without the drafts                                                                                       |
-| `POST /flows`                  | `{ name, draft? }`. Without a draft, an empty one                                                                      |
-| `GET /flows/:flowId`           | With the draft                                                                                                         |
-| `PATCH /flows/:flowId`         | `{ name?, draft?, revision? }`. The draft replaces the stored one whole. `409 changed` as for a rule (docs/CHANGES.md) |
-| `GET /flows/:flowId/check`     | The full check, `?templates=skip` without the providers. Stores nothing                                                |
-| `POST /flows/:flowId/test`     | `{ event_id }`: Test                                                                                                   |
-| `POST /flows/:flowId/send`     | `{ event_id, trait, to, revision? }`: "Send to me"                                                                     |
-| `POST /flows/:flowId/publish`  | `{ revision? }`: the draft goes live and the flow is on. Answers `{ flow, warnings }`                                  |
-| `POST /flows/:flowId/turn-off` | `{ people: "stop" \| "finish" }`, `stop` when left out                                                                 |
-| `DELETE /flows/:flowId`        | Sets `deleted_at` and stops everyone inside; `?revision=` as for a rule                                                |
+| Route                          | What it does                                                                                                                                                       |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `GET /flows`                   | Oldest first, without the drafts. `trigger_event`, `conditions`, `messages` and `channel_ids` are those of the live version, of the draft before the first publish |
+| `POST /flows`                  | `{ name, draft? }`. Without a draft, an empty one                                                                                                                  |
+| `GET /flows/:flowId`           | With the draft                                                                                                                                                     |
+| `PATCH /flows/:flowId`         | `{ name?, draft?, revision? }`. The draft replaces the stored one whole. `409 changed` as for a rule (docs/CHANGES.md)                                             |
+| `GET /flows/:flowId/check`     | The full check, `?templates=skip` without the providers. Stores nothing                                                                                            |
+| `POST /flows/:flowId/test`     | `{ event_id }`: Test                                                                                                                                               |
+| `POST /flows/:flowId/send`     | `{ event_id, trait, to, revision? }`: "Send to me"                                                                                                                 |
+| `POST /flows/:flowId/publish`  | `{ revision? }`: the draft goes live and the flow is on. Answers `{ flow, warnings }`                                                                              |
+| `POST /flows/:flowId/turn-off` | `{ people: "stop" \| "finish" }`, `stop` when left out                                                                                                             |
+| `DELETE /flows/:flowId`        | Sets `deleted_at` and stops everyone inside; `?revision=` as for a rule                                                                                            |
 
 ## Test
 
@@ -147,9 +150,24 @@ A flow is `finishing` until its runs **and their messages** are over; a message 
 
 `live_version` in an answer is the number of the last published version, `unpublished_changes` says whether the draft differs from it, and `people_inside` counts the active runs on every version.
 
+## The list
+
+`/products/:productId/flows` lists flows and rules together, oldest first. Each says its name, its state, what starts it, how many people are inside, how many messages went out in 7 days (a link to them on Messages) and who changed it last. What a flow says is what people go through now, not an edit that is not published. **New flow** makes a flow. A rule is marked "Rule", keeps its `⋯` menu and opens in its own editor; `/flows/new` links to a new one for a single message.
+
+The two numbers come from `GET /api/products/:id/rules/counts`, `{ counts: { "<rule or flow id>": { people_inside, sent_7_days } } }`, asked again every minute. One with nothing to count is left out. The people inside a rule are those whose message still has to go out. A message that was sent and that the provider then could not deliver is not a sent one.
+
+## On the other screens
+
+| Screen   | What it says of a flow                                                                                                                                                               |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Messages | A flow's message is listed with the flow's name, and the filter **Rule or flow** takes both. The open message says when the person entered, and its fix opens the step it comes from |
+| Events   | One line per flow that listens, with a link to each message it made for this event                                                                                                   |
+| A person | One timeline: entered, each wait that ended, each condition with yes or no, the messages, and how the person left (docs/EVENTS.md)                                                   |
+| Home     | Steps 3 to 5 and "Needs attention" (docs/HOME.md)                                                                                                                                    |
+
 ## The builder
 
-`/products/:productId/flows` lists the flows, `/flows/new` offers three starting points and a block for a coding agent, and `/flows/:flowId` is the builder: the steps from top to bottom, and the settings of the chosen one beside them. Under 1024 pixels the settings open over the steps.
+`/flows/new` offers three starting points and a block for a coding agent, and `/flows/:flowId` is the builder: the steps from top to bottom, and the settings of the chosen one beside them. Under 1024 pixels the settings open over the steps. `?step=<step id>` opens that step, and `?step=:test` opens Test: links from a message and from Home use it.
 
 - **The draft saves itself** (`autosave.ts`): 600 ms after the last change, and at the latest 1200 ms after the first. The header says "Saving…", "Saved" or "Not saved", with the reason below it. Saves, publish and turn off go one after the other, so a person never conflicts with their own save. After `409 changed` nothing is saved until the person chooses "Load theirs" or "Keep mine". Leaving the page saves first, and asks only when that fails.
 - **State**: Draft, On, "On, with unpublished changes", Finishing, Off. "Has a problem" stands beside it, and each problem of the check on its step. Turn on and Publish changes run the check first and open the first problem.
@@ -188,7 +206,9 @@ Exit events are looked for when they arrive, when a run goes on, and before a se
 
 ### The off switch
 
-Take `flows` out of `PREVIEW_FEATURES` and deploy: the consumer and the cron run no flow query, and flow messages are **held**. They are not sent, not skipped, and not counted in `/health`. Rules go on. Events that arrive meanwhile start no flow, also not later.
+Take `flows` out of `PREVIEW_FEATURES` in `wrangler.jsonc` and merge it, which deploys it (docs/DEPLOY.md): the consumer and the cron run no flow query, and flow messages are **held**. They are not sent, not skipped, and not counted in `/health`. Rules go on. Events that arrive meanwhile start no flow, also not later.
+
+On the screens the menu has **Rules** again and `/flows` leads there. What already happened stays readable: messages, events and timelines keep the flow's name, without a link to it. Home counts rules only.
 
 Switched on again, everything held goes on from where it stood. A step or message more than 24 hours late (`limits.flowLateMs`) ends as `held_too_long`, so nobody gets a stale one.
 

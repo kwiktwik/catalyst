@@ -10,6 +10,9 @@ import {
   type SuppressionSource,
 } from '../db/schema'
 import type { Bindings } from '../env'
+import type { FlowMoment } from '../explain'
+import type { Flow } from '../flows/definition'
+import { findStep } from '../flows/walk'
 import { isoTime } from '../http'
 import { limits } from '../limits'
 import { listSuppressions, suppress, unsuppress } from '../suppressions'
@@ -154,8 +157,18 @@ export async function listPeople(
   }
 }
 
+/** In the order of the alphabet: at the same moment the later one is above. */
+const timelineTypes = [
+  'event',
+  'flow_in',
+  'flow_step',
+  'message',
+  'run_over',
+  'unsubscribe',
+] as const
+
 type TimelineRow = {
-  type: 'event' | 'message' | 'unsubscribe'
+  type: (typeof timelineTypes)[number]
   at: number
   id: string
   source: SuppressionSource | null
@@ -169,13 +182,129 @@ type TimelineItem =
     }
   | { type: 'message'; at: string; delivery: DeliveryJson }
   | {
+      type: 'flow'
+      at: string
+      /** For a list's key. */
+      id: string
+      flow_id: string
+      flow_name: string | null
+      flow_deleted: boolean
+      moment: FlowMoment
+    }
+  | {
       type: 'unsubscribe'
       at: string
       medium: string
       source: SuppressionSource
     }
 
-/** One user's events, messages and unsubscribes together, newest first, 50 a page. */
+/** What the version of a flow says about a step somebody passed. `null`: the message says it, or the end of the run. */
+function momentOf(
+  flow: Flow,
+  stepId: string,
+  result: string,
+): FlowMoment | null {
+  const step = findStep(flow.steps, stepId)
+  if (step?.type === 'wait') return { what: 'waited', seconds: step.seconds }
+  return step?.type === 'condition'
+    ? { what: 'checked', conditions: step.all, held: result === 'yes' }
+    : null
+}
+
+/** The flow items of one page, by `<type>.<id>`. */
+async function flowItems(
+  env: Bindings,
+  productId: string,
+  rows: TimelineRow[],
+): Promise<Map<string, TimelineItem>> {
+  const idsOf = (...types: TimelineRow['type'][]) =>
+    JSON.stringify(
+      rows.filter((row) => types.includes(row.type)).map((row) => row.id),
+    )
+  if (idsOf('flow_in', 'flow_step', 'run_over') === '[]') return new Map()
+  type Of = {
+    flow_id: string
+    flow_name: string | null
+    deleted_at: number | null
+  }
+  const of = 'r.flow_id, f.name AS flow_name, f.deleted_at'
+  const [runs, steps, versions] = await env.DB.batch([
+    env.DB.prepare(
+      `SELECT r.id, r.exit_reason, ${of}
+       FROM json_each(?2) one JOIN flow_runs r ON r.id = one.value
+       LEFT JOIN flows f ON f.id = r.flow_id WHERE r.product_id = ?1`,
+    ).bind(productId, idsOf('flow_in', 'run_over')),
+    env.DB.prepare(
+      `SELECT one.value AS id, s.step_id, s.result, r.version_id, ${of}
+       FROM json_each(?2) one JOIN flow_run_steps s ON s.rowid = CAST(one.value AS INTEGER)
+       JOIN flow_runs r ON r.id = s.run_id
+       LEFT JOIN flows f ON f.id = r.flow_id WHERE s.product_id = ?1`,
+    ).bind(productId, idsOf('flow_step')),
+    env.DB.prepare(
+      `SELECT id, definition FROM flow_versions WHERE product_id = ?1 AND id IN (
+         SELECT r.version_id FROM json_each(?2) one
+         JOIN flow_run_steps s ON s.rowid = CAST(one.value AS INTEGER)
+         JOIN flow_runs r ON r.id = s.run_id)`,
+    ).bind(productId, idsOf('flow_step')),
+  ])
+  const runOf = new Map(
+    (
+      (runs?.results ?? []) as (Of & {
+        id: string
+        exit_reason: string | null
+      })[]
+    ).map((run) => [run.id, run]),
+  )
+  const stepOf = new Map(
+    (
+      (steps?.results ?? []) as (Of & {
+        id: string
+        step_id: string
+        result: string
+        version_id: string
+      })[]
+    ).map((step) => [step.id, step]),
+  )
+  const flowOf = new Map(
+    ((versions?.results ?? []) as { id: string; definition: string }[]).map(
+      // Written by `publishFlow` only.
+      (row) => [row.id, JSON.parse(row.definition) as Flow],
+    ),
+  )
+  const items = new Map<string, TimelineItem>()
+  const add = (row: TimelineRow, from: Of, moment: FlowMoment | null) => {
+    if (!moment) return
+    const id = `${row.type}.${row.id}`
+    items.set(id, {
+      type: 'flow',
+      at: isoTime(row.at),
+      id,
+      flow_id: from.flow_id,
+      flow_name: from.flow_name,
+      flow_deleted: from.flow_name === null || from.deleted_at !== null,
+      moment,
+    })
+  }
+  for (const row of rows) {
+    const run = runOf.get(row.id)
+    const step = stepOf.get(row.id)
+    if (row.type === 'flow_in' && run) add(row, run, { what: 'entered' })
+    if (row.type === 'run_over' && run) {
+      add(row, run, { what: 'left', reason: run.exit_reason })
+    }
+    if (row.type === 'flow_step' && step) {
+      const flow = flowOf.get(step.version_id)
+      add(row, step, flow ? momentOf(flow, step.step_id, step.result) : null)
+    }
+  }
+  return items
+}
+
+/**
+ * One user's events, messages, flow steps and unsubscribes together, newest
+ * first, 50 a page. A flow's message is a message here, not a step too, so a
+ * page can hold fewer.
+ */
 export async function readTimeline(
   env: Bindings,
   productId: string,
@@ -186,7 +315,10 @@ export async function readTimeline(
   const cursor =
     before == null
       ? null
-      : /^(\d{1,16})\.(event|message|unsubscribe)\.(.+)$/s.exec(before)
+      : new RegExp(
+          `^(\\d{1,16})\\.(${timelineTypes.join('|')})\\.(.+)$`,
+          's',
+        ).exec(before)
   if (before != null && cursor == null) throw invalidBefore()
   const perPage = limits.timelinePerPage
   const { results } = await env.DB.prepare(
@@ -196,6 +328,15 @@ export async function readTimeline(
        UNION ALL
        SELECT 'message', created_at, id, NULL
          FROM deliveries WHERE product_id = ?1 AND user_id = ?2
+       UNION ALL
+       -- Once for its start and once for its end. D1 takes at most five of these parts.
+       SELECT t.value, CASE t.value WHEN 'flow_in' THEN r.created_at ELSE r.updated_at END, r.id, NULL
+         FROM flow_runs r, json_each('["flow_in","run_over"]') t
+         WHERE r.product_id = ?1 AND r.user_id = ?2 AND (t.value = 'flow_in' OR r.status <> 'active')
+       UNION ALL
+       -- The steps of one move have one time, and were written in their order.
+       SELECT 'flow_step', created_at, printf('%016d', rowid), NULL
+         FROM flow_run_steps WHERE product_id = ?1 AND user_id = ?2
        UNION ALL
        SELECT 'unsubscribe', created_at, medium, source
          FROM suppressions WHERE product_id = ?1 AND user_id = ?2
@@ -217,7 +358,7 @@ export async function readTimeline(
   const page = results.slice(0, perPage)
   const idsOf = (type: TimelineRow['type']) =>
     page.filter((row) => row.type === type).map((row) => row.id)
-  const [eventRows, messageRows] = await Promise.all([
+  const [eventRows, messageRows, flowItemOf] = await Promise.all([
     getDb(env)
       .select()
       .from(events)
@@ -234,6 +375,7 @@ export async function readTimeline(
         inArray(deliveries.id, idsOf('message')),
       ),
     ),
+    flowItems(env, productId, page),
   ])
   const eventOf = new Map(eventRows.map((row) => [row.event_id, row]))
   const messageOf = new Map(
@@ -247,6 +389,8 @@ export async function readTimeline(
     if (row.type === 'message') {
       return delivery ? [{ type: 'message', at, delivery }] : []
     }
+    const inFlow = flowItemOf.get(`${row.type}.${row.id}`)
+    if (inFlow) return [inFlow]
     return row.source
       ? [{ type: 'unsubscribe', at, medium: row.id, source: row.source }]
       : []

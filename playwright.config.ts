@@ -8,15 +8,15 @@ const closedPort = 5174
 const closedURL = `http://127.0.0.1:${closedPort}`
 
 // A third, whose Worker also holds the fake channel kind and routes the specs'
-// local webhook receiver (channels, rules, conflict, messages, unsubscribe, settings, screens, why, home and approvals specs).
+// local webhook receiver (channels, rules, conflict, messages, unsubscribe, settings, screens, why, home, approvals and flow specs).
 const channelsPort = 5175
 const channelsURL = `http://127.0.0.1:${channelsPort}`
 const channelsState = '.wrangler/e2e-channels'
 
-// A fourth, like the third, with the preview feature `flows` on.
-const flowsPort = 5176
-const flowsURL = `http://127.0.0.1:${flowsPort}`
-const flowsState = '.wrangler/e2e-flows'
+// A fourth, like the third, with flows switched off.
+const flowsOffPort = 5176
+const flowsOffURL = `http://127.0.0.1:${flowsOffPort}`
+const flowsOffState = '.wrangler/e2e-flows-off'
 
 export default defineConfig({
   testDir: 'test/e2e',
@@ -48,6 +48,8 @@ export default defineConfig({
         'home.spec.ts',
         'approvals.spec.ts',
         'flows.spec.ts',
+        'flow-why.spec.ts',
+        'flows-off.spec.ts',
       ],
       use: { ...devices['Desktop Chrome'] },
     },
@@ -73,13 +75,15 @@ export default defineConfig({
         'why.spec.ts',
         'home.spec.ts',
         'approvals.spec.ts',
+        'flows.spec.ts',
+        'flow-why.spec.ts',
       ],
       use: { ...devices['Desktop Chrome'], baseURL: channelsURL },
     },
     {
-      name: 'flows',
-      testMatch: 'flows.spec.ts',
-      use: { ...devices['Desktop Chrome'], baseURL: flowsURL },
+      name: 'flows-off',
+      testMatch: 'flows-off.spec.ts',
+      use: { ...devices['Desktop Chrome'], baseURL: flowsOffURL },
     },
   ],
   webServer: [
@@ -103,8 +107,8 @@ export default defineConfig({
       timeout: 120_000,
     },
     {
-      command: `test -f .dev.vars || cp .dev.vars.example .dev.vars; grep -q '^LOGIN_PROVIDERS=' .dev.vars || echo 'LOGIN_PROVIDERS=dev' >> .dev.vars; pnpm exec wrangler d1 migrations apply catalyst --local --persist-to ${flowsState} && pnpm exec vite --config test/e2e/flows.vite.config.ts --host 127.0.0.1 --port ${flowsPort} --strictPort`,
-      url: `${flowsURL}/health`,
+      command: `test -f .dev.vars || cp .dev.vars.example .dev.vars; grep -q '^LOGIN_PROVIDERS=' .dev.vars || echo 'LOGIN_PROVIDERS=dev' >> .dev.vars; pnpm exec wrangler d1 migrations apply catalyst --local --persist-to ${flowsOffState} && pnpm exec vite --config test/e2e/flows-off.vite.config.ts --host 127.0.0.1 --port ${flowsOffPort} --strictPort`,
+      url: `${flowsOffURL}/health`,
       reuseExistingServer: process.env.CI !== 'true',
       timeout: 120_000,
     },

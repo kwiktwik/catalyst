@@ -7,6 +7,8 @@ import {
   deliveries,
   deliveryStatuses,
   events,
+  flowRuns,
+  flows,
   rules,
 } from '../db/schema'
 import type { Bindings } from '../env'
@@ -35,6 +37,8 @@ type Joined = {
   delivery: DeliveryRow
   ruleName: string | null
   ruleDeletedAt: number | null
+  flowName: string | null
+  flowDeletedAt: number | null
   channelName: string | null
   channelKind: string | null
   channelDeletedAt: number | null
@@ -43,12 +47,20 @@ type Joined = {
 export function deliveryJson(row: Joined) {
   const d = row.delivery
   const kind = row.channelKind ? getChannel(row.channelKind) : null
+  const [name, deletedAt] =
+    d.flowRunId === null
+      ? [row.ruleName, row.ruleDeletedAt]
+      : [row.flowName, row.flowDeletedAt]
   return {
     id: d.id,
+    /** What made it: the id of a rule, or of a flow, and then `flow_id` has it too. */
     rule_id: d.ruleId,
-    /** Also for a deleted rule. `null` only if the row is gone. */
-    rule_name: row.ruleName,
-    rule_deleted: row.ruleName === null || row.ruleDeletedAt !== null,
+    /** Also for a deleted rule or flow. `null` only if the row is gone. */
+    rule_name: name,
+    rule_deleted: name === null || deletedAt !== null,
+    /** `null` for a rule's message. */
+    flow_id: d.flowRunId === null ? null : d.ruleId,
+    flow_step_id: d.flowStepId,
     event_id: d.eventId,
     user_id: d.userId,
     channel_id: d.channelId,
@@ -75,28 +87,50 @@ export function deliveryJson(row: Joined) {
 export type DeliveryJson = ReturnType<typeof deliveryJson>
 
 export function joinedSelect(env: Bindings) {
-  return getDb(env)
-    .select({
-      delivery: deliveries,
-      ruleName: rules.name,
-      ruleDeletedAt: rules.deletedAt,
-      channelName: channels.name,
-      channelKind: channels.kind,
-      channelDeletedAt: channels.deletedAt,
-    })
-    .from(deliveries)
-    .leftJoin(rules, eq(rules.id, deliveries.ruleId))
-    .leftJoin(channels, eq(channels.id, deliveries.channelId))
+  return (
+    getDb(env)
+      .select({
+        delivery: deliveries,
+        ruleName: rules.name,
+        ruleDeletedAt: rules.deletedAt,
+        flowName: flows.name,
+        flowDeletedAt: flows.deletedAt,
+        channelName: channels.name,
+        channelKind: channels.kind,
+        channelDeletedAt: channels.deletedAt,
+      })
+      .from(deliveries)
+      .leftJoin(rules, eq(rules.id, deliveries.ruleId))
+      // A flow's message holds the flow's id there; the two never have the same.
+      .leftJoin(flows, eq(flows.id, deliveries.ruleId))
+      .leftJoin(channels, eq(channels.id, deliveries.channelId))
+  )
 }
 
 export const messageFilters = z.object({
   before: z.string().optional(),
   status: z.enum(deliveryStatuses).or(z.literal('')).optional(),
+  /** The id of a rule or of a flow. */
   rule_id: z.string().max(200).optional(),
   user_id: z.string().max(limits.userId.max).optional(),
   from: z.iso.datetime({ offset: true }).optional(),
   to: z.iso.datetime({ offset: true }).optional(),
 })
+
+/** Whether a rule or flow has this id. Also a deleted one: its messages are still there. */
+export async function sourceExists(
+  env: Bindings,
+  productId: string,
+  id: string,
+): Promise<boolean> {
+  const found = await env.DB.prepare(
+    `SELECT 1 FROM rules WHERE id = ?1 AND product_id = ?2
+     UNION ALL SELECT 1 FROM flows WHERE id = ?1 AND product_id = ?2 LIMIT 1`,
+  )
+    .bind(id, productId)
+    .first()
+  return found !== null
+}
 
 /** Newest first by `created_at` (then id), 50 a page. `from` is included and `to` is not. */
 export async function listMessages(
@@ -156,16 +190,21 @@ export async function readMessage(
     )
     .limit(1)
   if (!row) throw notFound('There is no delivery with this id.')
-  const [event] = await getDb(env)
-    .select({ name: events.name, receivedAt: events.receivedAt })
-    .from(events)
-    .where(
-      and(
-        eq(events.productId, productId),
-        eq(events.eventId, row.delivery.eventId),
-      ),
-    )
-    .limit(1)
+  const { eventId, flowRunId } = row.delivery
+  const [[event], [run]] = await Promise.all([
+    getDb(env)
+      .select({ name: events.name, receivedAt: events.receivedAt })
+      .from(events)
+      .where(and(eq(events.productId, productId), eq(events.eventId, eventId)))
+      .limit(1),
+    flowRunId === null
+      ? []
+      : getDb(env)
+          .select({ enteredAt: flowRuns.createdAt })
+          .from(flowRuns)
+          .where(eq(flowRuns.id, flowRunId))
+          .limit(1),
+  ])
   const delivery = deliveryJson(row)
   return {
     delivery,
@@ -174,6 +213,7 @@ export async function readMessage(
       event
         ? { name: event.name, received_at: isoTime(event.receivedAt) }
         : null,
+      run ? isoTime(run.enteredAt) : null,
     ),
   }
 }

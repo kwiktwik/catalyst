@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import type { Field } from '../../worker/channels/types'
+import { durationLabel, opLabels, plural } from '../../worker/flows/words'
 import { limits } from '../../worker/limits'
 import type { LastChange } from '../../worker/services/changes'
 import { api, unwrap } from '../api'
@@ -8,6 +9,8 @@ import { statusKey } from '../home/model'
 import { useConfirm, useToast } from '../ui'
 
 /** What the rule screens share: the shapes, how a form holds a rule, and the requests. */
+
+export { durationLabel, opLabels, plural }
 
 export type Kind = {
   kind: string
@@ -63,6 +66,7 @@ export type Rule = {
   channel: { name: string; kind: string } | null
   message: Record<string, unknown>
   enabled: boolean
+  created_at: string
   updated_at: string
   /** Sent back with an edit, so an edit made meanwhile is not lost. */
   revision: number
@@ -79,18 +83,6 @@ export type Row = {
   text: string
   type: ValueType
 }
-
-export const opLabels: { op: Op; label: string }[] = [
-  { op: 'eq', label: 'is' },
-  { op: 'neq', label: 'is not' },
-  { op: 'gt', label: 'is more than' },
-  { op: 'gte', label: 'is at least' },
-  { op: 'lt', label: 'is less than' },
-  { op: 'lte', label: 'is at most' },
-  { op: 'contains', label: 'contains' },
-  { op: 'exists', label: 'is set' },
-  { op: 'not_exists', label: 'is not set' },
-]
 
 export const numericOps: Op[] = ['gt', 'gte', 'lt', 'lte']
 export const valuelessOps: Op[] = ['exists', 'not_exists']
@@ -128,25 +120,6 @@ export function waitSecondsOf(amount: string, unit: WaitUnit): number | string {
   if (text === '') return 0
   const number = Number(text)
   return Number.isFinite(number) ? Math.round(number * unitSeconds[unit]) : text
-}
-
-export function plural(count: number, word: string): string {
-  return `${count} ${word}${count === 1 ? '' : 's'}`
-}
-
-/** "2 hours", "1 day 6 hours". */
-export function durationLabel(seconds: number): string {
-  const days = Math.floor(seconds / 86_400)
-  const hours = Math.floor((seconds % 86_400) / 3600)
-  const minutes = Math.floor((seconds % 3600) / 60)
-  const rest = seconds % 60
-  const parts = [
-    days ? plural(days, 'day') : '',
-    hours ? plural(hours, 'hour') : '',
-    minutes ? plural(minutes, 'minute') : '',
-    rest ? plural(rest, 'second') : '',
-  ].filter(Boolean)
-  return parts.join(' ')
 }
 
 /** "at once", "after 2 hours". */
@@ -212,6 +185,19 @@ export function conditionSummary(count: number): string {
 
 export function rulesKey(productId: string) {
   return ['rules', productId] as const
+}
+
+/** Per rule and flow: who is inside, and what went out in 7 days. */
+export function countsQuery(productId: string) {
+  return {
+    queryKey: ['source-counts', productId] as const,
+    queryFn: () =>
+      unwrap(
+        api.products[':id'].rules.counts.$get({ param: { id: productId } }),
+      ),
+    refetchInterval: 60_000,
+    refetchIntervalInBackground: false,
+  }
 }
 
 export function rulesQuery(productId: string) {

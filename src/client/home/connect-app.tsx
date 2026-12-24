@@ -36,8 +36,8 @@ function SampleEvent({ productId }: { productId: string }) {
     <div className="space-y-3">
       <h3 className="font-semibold">No code at hand?</h3>
       <p className="text-muted">
-        Send a sample event to try the next steps. It starts no rule, and this
-        step still waits for an event from your app.
+        Send a sample event to try the next steps. It starts no rule and no
+        flow, and this step still waits for an event from your app.
       </p>
       <Button
         variant="quiet"
@@ -65,7 +65,7 @@ export function ConnectApp({
 }: {
   productId: string
   setup: SetupPrompt
-  /** A sample event may be sent: no rule is on. */
+  /** A sample event may be sent: no rule and no flow is on. */
   sample: boolean
 }) {
   const { freshKey, autoCopied, prompt, curl, atKeyLimit, create, agent } =
