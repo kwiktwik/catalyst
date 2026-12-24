@@ -6,6 +6,7 @@ import { products } from '../db/schema'
 import { type AppEnv, isoTime, jsonBody } from '../http'
 import { limits, retention } from '../limits'
 import { readLastPrune } from '../pipeline/prune'
+import { previewsOn } from '../preview'
 import { recordChange } from '../services/changes'
 import {
   createWriteKey,
@@ -80,7 +81,7 @@ export const productRoutes = new Hono<AppEnv>()
       .from(products)
       .where(eq(products.id, c.var.productId))
     if (!row) return productNotFound(c)
-    return c.json({ product: productJson(row) })
+    return c.json({ product: productJson(row), preview: previewsOn(c.env) })
   })
   .patch('/:id', ownProduct, jsonBody(productBody), async (c) => {
     const { name } = c.req.valid('json')

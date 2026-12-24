@@ -1,7 +1,9 @@
 import { Hono } from 'hono'
+import { z } from 'zod'
 import { type AppEnv, jsonBody } from '../http'
 import { onlyPreview } from '../preview'
 import { revisionQuery } from '../services/changes'
+import { flowSendBody, sendFlowMessages } from '../services/flow-send'
 import {
   checkFlowDraft,
   createFlow,
@@ -20,6 +22,11 @@ import {
 } from '../services/flows'
 import { actorOf, ownProduct } from './own-product'
 import { filters } from './query'
+
+const checkQuery = z.object({
+  /** `skip`: do not ask the providers for their templates. */
+  templates: z.literal('skip').optional(),
+})
 
 /** `/api/products/:id/flows…`, while the preview feature `flows` is on. */
 export const flowRoutes = new Hono<AppEnv>()
@@ -59,8 +66,12 @@ export const flowRoutes = new Hono<AppEnv>()
       ),
     }),
   )
-  .get('/flows/:flowId/check', ownProduct, async (c) =>
-    c.json(await checkFlowDraft(c.env, c.var.productId, c.req.param('flowId'))),
+  .get('/flows/:flowId/check', ownProduct, filters(checkQuery), async (c) =>
+    c.json(
+      await checkFlowDraft(c.env, c.var.productId, c.req.param('flowId'), {
+        templates: c.req.valid('query').templates !== 'skip',
+      }),
+    ),
   )
   .post('/flows/:flowId/test', ownProduct, jsonBody(flowTestBody), async (c) =>
     c.json(
@@ -69,6 +80,17 @@ export const flowRoutes = new Hono<AppEnv>()
         c.var.productId,
         c.req.param('flowId'),
         c.req.valid('json').event_id,
+      ),
+    ),
+  )
+  /** "Send to me": the messages Test showed, to one typed address. */
+  .post('/flows/:flowId/send', ownProduct, jsonBody(flowSendBody), async (c) =>
+    c.json(
+      await sendFlowMessages(
+        c.env,
+        c.var.productId,
+        c.req.param('flowId'),
+        c.req.valid('json'),
       ),
     ),
   )
