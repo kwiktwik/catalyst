@@ -151,8 +151,8 @@ export function messageTask(message: {
 }): AgentTask {
   const id = quoted(message.id)
   return {
-    task: `Find out why the Catalyst message ${id} is "${message.status}". Call explain with {"id": ${id}}. Tell me why, and what to change. If the fix is in this app's code, such as a trait or a property it does not send, make that change. If it is in Catalyst, give me the link from the answer.`,
-    check: `explain with {"id": ${id}} returns "kind": "message" and its "why". This message is not sent again: after a change, the rule's next message in list_messages is "sent".`,
+    task: `Find out why the Catalyst message ${id} is "${message.status}". Call explain with {"id": ${id}}. Tell me why, and what to change. First look in this app's code: if it does not send something the message needs, such as a trait or a property, make that change. If the change belongs in Catalyst, give me the link from the answer.`,
+    check: `explain with {"id": ${id}} returns "kind": "message" and its "why". This message is not sent again. If you changed code, stop there and tell me to deploy it. After the next real event, list_messages with the rule_id from explain shows a "sent" message.`,
   }
 }
 
