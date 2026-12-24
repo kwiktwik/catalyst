@@ -151,12 +151,20 @@ function ChannelForm({
   const [base, setBase] = useState(channel?.revision ?? 0)
   const [dirty, setDirty] = useState(false)
   const save = useMutation({
-    mutationFn: (body: { name: string; config: Record<string, unknown> }) =>
+    // `revision` comes with the call, so "Keep mine" cannot send an older one.
+    mutationFn: ({
+      revision,
+      ...body
+    }: {
+      name: string
+      config: Record<string, unknown>
+      revision: number
+    }) =>
       channel
         ? unwrap(
             api.products[':id'].channels[':channelId'].$patch({
               param: { id: productId, channelId: channel.id },
-              json: { ...body, revision: base },
+              json: { ...body, revision },
             }),
           )
         : unwrap(
@@ -200,6 +208,7 @@ function ChannelForm({
           save.mutate({
             name: formValue(form, 'name'),
             config: readFields(form, 'config', kind.configFields),
+            revision: base,
           })
         }}
       >

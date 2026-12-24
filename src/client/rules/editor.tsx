@@ -145,12 +145,13 @@ export function RuleEditor({
   const preview = usePreview(productId, eventName, channelId, message)
 
   const save = useMutation({
-    mutationFn: (sent: Body) =>
+    // `revision` comes with the call, so "Keep mine" cannot send an older one.
+    mutationFn: ({ sent, revision }: { sent: Body; revision: number }) =>
       rule
         ? unwrap(
             api.products[':id'].rules[':ruleId'].$patch({
               param: { id: productId, ruleId: rule.id },
-              json: { ...sent, revision: base },
+              json: { ...sent, revision },
             }),
           )
         : unwrap(
@@ -159,7 +160,7 @@ export function RuleEditor({
               json: { ...sent, enabled: false },
             }),
           ),
-    onSuccess: async (data, sent) => {
+    onSuccess: async (data, { sent }) => {
       keepRule(data.rule)
       // What was typed while it was saving is still unsaved.
       flushSync(() => {
@@ -250,7 +251,9 @@ export function RuleEditor({
               )
             : null
           setProblem(found)
-          if (!found) save.mutate({ ...body, message: whole })
+          if (!found) {
+            save.mutate({ sent: { ...body, message: whole }, revision: base })
+          }
         }}
       >
         {/* A new rule's page is replaced once it is saved, so nothing may be typed meanwhile. */}
