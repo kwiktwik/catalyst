@@ -6,6 +6,7 @@ import {
 } from '../channels'
 import { decryptString } from '../crypto'
 import type { Bindings } from '../env'
+import { failures, type ReasonCode } from '../explain'
 import { limits } from '../limits'
 import { isSuppressed } from '../suppressions'
 import type { TemplateValues } from '../template'
@@ -21,14 +22,16 @@ import { cappedJson, renderMessage } from './message'
  * it is due.
  */
 
-/** The skip reasons this stage writes. The Messages screen has a sentence for each (docs/RULES.md). */
-export type SkipReason =
+/** The skip reasons. `explain.ts` has a sentence and a fix for each. */
+export type SkipReason = Extract<
+  ReasonCode,
   | 'rule_off'
   | 'channel_removed'
   | 'unless_event_happened'
   | 'no_address'
   | 'unsubscribed'
   | 'missing_variable'
+>
 
 type DeliveryRow = {
   id: string
@@ -167,12 +170,6 @@ async function fail(
     .run()
 }
 
-const configUnreadable =
-  "This channel's saved credentials can no longer be read: ENCRYPTION_KEY changed. Reconnect it and enter every field again, secrets included."
-
-const noUnsubscribeUrl =
-  'No unsubscribe link could be made, so nothing was sent: the var PUBLIC_URL is not the address of this app.'
-
 /** The adapter's sentence, with its detail when it gave one: what `last_error` keeps between attempts. */
 function errorText(result: Extract<SendResult, { ok: false }>): string {
   return result.detail ? `${result.reason} (${result.detail})` : result.reason
@@ -282,12 +279,7 @@ export async function dispatch(
       .first<{ id: string; name: string }>(),
   ])
   if (!event || !product) {
-    return fail(
-      writer,
-      'The event or product behind this delivery no longer exists.',
-      null,
-      channel.id,
-    )
+    return fail(writer, failures.sourceGone.sentence, null, channel.id)
   }
 
   // "Unless": read now from `events`, so the order the two events arrived in does not matter.
@@ -331,7 +323,7 @@ export async function dispatch(
     }
     unsubscribeUrl = await unsubscribeUrlFor(env, recipient)
     if (unsubscribeUrl === null) {
-      return fail(writer, noUnsubscribeUrl, null, channel.id)
+      return fail(writer, failures.noUnsubscribeUrl.sentence, null, channel.id)
     }
   }
 
@@ -352,7 +344,7 @@ export async function dispatch(
   } catch (error) {
     return fail(
       writer,
-      "The rule's message has a template that does not parse. Edit the rule and save it again.",
+      failures.templateBroken.sentence,
       error instanceof Error ? error.message : null,
       channel.id,
     )
@@ -370,12 +362,13 @@ export async function dispatch(
       await decryptString(env.ENCRYPTION_KEY, channel.config_enc, channel.id),
     )
   } catch {
+    const { sentence } = failures.configUnreadable
     await env.DB.prepare(
       `UPDATE channels SET status = 'error', status_reason = ?2, updated_at = ?3 WHERE id = ?1 AND deleted_at IS NULL`,
     )
-      .bind(channel.id, configUnreadable, now)
+      .bind(channel.id, sentence, now)
       .run()
-    return fail(writer, configUnreadable, null, channel.id)
+    return fail(writer, sentence, null, channel.id)
   }
 
   // Stored before the call, so a crash mid-send still shows what was being sent.

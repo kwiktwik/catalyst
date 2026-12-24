@@ -108,6 +108,8 @@ export const events = sqliteTable(
     receivedAt: integer('received_at', { mode: 'number' }).notNull(),
     /** JSON object. */
     properties: text('properties').notNull(),
+    /** JSON array: what the event did, per rule (`pipeline/outcomes.ts`). `null`: not recorded. */
+    outcomes: text('outcomes'),
   },
   (table) => [
     primaryKey({ columns: [table.productId, table.eventId] }),
@@ -147,7 +149,15 @@ export const profiles = sqliteTable(
     createdAt: integer('created_at', { mode: 'number' }).notNull(),
     updatedAt: integer('updated_at', { mode: 'number' }).notNull(),
   },
-  (table) => [primaryKey({ columns: [table.productId, table.userId] })],
+  (table) => [
+    primaryKey({ columns: [table.productId, table.userId] }),
+    // The People screen, last updated first.
+    index('profiles_product_updated').on(
+      table.productId,
+      table.updatedAt,
+      table.userId,
+    ),
+  ],
 )
 
 export const channels = sqliteTable(

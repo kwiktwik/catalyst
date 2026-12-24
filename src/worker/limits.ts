@@ -44,8 +44,14 @@ export const limits = {
   sendAttempts: 6,
   /** `deliveries.rendered`, the message as sent. */
   renderedBytes: 4 * 1024,
+  /** `events.outcomes`, what an event did, and one value in it. */
+  outcomesBytes: 4 * 1024,
+  outcomeValueChars: 100,
   /** One page of the Messages screen. */
   deliveriesPerPage: 50,
+  /** One page of the People screen, and of one person's timeline. */
+  peoplePerPage: 50,
+  timelinePerPage: 50,
   leaseQueuedMs: 10 * 60_000,
   leaseSendingMs: 2 * 60_000,
   dueRowsPerTick: 1000,

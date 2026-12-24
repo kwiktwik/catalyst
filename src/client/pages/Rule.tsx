@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useNavigate, useParams } from 'react-router'
+import { useNavigate, useParams, useSearchParams } from 'react-router'
 import { RuleEditor } from '../rules/editor'
 import {
   type Channel,
@@ -21,10 +21,11 @@ import {
 } from '../ui'
 import { useProductId } from './Product'
 
-/** `/rules/new` and, with a rule's id, `/rules/:ruleId`. */
+/** `/rules/new` (`?event=` fills in the event) and, with a rule's id, `/rules/:ruleId`. */
 export function RulePage() {
   const productId = useProductId()
   const { ruleId } = useParams()
+  const [params] = useSearchParams()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const list = useQuery(rulesQuery(productId))
@@ -94,6 +95,7 @@ export function RulePage() {
         key={ruleId ?? 'new'}
         productId={productId}
         rule={rule}
+        startEvent={params.get('event') ?? ''}
         channels={channels}
         kinds={kindList}
         seenEvents={eventNames.data?.event_names ?? []}

@@ -21,11 +21,11 @@ All under `/products/:productId`. The menu has only screens that exist.
 | -------- | -------------------------------------------------------------------------------- |
 | Home     | `/home`                                                                          |
 | Rules    | `/rules`, `/rules/new`, `/rules/:ruleId`                                         |
-| Messages | `/messages`                                                                      |
+| Messages | `/messages`, `/messages/:deliveryId` (the list with that message open)           |
+| People   | `/people`, `/people/:userId`                                                     |
 | Events   | `/events`                                                                        |
 | Channels | `/channels`, `/channels/new`, `/channels/new/:kind`, `/channels/:channelId/edit` |
 | Settings | `/settings`, `/settings/keys`                                                    |
-| (none)   | `/people/:userId`, from a user id in Events or Messages                          |
 
 Old addresses go to the new ones and keep their query, so saved links work: `/setup` to `/home`, `/activity` to `/messages`, `/keys` to `/settings/keys`, `/users/:userId` to `/people/:userId`. When you move a screen, add its old address there and to the redirect test.
 
@@ -43,6 +43,7 @@ Old addresses go to the new ones and keep their query, so saved links work: `/se
 | ------------------------------------------------------- | ---------------------------------------------------------------------------------- |
 | `PageHeader`                                            | The title, one line about the screen, and its actions                              |
 | `Table`                                                 | A list. A `wideOnly` column is left out on a phone; the drawer still shows it      |
+| `SearchField`                                           | A text filter that applies by itself, a moment after the typing stops              |
 | `RowMenu`                                               | A row shows one action; the rest are behind its `⋯`                                |
 | `Drawer`, `Details`                                     | The details of a row: from the right, the whole screen on a phone                  |
 | `useConfirm`                                            | A question before something that cannot be undone. Never `window.confirm`          |
@@ -58,7 +59,7 @@ An editor renders `<UnsavedGuard dirty={…} />` (`src/client/unsaved.tsx`). Whi
 
 ## Lists that update by themselves
 
-Spread `live` (`src/client/api.ts`) into a query to ask again every 5 seconds while the tab is visible. Events and Messages do. Keep the open row's data in state, not only its id: an update can push the row off the list, and its drawer must stay.
+Spread `live` (`src/client/api.ts`) into a query to ask again every 5 seconds while the tab is visible. Events and Messages do. Keep the open row's data in state, not only its id, or read the open one by itself as a message's drawer does: an update can push the row off the list, and its drawer must stay.
 
 ## Checks
 

@@ -7,14 +7,17 @@ import {
   type Field,
   getChannel,
   listChannels,
+  messagesName,
   type SendResult,
   type TemplateListProblem,
 } from '../channels'
 import { callbackToken, decryptString, encryptString } from '../crypto'
 import { getDb } from '../db/client'
 import { channels, products } from '../db/schema'
+import { failures } from '../explain'
 import { type AppEnv, apiError, isoTime, jsonBody } from '../http'
 import { limits } from '../limits'
+import { unsubscribedAt } from '../suppressions'
 import { unsubscribeUrlFor } from '../unsubscribe/token'
 import { ownProduct } from './own-product'
 
@@ -233,8 +236,7 @@ function kindUnavailable(c: Context<AppEnv>) {
 }
 
 /** The stored config no longer opens: `ENCRYPTION_KEY` changed or was lost. Only typing every field again helps. */
-const configUnreadableMessage =
-  "This channel's saved credentials can no longer be read: ENCRYPTION_KEY changed. Reconnect it and enter every field again, secrets included."
+const configUnreadableMessage = failures.configUnreadable.sentence
 
 export const configUnreadableProblem: TemplateListProblem = {
   title: "This channel's saved credentials can no longer be read.",
@@ -526,7 +528,7 @@ export const channelRoutes = new Hono<AppEnv>()
   })
   /**
    * Calls the adapter's `send` once with a sample event and user, and records
-   * no delivery. `channelBroken` sets the channel to `error`; a success sets it to `ok`.
+   * no delivery. An address of a person who unsubscribed is refused. `channelBroken` sets the channel to `error`; a success sets it to `ok`.
    */
   .post(
     '/channels/:channelId/test',
@@ -547,6 +549,18 @@ export const channelRoutes = new Hono<AppEnv>()
           400,
           'invalid_to',
           `Enter the ${adapter.recipientTrait} to send the test to.`,
+        )
+      }
+      // Read before every send, a test included.
+      const unsubscribed = to
+        ? await unsubscribedAt(c.env, c.var.productId, adapter, to)
+        : null
+      if (unsubscribed !== null) {
+        return apiError(
+          c,
+          409,
+          'unsubscribed',
+          `Not sent: this ${adapter.recipientTrait} belongs to ${unsubscribed}, who unsubscribed from ${messagesName(adapter.medium)}. Use another one.`,
         )
       }
       const [product] = await getDb(c.env)

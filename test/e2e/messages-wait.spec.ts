@@ -89,6 +89,11 @@ function sentenceOf(row: Locator): Locator {
   return row.locator('td:nth-child(4) > p')
 }
 
+/** What happened to the open message, one line a step. */
+function steps(page: Page): Locator {
+  return page.getByRole('list', { name: 'What happened' }).getByRole('listitem')
+}
+
 function detail(page: Page, label: string): Locator {
   return page
     .locator('dl dt', { hasText: new RegExp(`^${label}$`) })
@@ -129,7 +134,7 @@ test('T2: a delivery waiting on a 1 hour rule reads "Scheduled for <time>" on Me
   await expect(statusOf(row)).toHaveText('Scheduled')
   await expect(sentenceOf(row)).toHaveText(`Scheduled for ${at}.`)
   await row.locator('td:nth-child(1)').click()
-  await expect(detail(page, 'Due')).toHaveText(at)
+  await expect(steps(page).last()).toHaveText(`${at}Due to send`)
   expect(receiver.arrived.length).toBe(before)
 })
 
@@ -163,7 +168,7 @@ test('T5: a retrying delivery shows the next time, "attempt 2 of 6" and the erro
   await expect(sentence).toContainText('attempt 2 of 6')
   await expect(sentence).toContainText('503')
   await row.locator('td:nth-child(1)').click()
-  await expect(detail(page, 'Due')).toHaveText(at)
+  await expect(steps(page).last()).toHaveText(`${at}Attempt 2 is due`)
   await expect(detail(page, 'Attempts')).toHaveText('1')
   receiver.answer = 200
 })

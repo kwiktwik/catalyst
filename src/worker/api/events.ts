@@ -5,9 +5,11 @@ import { validator } from 'hono/validator'
 import { z } from 'zod'
 import { listMediums } from '../channels'
 import { getDb } from '../db/client'
-import { eventNames, events, profiles } from '../db/schema'
+import { type DeliveryStatus, eventNames, events, profiles } from '../db/schema'
+import type { Bindings } from '../env'
 import { type AppEnv, apiError, isoTime } from '../http'
 import { limits } from '../limits'
+import { type Outcome, readOutcomes } from '../pipeline/outcomes'
 import { listSuppressions, suppress, unsuppress } from '../suppressions'
 import { deleteUser } from '../user-data'
 import { ownProduct } from './own-product'
@@ -21,7 +23,17 @@ function parseObject(raw: string): Record<string, unknown> {
     : {}
 }
 
-function eventJson(row: EventRow) {
+type Listener = {
+  rule_id: string
+  /** Also for a deleted rule. `null` only if the row is gone. */
+  rule_name: string | null
+  /** The message it made, `null` when there is none (any more). */
+  delivery: { id: string; status: DeliveryStatus } | null
+}
+
+type OutcomeJson<T = Outcome> = T extends { rule_id: string } ? T & Listener : T
+
+function eventJson(row: EventRow, outcomes: OutcomeJson[] | null) {
   return {
     event_id: row.eventId,
     name: row.name,
@@ -29,7 +41,79 @@ function eventJson(row: EventRow) {
     occurred_at: isoTime(row.occurredAt),
     received_at: isoTime(row.receivedAt),
     properties: parseObject(row.properties),
+    /** What the event did, per rule. `null`: not recorded. Empty: no rule listened. */
+    outcomes,
   }
+}
+
+/** Events with what each did: the rules' names and the messages they made. */
+export async function eventsJson(
+  env: Bindings,
+  productId: string,
+  rows: EventRow[],
+) {
+  const read = rows.map((row) => ({
+    row,
+    outcomes: readOutcomes(row.outcomes),
+  }))
+  const ruleIds = new Set<string>()
+  const matchedEvents: string[] = []
+  for (const { row, outcomes } of read) {
+    for (const item of outcomes ?? []) {
+      if ('rule_id' in item) ruleIds.add(item.rule_id)
+    }
+    if (outcomes?.some((item) => item.result === 'matched')) {
+      matchedEvents.push(row.eventId)
+    }
+  }
+  const [names, made] = await Promise.all([
+    ruleIds.size === 0
+      ? []
+      : env.DB.prepare(
+          `SELECT id, name FROM rules
+           WHERE product_id = ?1 AND id IN (SELECT value FROM json_each(?2))`,
+        )
+          .bind(productId, JSON.stringify([...ruleIds]))
+          .all<{ id: string; name: string }>()
+          .then((answer) => answer.results),
+    matchedEvents.length === 0
+      ? []
+      : env.DB.prepare(
+          `SELECT id, rule_id, event_id, status FROM deliveries
+           WHERE product_id = ?1 AND event_id IN (SELECT value FROM json_each(?2))`,
+        )
+          .bind(productId, JSON.stringify(matchedEvents))
+          .all<{
+            id: string
+            rule_id: string
+            event_id: string
+            status: DeliveryStatus
+          }>()
+          .then((answer) => answer.results),
+  ])
+  const nameOf = new Map(names.map((rule) => [rule.id, rule.name]))
+  const key = (ruleId: string, eventId: string) => `${ruleId}\n${eventId}`
+  const messageOf = new Map(
+    made.map(({ id, status, rule_id, event_id }) => [
+      key(rule_id, event_id),
+      { id, status },
+    ]),
+  )
+  return read.map(({ row, outcomes }) =>
+    eventJson(
+      row,
+      outcomes?.map(
+        (item): OutcomeJson =>
+          'rule_id' in item
+            ? {
+                ...item,
+                rule_name: nameOf.get(item.rule_id) ?? null,
+                delivery: messageOf.get(key(item.rule_id, row.eventId)) ?? null,
+              }
+            : item,
+      ) ?? null,
+    ),
+  )
 }
 
 /**
@@ -112,7 +196,7 @@ export const eventRoutes = new Hono<AppEnv>()
       const page = rows.slice(0, eventsPerPage)
       const last = page.at(-1)
       return c.json({
-        events: page.map(eventJson),
+        events: await eventsJson(c.env, c.var.productId, page),
         next_before:
           rows.length > eventsPerPage && last ? encodeCursor(last) : null,
       })
@@ -167,7 +251,7 @@ export const eventRoutes = new Hono<AppEnv>()
             updated_at: isoTime(profile.updatedAt),
           }
         : null,
-      events: rows.map(eventJson),
+      events: await eventsJson(c.env, c.var.productId, rows),
       /** The mediums a person has an address on: one switch each. */
       mediums: listMediums({ perUser: true }),
       unsubscribed: unsubscribed.map((row) => ({

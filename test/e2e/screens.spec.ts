@@ -173,6 +173,7 @@ for (const { name: size, width, height } of sizes) {
         ['rules/new', 'Connect a channel first'],
         ['rules/none', 'No such rule'],
         ['messages', 'No messages yet'],
+        ['people', 'No people yet'],
         ['events', 'No events yet'],
         ['channels', 'No channels yet'],
         ['settings/keys', 'No write keys yet'],
@@ -235,6 +236,9 @@ for (const { name: size, width, height } of sizes) {
       await expect(page.locator('tbody tr')).toHaveCount(2)
       await check(page, 'messages', size)
       await page.getByRole('button', { name: longUser }).click()
+      await expect(
+        page.getByRole('list', { name: 'What happened' }),
+      ).toBeVisible()
       await check(page, 'messages drawer', size)
       await open('messages?status=failed')
       await expect(
@@ -246,10 +250,22 @@ for (const { name: size, width, height } of sizes) {
       await expect(page.locator('tbody tr')).toHaveCount(2)
       await check(page, 'events', size)
       await page.getByRole('button', { name: 'signed_up' }).click()
+      await expect(
+        page.getByRole('link', { name: 'Message: skipped' }),
+      ).toBeVisible()
       await check(page, 'events drawer', size)
 
+      await open('people')
+      await expect(page.locator('tbody tr')).toHaveCount(2)
+      await check(page, 'people', size)
+      await open('people?search=nobody')
+      await expect(
+        page.getByRole('button', { name: 'Clear filters' }),
+      ).toBeVisible()
+      await check(page, 'people filtered to nothing', size)
+
       await open(`people/${longUser}`)
-      await expect(page.locator('tbody tr')).toHaveCount(1)
+      await expect(page.locator('tbody tr')).toHaveCount(2)
       await check(page, 'person', size)
       // The headings of its narrow table used to print over each other.
       const heads = await page.locator('thead th').evaluateAll((cells) =>

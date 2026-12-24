@@ -1,5 +1,6 @@
 import { and, asc, eq, inArray } from 'drizzle-orm'
-import { listMediums } from './channels'
+import { addressSpelling, usersWithAddress } from './addresses'
+import { type ChannelAdapter, listMediums } from './channels'
 import { getDb } from './db/client'
 import { type SuppressionSource, suppressions } from './db/schema'
 import type { Bindings } from './env'
@@ -29,6 +30,38 @@ export async function isSuppressed(
     .where(rowOf(recipient))
     .limit(1)
   return row !== undefined
+}
+
+/**
+ * A person of this product who has this address and unsubscribed from the
+ * adapter's medium, or `null`. For a send that starts from an address, not
+ * from a user. People Catalyst reached at the address under the provider's
+ * spelling count too.
+ */
+export async function unsubscribedAt(
+  env: Bindings,
+  productId: string,
+  adapter: ChannelAdapter,
+  address: string,
+): Promise<string | null> {
+  const users = await usersWithAddress(env, productId, adapter, address)
+  const row = await env.DB.prepare(
+    `SELECT user_id FROM suppressions
+     WHERE product_id = ?1 AND medium = ?2 AND user_id IN (
+       SELECT value FROM json_each(?3)
+       UNION
+       SELECT user_id FROM deliveries WHERE product_id = ?1 AND provider_address = ?4
+     )
+     ORDER BY user_id LIMIT 1`,
+  )
+    .bind(
+      productId,
+      adapter.medium,
+      JSON.stringify(users),
+      addressSpelling(adapter, address),
+    )
+    .first<{ user_id: string }>()
+  return row?.user_id ?? null
 }
 
 /** Repeating it keeps the first row, so the person's page shows when the person first unsubscribed and how. */

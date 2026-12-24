@@ -73,7 +73,7 @@ const seeds: Seed[] = [
     status: 'sent',
     label: 'Sent',
     reason: null,
-    sentence: 'The provider accepted the message.',
+    sentence: 'Accepted by the provider, no delivery report',
     toAddress: '+919800000004',
     providerId: 'pm_seed_4',
     text: 'Seeded hello',
@@ -224,7 +224,6 @@ async function filter(page: Page, status: string, rule: string) {
   // Each label wraps its select, so its name also holds the options' text.
   await page.locator('select[name="status"]').selectOption({ label: status })
   await page.locator('select[name="rule_id"]').selectOption({ label: rule })
-  await page.getByRole('button', { name: 'Filter' }).click()
 }
 
 test('T9: Messages lists deliveries newest first with a sentence for each status and reason, filters them, and opens a row', async ({
@@ -320,13 +319,13 @@ test('T9: Messages lists deliveries newest first with a sentence for each status
   for (const seed of seeds) {
     const row = rowOf(page, seed.user)
     await expect(statusOf(row)).toHaveText(seed.label)
-    await expect(row.locator('td:nth-child(2)')).toHaveText(
+    await expect(row.locator('td:nth-child(3)')).toHaveText(
       seed.rule === 'welcome' ? 'Welcome' : 'Cart',
     )
     await expect(sentenceOf(row)).toHaveText(seed.sentence)
   }
   await expect(sentenceOf(rowOf(page, 'u_real'))).toHaveText(
-    'The provider accepted the message.',
+    'Accepted by the provider, no delivery report',
   )
 
   // The status filter narrows the list.
