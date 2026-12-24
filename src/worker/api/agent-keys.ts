@@ -7,7 +7,8 @@ import { getDb } from '../db/client'
 import { agentKeys } from '../db/schema'
 import { type AppEnv, apiError, isoTime, jsonBody } from '../http'
 import { limits } from '../limits'
-import { ownProduct } from './own-product'
+import { recordChange } from '../services/changes'
+import { actorOf, ownProduct } from './own-product'
 
 const keyBody = z.object({
   name: z
@@ -49,6 +50,8 @@ export const agentKeyRoutes = new Hono<AppEnv>()
   .post('/agent-keys', ownProduct, jsonBody(keyBody), async (c) => {
     const secret = newAgentKey()
     const { name, access } = c.req.valid('json')
+    const now = Date.now()
+    const db = getDb(c.env)
     const row: AgentKeyRow = {
       id: `agk_${crypto.randomUUID()}`,
       productId: c.var.productId,
@@ -56,20 +59,30 @@ export const agentKeyRoutes = new Hono<AppEnv>()
       keyHash: await sha256Hex(secret),
       last4: secret.slice(-4),
       access,
-      createdAt: Date.now(),
+      createdAt: now,
       lastUsedAt: null,
       revokedAt: null,
     }
-    // One statement, so two creates at once cannot pass the limit together.
-    const result = await getDb(c.env).run(sql`
-      INSERT INTO agent_keys (id, product_id, name, key_hash, last4, access, created_at)
-      SELECT ${row.id}, ${row.productId}, ${row.name}, ${row.keyHash}, ${row.last4}, ${row.access}, ${row.createdAt}
-      WHERE (
-        SELECT count(*) FROM agent_keys
-        WHERE product_id = ${row.productId} AND revoked_at IS NULL
-      ) < ${limits.activeAgentKeysPerProduct}
-    `)
-    if (result.meta.changes === 0) {
+    const [inserted] = await db.batch([
+      // One statement, so two creates at once cannot pass the limit together.
+      // Every column, in the order of the schema.
+      db.insert(agentKeys).select(sql`
+        SELECT ${row.id}, ${row.productId}, ${name}, ${row.keyHash}, ${row.last4}, ${access}, ${now}, NULL, NULL
+        WHERE (
+          SELECT count(*) FROM agent_keys
+          WHERE product_id = ${row.productId} AND revoked_at IS NULL
+        ) < ${limits.activeAgentKeysPerProduct}`),
+      recordChange(c.env, {
+        productId: row.productId,
+        actor: actorOf(c),
+        action: 'created',
+        target: 'agent_key',
+        targetId: row.id,
+        details: { name },
+        now,
+      }),
+    ])
+    if (inserted.meta.changes === 0) {
       return apiError(
         c,
         409,
@@ -87,10 +100,6 @@ export const agentKeyRoutes = new Hono<AppEnv>()
       eq(agentKeys.id, c.req.param('agentKeyId')),
       eq(agentKeys.productId, c.var.productId),
     )
-    await db
-      .update(agentKeys)
-      .set({ revokedAt: Date.now() })
-      .where(and(where, isNull(agentKeys.revokedAt)))
     const [row] = await db.select().from(agentKeys).where(where)
     if (!row) {
       return apiError(
@@ -100,5 +109,22 @@ export const agentKeyRoutes = new Hono<AppEnv>()
         'There is no agent key with this id.',
       )
     }
-    return c.json({ key: agentKeyJson(row) })
+    if (row.revokedAt !== null) return c.json({ key: agentKeyJson(row) })
+    const now = Date.now()
+    await db.batch([
+      db
+        .update(agentKeys)
+        .set({ revokedAt: now })
+        .where(and(where, isNull(agentKeys.revokedAt))),
+      recordChange(c.env, {
+        productId: row.productId,
+        actor: actorOf(c),
+        action: 'revoked',
+        target: 'agent_key',
+        targetId: row.id,
+        details: { name: row.name },
+        now,
+      }),
+    ])
+    return c.json({ key: agentKeyJson({ ...row, revokedAt: now }) })
   })

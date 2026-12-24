@@ -1,8 +1,10 @@
 import { and, eq, isNull } from 'drizzle-orm'
+import type { Context } from 'hono'
 import { createMiddleware } from 'hono/factory'
 import { getDb } from '../db/client'
 import { products } from '../db/schema'
 import { type AppEnv, apiError } from '../http'
+import type { Actor } from '../services/changes'
 
 export function productNotFound(c: Parameters<typeof apiError>[0]) {
   return apiError(c, 404, 'not_found', 'There is no product with this id.')
@@ -29,3 +31,8 @@ export const ownProduct = createMiddleware<AppEnv>(async (c, next) => {
   c.set('productId', row.id)
   return next()
 })
+
+/** Who writes through `/api`: the person of the session. */
+export function actorOf(c: Context<AppEnv>): Actor {
+  return { type: 'person', id: c.var.account.id }
+}

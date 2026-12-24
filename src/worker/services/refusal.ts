@@ -8,12 +8,25 @@ import type { ContentfulStatusCode } from 'hono/utils/http-status'
 export class Refusal extends Error {
   readonly status: ContentfulStatusCode
   readonly code: string
+  /** More fields for the answer's `error`, when the screen needs them. */
+  readonly details: object | undefined
 
-  constructor(status: ContentfulStatusCode, code: string, message: string) {
+  constructor(
+    status: ContentfulStatusCode,
+    code: string,
+    message: string,
+    details?: object,
+  ) {
     super(message)
     this.status = status
     this.code = code
+    this.details = details
   }
+}
+
+/** A field that does not have the shape or the value it needs. `field` is what the screen puts the sentence next to. */
+export function invalid(field: string, message: string): Refusal {
+  return new Refusal(400, `invalid_${field}`, message)
 }
 
 export function notFound(message: string): Refusal {

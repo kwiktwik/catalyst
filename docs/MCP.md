@@ -13,6 +13,7 @@ A coding agent can look at a product: what is set up, what went out, and why som
 | The filter every result goes through                       | `src/worker/mcp/redact.ts`                                                                              |
 | The reads `/api` and `/mcp` share                          | `src/worker/services/`                                                                                  |
 | `GET /llms.txt`                                            | `src/worker/mcp/llms.ts`                                                                                |
+| "Recent changes" on the Agents screen                      | `src/client/changes.tsx` (docs/CHANGES.md)                                                              |
 | Creating, listing and revoking keys                        | `src/worker/api/agent-keys.ts`                                                                          |
 | `agent_keys`                                               | `migrations/0012_agent_keys.sql`                                                                        |
 | The Agents screen, the block on every screen, and its text | `src/client/pages/Agents.tsx`, `src/client/agent-key.tsx`, `src/client/agent-block.ts`                  |

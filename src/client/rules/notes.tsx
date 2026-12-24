@@ -7,12 +7,14 @@ export function OnOff({
   productId,
   rule,
   dirty,
+  onSwitched,
 }: {
   productId: string
   rule: Rule
   dirty: boolean
+  onSwitched: (from: number, to: number) => void
 }) {
-  const turn = useSwitchRule(productId)
+  const turn = useSwitchRule(productId, onSwitched)
   return (
     <>
       <Callout

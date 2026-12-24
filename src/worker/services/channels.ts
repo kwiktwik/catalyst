@@ -15,7 +15,7 @@ import { isoTime } from '../http'
 import { notFound, Refusal } from './refusal'
 
 /**
- * Reading channels, for `/api` and `/mcp`. Nothing here names a kind: what a
+ * Reading channels, for `/api` and `/mcp`; `channel-writes.ts` changes them. Nothing here names a kind: what a
  * kind needs and can do is read from the adapter the registry holds.
  */
 
@@ -96,6 +96,8 @@ export function channelJson(row: ChannelRow, config: Config | null) {
     secret_last4: secretLast4(getChannel(row.kind)?.configFields ?? [], config),
     created_at: isoTime(row.createdAt),
     updated_at: isoTime(row.updatedAt),
+    /** Send it back with an edit, to be told when someone else was faster. */
+    revision: row.revision,
   }
 }
 
@@ -129,14 +131,10 @@ export async function findChannel(
   return row ?? null
 }
 
-/** The channel and its adapter, or a refusal. */
-async function openChannel(
-  env: Bindings,
-  productId: string,
-  channelId: string,
-) {
-  const row = await findChannel(env, productId, channelId)
-  if (!row) throw notFound('There is no channel with this id.')
+export const noChannel = 'There is no channel with this id.'
+
+/** The adapter of a channel's kind, or a refusal when no file registers that kind any more. */
+export function adapterOf(row: ChannelRow): ChannelAdapter {
   const adapter = getChannel(row.kind)
   if (!adapter) {
     throw new Refusal(
@@ -145,7 +143,18 @@ async function openChannel(
       'This channel kind is no longer available. Remove the channel and connect another.',
     )
   }
-  return { row, adapter }
+  return adapter
+}
+
+/** The channel and its adapter, or a refusal. */
+export async function openChannel(
+  env: Bindings,
+  productId: string,
+  channelId: string,
+) {
+  const row = await findChannel(env, productId, channelId)
+  if (!row) throw notFound(noChannel)
+  return { row, adapter: adapterOf(row) }
 }
 
 /** The connected channels, oldest first, each with when a rule's message last went out through it. */

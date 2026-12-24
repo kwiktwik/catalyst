@@ -1,8 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { templateOf } from '../../worker/channels/templates'
 import { api, unwrap } from '../api'
+import { conflictOf, EditConflict, useReadAgain } from '../changes'
 import {
   type Message,
   MessageEditor,
@@ -34,7 +35,9 @@ import {
   rowOf,
   rulePath,
   rulesKey,
+  rulesQuery,
   type SeenEventName,
+  useKeepRule,
   type WaitUnit,
   waitLabel,
   waitOf,
@@ -72,6 +75,7 @@ export function RuleEditor({
   kinds,
   seenEvents,
   onCreated,
+  onReload,
 }: {
   productId: string
   rule: Rule | null
@@ -81,9 +85,16 @@ export function RuleEditor({
   kinds: Kind[]
   seenEvents: SeenEventName[]
   onCreated: (rule: Rule) => void
+  /** Starts the form again from the rule as it is now. */
+  onReload: () => void
 }) {
   const queryClient = useQueryClient()
+  const readAgain = useReadAgain()
+  const keepRule = useKeepRule(productId)
   const toast = useToast()
+  const form = useRef<HTMLFormElement>(null)
+  // The revision the form was filled in from. `rule` may be a newer one: it is read again now and then.
+  const [base, setBase] = useState(rule?.revision ?? 0)
   const [name, setName] = useState(rule?.name ?? '')
   const [eventName, setEventName] = useState(rule?.event_name ?? startEvent)
   const [rows, setRows] = useState<Row[]>(() =>
@@ -139,7 +150,7 @@ export function RuleEditor({
         ? unwrap(
             api.products[':id'].rules[':ruleId'].$patch({
               param: { id: productId, ruleId: rule.id },
-              json: sent,
+              json: { ...sent, revision: base },
             }),
           )
         : unwrap(
@@ -149,9 +160,11 @@ export function RuleEditor({
             }),
           ),
     onSuccess: async (data, sent) => {
+      keepRule(data.rule)
       // What was typed while it was saving is still unsaved.
       flushSync(() => {
         setSaved(fingerprint(sent))
+        setBase(data.rule.revision)
         setStored({ channelId: sent.channel_id, message: sent.message })
       })
       toast(rule ? 'Saved' : 'Rule created')
@@ -159,6 +172,13 @@ export function RuleEditor({
       await queryClient.invalidateQueries({ queryKey: rulesKey(productId) })
     },
   })
+
+  // Someone else changed the rule and nothing was typed here: show theirs.
+  const outdated =
+    rule !== null && !dirty && !save.isPending && rule.revision > base
+  useEffect(() => {
+    if (outdated) onReload()
+  }, [outdated, onReload])
 
   const fieldError = (field: string) =>
     problem?.name === field ? problem.message : errorFor(save.error, field)
@@ -191,13 +211,23 @@ export function RuleEditor({
   return (
     <>
       <UnsavedGuard dirty={dirty} />
-      {rule ? <OnOff productId={productId} rule={rule} dirty={dirty} /> : null}
+      {rule ? (
+        <OnOff
+          productId={productId}
+          rule={rule}
+          dirty={dirty}
+          onSwitched={(from, to) =>
+            setBase((current) => (current === from ? to : current))
+          }
+        />
+      ) : null}
       {save.data?.warning ? (
         <Callout tone="warn" role="status">
           {save.data.warning}
         </Callout>
       ) : null}
       <form
+        ref={form}
         noValidate
         className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_25rem] xl:items-start"
         onChange={(event) => {
@@ -364,7 +394,21 @@ export function RuleEditor({
               </span>
             )}
           </div>
-          <ErrorLine message={errorFor(save.error, null)} />
+          <EditConflict
+            what="rule"
+            error={save.error}
+            onLoad={async () => {
+              await readAgain(rulesQuery(productId))
+              onReload()
+            }}
+            onKeep={(revision) => {
+              flushSync(() => setBase(revision))
+              form.current?.requestSubmit()
+            }}
+          />
+          {conflictOf(save.error) ? null : (
+            <ErrorLine message={errorFor(save.error, null)} />
+          )}
         </fieldset>
 
         <div className="space-y-4 xl:sticky xl:top-20">

@@ -1,4 +1,8 @@
+import { and, eq, sql } from 'drizzle-orm'
+import { getDb } from './db/client'
+import { changes, deliveries, events, profiles } from './db/schema'
 import type { Bindings } from './env'
+import { type Actor, recordChange } from './services/changes'
 
 export type DeletedUser = {
   profiles: number
@@ -6,27 +10,65 @@ export type DeletedUser = {
   deliveries: number
 }
 
+/** The statements that remove a user. The last one keeps what people changed about the user in the log, without saying whom. */
+function removals(env: Bindings, productId: string, userId: string) {
+  const db = getDb(env)
+  const of = (table: typeof deliveries | typeof events | typeof profiles) =>
+    and(eq(table.productId, productId), eq(table.userId, userId))
+  return [
+    db.delete(deliveries).where(of(deliveries)),
+    db.delete(events).where(of(events)),
+    db.delete(profiles).where(of(profiles)),
+    db
+      .update(changes)
+      .set({ userId: null, details: null })
+      .where(and(eq(changes.productId, productId), eq(changes.userId, userId))),
+  ] as const
+}
+
 /**
  * Removes one user of one product: profile, events and deliveries, in one
  * batch, so a delivery that was waiting has no row left to claim and is never
  * sent. `suppressions` rows stay: a person who unsubscribed is still not
  * messaged if the customer sends them again. A second call removes nothing.
+ * With an `actor` the log says that someone was deleted, but not who.
  */
 export async function deleteUser(
   env: Bindings,
   productId: string,
   userId: string,
+  actor: Actor | null,
 ): Promise<DeletedUser> {
-  const [deliveries, events, profiles] = await env.DB.batch(
-    ['deliveries', 'events', 'profiles'].map((table) =>
-      env.DB.prepare(
-        `DELETE FROM ${table} WHERE product_id = ?1 AND user_id = ?2`,
-      ).bind(productId, userId),
-    ),
-  )
+  const db = getDb(env)
+  const statements = removals(env, productId, userId)
+  const [ofDeliveries, ofEvents, ofProfiles] = actor
+    ? (
+        await db.batch([
+          recordChange(
+            env,
+            {
+              productId,
+              actor,
+              action: 'deleted',
+              target: 'user',
+              now: Date.now(),
+            },
+            // Asked before the rows go.
+            sql.join(
+              ['profiles', 'events', 'deliveries'].map(
+                (table) =>
+                  sql`EXISTS (SELECT 1 FROM ${sql.identifier(table)} WHERE product_id = ${productId} AND user_id = ${userId})`,
+              ),
+              sql` OR `,
+            ),
+          ),
+          ...statements,
+        ])
+      ).slice(1)
+    : await db.batch(statements)
   return {
-    profiles: profiles?.meta.changes ?? 0,
-    events: events?.meta.changes ?? 0,
-    deliveries: deliveries?.meta.changes ?? 0,
+    profiles: ofProfiles?.meta.changes ?? 0,
+    events: ofEvents?.meta.changes ?? 0,
+    deliveries: ofDeliveries?.meta.changes ?? 0,
   }
 }

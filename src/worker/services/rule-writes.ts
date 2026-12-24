@@ -1,0 +1,618 @@
+import { and, eq, isNull, sql } from 'drizzle-orm'
+import { z } from 'zod'
+import { type ChannelAdapter, getChannel } from '../channels'
+import {
+  completeMessage,
+  templateOf,
+  templateProblem,
+} from '../channels/templates'
+import { getDb } from '../db/client'
+import { events, rules } from '../db/schema'
+import type { Bindings } from '../env'
+import { isoTime } from '../http'
+import { limits } from '../limits'
+import { type Condition, conditionOps, conditionPath } from '../pipeline/match'
+import { messageTemplateProblem } from '../pipeline/message'
+import { parseObject, ruleReach, tryRule } from '../rule-check'
+import {
+  type Actor,
+  changedRefusal,
+  recordChange,
+  revisionField,
+} from './changes'
+import { checkFields } from './channel-fields'
+import {
+  type ChannelRow,
+  configUnreadableProblem,
+  findChannel,
+  openConfigOrNull,
+} from './channels'
+import { invalid, notFound, Refusal } from './refusal'
+import {
+  conditionsOf,
+  findRule,
+  type RuleRow,
+  ruleJson,
+  withChannel,
+} from './rules'
+
+/**
+ * Creating, editing, testing and deleting rules, for `/api` and later `/mcp`.
+ * A rule is checked whole on save: an event name, up to 10 conditions, a
+ * channel of this product, and a message with the fields that channel's kind
+ * declares and templates that parse, a wait of 0 to 30 days in seconds, and an
+ * optional "unless" event name. A rule that is on is also checked against the
+ * provider's template, for a kind that lists them.
+ */
+
+type Json = Record<string, unknown>
+
+const nameField = z.string({ error: 'Enter a name.' })
+const eventField = z.string({ error: 'Enter the event that starts the rule.' })
+const conditionsField = z.array(z.unknown(), {
+  error: 'Send the conditions as a list.',
+})
+const channelField = z.string({ error: 'Choose a channel.' })
+const messageField = z.record(z.string(), z.unknown(), {
+  error: 'Send the message as a JSON object.',
+})
+const enabledField = z.boolean({ error: 'Send enabled as true or false.' })
+
+export const newRuleBody = z.object({
+  name: nameField,
+  event_name: eventField,
+  conditions: conditionsField.default([]),
+  wait_seconds: z.unknown().default(0),
+  unless_event: z.unknown().default(null),
+  channel_id: channelField,
+  message: messageField.default({}),
+  enabled: enabledField.default(true),
+})
+
+export const ruleEditBody = z.object({
+  name: nameField.optional(),
+  event_name: eventField.optional(),
+  conditions: conditionsField.optional(),
+  wait_seconds: z.unknown().optional(),
+  unless_event: z.unknown().optional(),
+  channel_id: channelField.optional(),
+  message: messageField.optional(),
+  enabled: enabledField.optional(),
+  /** The one the edit was made from. Without it the edit is saved whatever happened since. */
+  revision: revisionField,
+})
+
+export const ruleTestBody = z.object({
+  event_id: z.string({ error: 'Choose an event.' }).max(limits.eventId.max),
+})
+
+const numericOps = new Set(['gt', 'gte', 'lt', 'lte'])
+const valueless = new Set(['exists', 'not_exists'])
+
+/** One condition from the request, checked, or the refusal `invalid_conditions.<index>`. */
+function checkCondition(raw: unknown, index: number): Condition {
+  const problem = (message: string) =>
+    invalid(`conditions.${index}`, `Condition ${index + 1}: ${message}`)
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    throw problem('send it as { path, op, value }.')
+  }
+  const { path, op, value } = raw as Json
+  if (typeof path !== 'string' || path.trim() === '') {
+    throw problem('enter the field to check, like properties.cart_value.')
+  }
+  const trimmed = path.trim()
+  if (!conditionPath.test(trimmed) || trimmed.length > 200) {
+    throw problem(
+      'the field must start with properties. or traits., like properties.cart_value or traits.plan.',
+    )
+  }
+  if (
+    typeof op !== 'string' ||
+    !(conditionOps as readonly string[]).includes(op)
+  ) {
+    throw problem('choose how to compare.')
+  }
+  const known = op as Condition['op']
+  if (valueless.has(known)) return { path: trimmed, op: known }
+  if (numericOps.has(known)) {
+    if (typeof value !== 'number' || !Number.isFinite(value)) {
+      throw problem('compare with a number.')
+    }
+    return { path: trimmed, op: known, value }
+  }
+  if (typeof value === 'string') {
+    if (value.length > limits.channelFieldChars) {
+      throw problem(
+        `use a value of at most ${limits.channelFieldChars} characters.`,
+      )
+    }
+    if (known === 'contains' && value === '') throw problem('enter a value.')
+    return { path: trimmed, op: known, value }
+  }
+  if (
+    (typeof value === 'number' && Number.isFinite(value)) ||
+    typeof value === 'boolean'
+  ) {
+    return { path: trimmed, op: known, value }
+  }
+  throw problem('enter a value: text, a number, true or false.')
+}
+
+const maxWaitDays = limits.waitSeconds.max / 86_400
+
+/** A whole number of seconds from 0 to 30 days. */
+function checkWait(raw: unknown): number {
+  if (raw === null || raw === undefined) return 0
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) {
+    throw invalid('wait_seconds', 'Enter the wait as a number.')
+  }
+  if (!Number.isInteger(raw)) {
+    throw invalid('wait_seconds', 'Send the wait as a whole number of seconds.')
+  }
+  if (raw < limits.waitSeconds.min) {
+    throw invalid('wait_seconds', 'A wait cannot be less than 0.')
+  }
+  if (raw > limits.waitSeconds.max) {
+    throw invalid(
+      'wait_seconds',
+      `A wait is at most ${maxWaitDays} days. Choose ${maxWaitDays} days or less.`,
+    )
+  }
+  return raw
+}
+
+/** One event name, or `null` for none (an empty string is none too). */
+function checkUnless(raw: unknown): string | null {
+  if (raw === null || raw === undefined) return null
+  if (typeof raw !== 'string') {
+    throw invalid(
+      'unless_event',
+      'Enter the "unless" event as a name, or leave it empty.',
+    )
+  }
+  const name = raw.trim()
+  if (name === '') return null
+  if (name.length > limits.eventName.max) {
+    throw invalid(
+      'unless_event',
+      `An event name is at most ${limits.eventName.max} characters.`,
+    )
+  }
+  return name
+}
+
+type Draft = {
+  name: string
+  event_name: string
+  conditions: unknown[]
+  wait_seconds: unknown
+  unless_event: unknown
+  channel_id: string
+  message: Json
+}
+
+/** Name, event, conditions and timing: what needs no lookup, as it is stored. */
+function checkBasics(draft: Draft) {
+  const name = draft.name.trim()
+  if (name.length < limits.ruleName.min) throw invalid('name', 'Enter a name.')
+  if (name.length > limits.ruleName.max) {
+    throw invalid(
+      'name',
+      `Use a name of at most ${limits.ruleName.max} characters.`,
+    )
+  }
+  const eventName = draft.event_name.trim()
+  if (eventName.length < limits.eventName.min) {
+    throw invalid('event_name', 'Enter the event that starts the rule.')
+  }
+  if (eventName.length > limits.eventName.max) {
+    throw invalid(
+      'event_name',
+      `An event name is at most ${limits.eventName.max} characters.`,
+    )
+  }
+  if (draft.conditions.length > limits.conditionsPerRule) {
+    throw invalid(
+      'conditions',
+      `A rule takes at most ${limits.conditionsPerRule} conditions.`,
+    )
+  }
+  return {
+    name,
+    eventName,
+    conditions: JSON.stringify(draft.conditions.map(checkCondition)),
+    waitSeconds: checkWait(draft.wait_seconds),
+    unlessEvent: checkUnless(draft.unless_event),
+  }
+}
+
+type CheckedMessage = { message: Json; warning: string | null }
+
+/**
+ * The message against the provider's template of now. A provider that cannot be
+ * asked does not stop the save: the rule is kept with a `warning`.
+ */
+async function checkTemplate(
+  env: Bindings,
+  channel: ChannelRow,
+  adapter: ChannelAdapter,
+  message: Json,
+): Promise<CheckedMessage> {
+  if (!adapter.listTemplates) return { message, warning: null }
+  const config = await openConfigOrNull(env, channel)
+  const list = config
+    ? await adapter.listTemplates(config, message)
+    : { ok: false as const, problem: configUnreadableProblem }
+  if (!list.ok) {
+    return {
+      message,
+      warning: list.problem.setup
+        ? null
+        : `Saved, but the template could not be checked. ${list.problem.title} ${list.problem.next.join(' ')}`,
+    }
+  }
+  const template = templateOf(list.templates, message)
+  const whole = template
+    ? completeMessage(template, adapter.messageFields, message)
+    : message
+  const problem = templateProblem(template, adapter.messageFields, whole)
+  if (problem) throw invalid(`message.${problem.field}`, problem.message)
+  return { message: whole, warning: null }
+}
+
+/** The channel and the message against that channel's kind, and for a rule that is on against its template. */
+async function checkChannelAndMessage(
+  env: Bindings,
+  productId: string,
+  channelId: string,
+  message: Json,
+  enabled: boolean,
+): Promise<CheckedMessage & { channel: ChannelRow }> {
+  if (channelId.trim() === '') throw invalid('channel_id', 'Choose a channel.')
+  const channel = await findChannel(env, productId, channelId)
+  if (!channel) {
+    throw invalid(
+      'channel_id',
+      'Choose one of the channels on the Channels screen; this one is not there.',
+    )
+  }
+  const adapter = getChannel(channel.kind)
+  if (!adapter) {
+    throw invalid(
+      'channel_id',
+      "This channel's kind is no longer available. Choose another channel.",
+    )
+  }
+  const values = checkFields('message', adapter.messageFields, message, null)
+  const template = messageTemplateProblem(adapter.messageFields, values)
+  if (template) throw invalid(`message.${template.key}`, template.message)
+  return {
+    channel,
+    ...(enabled
+      ? await checkTemplate(env, channel, adapter, values)
+      : { message: values, warning: null }),
+  }
+}
+
+const noRule = 'There is no rule with this id.'
+
+async function requireRule(
+  env: Bindings,
+  productId: string,
+  ruleId: string,
+): Promise<RuleRow> {
+  const row = await findRule(env, productId, ruleId)
+  if (!row) throw notFound(noRule)
+  return row
+}
+
+export async function createRule(
+  env: Bindings,
+  productId: string,
+  actor: Actor,
+  body: z.output<typeof newRuleBody>,
+) {
+  const basics = checkBasics(body)
+  const { channel, message, warning } = await checkChannelAndMessage(
+    env,
+    productId,
+    body.channel_id,
+    body.message,
+    body.enabled,
+  )
+  const now = Date.now()
+  const row: RuleRow = {
+    id: `rule_${crypto.randomUUID()}`,
+    productId,
+    ...basics,
+    channelId: channel.id,
+    message: JSON.stringify(message),
+    enabled: body.enabled,
+    testedAt: null,
+    createdAt: now,
+    updatedAt: now,
+    deletedAt: null,
+    revision: 1,
+  }
+  // One statement, so two saves at once cannot pass the limit together.
+  // Every column, in the order of the schema.
+  const insert = getDb(env)
+    .insert(rules)
+    .select(sql`
+      SELECT ${row.id}, ${productId}, ${row.name}, ${row.eventName}, ${row.conditions},
+        ${row.waitSeconds}, ${row.unlessEvent}, ${row.channelId}, ${row.message},
+        ${row.enabled ? 1 : 0}, NULL, ${now}, ${now}, NULL, ${row.revision}
+      WHERE (
+        SELECT count(*) FROM rules
+        WHERE product_id = ${productId} AND deleted_at IS NULL
+      ) < ${limits.rulesPerProduct}`)
+  const [inserted] = await getDb(env).batch([
+    insert,
+    recordChange(env, {
+      productId,
+      actor,
+      action: 'created',
+      target: 'rule',
+      targetId: row.id,
+      details: { name: row.name },
+      now,
+    }),
+  ])
+  if (inserted.meta.changes === 0) {
+    throw new Refusal(
+      409,
+      'rule_limit',
+      `A product can have ${limits.rulesPerProduct} rules. Delete one before you add another.`,
+    )
+  }
+  return {
+    rule: ruleJson(row, { name: channel.name, kind: channel.kind }),
+    warning,
+  }
+}
+
+/** What an edit may change, by the name the API gives it. */
+const editable = {
+  name: 'name',
+  event_name: 'eventName',
+  conditions: 'conditions',
+  wait_seconds: 'waitSeconds',
+  unless_event: 'unlessEvent',
+  channel_id: 'channelId',
+  message: 'message',
+} as const satisfies Record<string, keyof RuleRow>
+
+/**
+ * Any of the fields; the rule is checked again as a whole. A rename or
+ * turning a rule off needs no channel, so a rule whose channel was removed
+ * can still be turned off; turning it on, or a new channel or message, checks both.
+ */
+export async function updateRule(
+  env: Bindings,
+  productId: string,
+  actor: Actor,
+  ruleId: string,
+  { revision, ...body }: z.output<typeof ruleEditBody>,
+) {
+  const row = await requireRule(env, productId, ruleId)
+  if (revision !== undefined && revision !== row.revision) {
+    throw await changedRefusal(env, 'rule', row)
+  }
+  const draft: Draft = {
+    name: body.name ?? row.name,
+    event_name: body.event_name ?? row.eventName,
+    conditions: body.conditions ?? conditionsOf(row.conditions),
+    wait_seconds:
+      body.wait_seconds === undefined ? row.waitSeconds : body.wait_seconds,
+    unless_event:
+      body.unless_event === undefined ? row.unlessEvent : body.unless_event,
+    channel_id: body.channel_id ?? row.channelId,
+    message: body.message ?? parseObject(row.message),
+  }
+  const now = Date.now()
+  const next = {
+    ...checkBasics(draft),
+    channelId: row.channelId,
+    message: row.message,
+    enabled: body.enabled ?? row.enabled,
+    updatedAt: now,
+  }
+  let warning: string | null = null
+  if (
+    body.channel_id !== undefined ||
+    body.message !== undefined ||
+    (body.enabled === true && !row.enabled)
+  ) {
+    const target = await checkChannelAndMessage(
+      env,
+      productId,
+      draft.channel_id,
+      draft.message,
+      next.enabled,
+    )
+    next.channelId = target.channel.id
+    next.message = JSON.stringify(target.message)
+    warning = target.warning
+  }
+
+  // Turning a rule on or off changes nothing in it.
+  const { enabled: _, ...written } = body
+  const fields =
+    Object.keys(written).length === 0
+      ? []
+      : Object.entries(editable).flatMap(([field, key]) =>
+          next[key] === row[key] ? [] : [field],
+        )
+  const switched = next.enabled !== row.enabled
+  const changed = fields.length > 0 || switched
+  const db = getDb(env)
+  const update = db
+    .update(rules)
+    .set({
+      ...next,
+      // Test was run on the rule as it was.
+      ...(fields.length > 0 ? { testedAt: null } : {}),
+      // A save that changes nothing is no reason to refuse someone else's.
+      ...(changed ? { revision: sql`${rules.revision} + 1` } : {}),
+    })
+    .where(
+      and(
+        eq(rules.id, row.id),
+        isNull(rules.deletedAt),
+        revision === undefined ? undefined : eq(rules.revision, revision),
+      ),
+    )
+    .returning()
+  const [[saved]] = changed
+    ? await db.batch([
+        update,
+        recordChange(env, {
+          productId,
+          actor,
+          action:
+            fields.length > 0
+              ? 'edited'
+              : next.enabled
+                ? 'turned_on'
+                : 'turned_off',
+          target: 'rule',
+          targetId: row.id,
+          details: {
+            name: next.name,
+            ...(fields.length > 0
+              ? { fields: switched ? [...fields, 'enabled'] : fields }
+              : {}),
+          },
+          now,
+        }),
+      ])
+    : [await update]
+  if (!saved) {
+    // Deleted meanwhile, or edited by someone faster.
+    throw await changedRefusal(
+      env,
+      'rule',
+      await requireRule(env, productId, ruleId),
+    )
+  }
+  return { rule: await withChannel(env, productId, saved), warning }
+}
+
+/** Sets `deleted_at`. Deliveries not yet sent end as `skipped: rule_off`. */
+export async function deleteRule(
+  env: Bindings,
+  productId: string,
+  actor: Actor,
+  ruleId: string,
+  revision?: number,
+): Promise<void> {
+  const row = await requireRule(env, productId, ruleId)
+  const now = Date.now()
+  const db = getDb(env)
+  const [gone] = await db.batch([
+    db
+      .update(rules)
+      .set({
+        deletedAt: now,
+        updatedAt: now,
+        revision: sql`${rules.revision} + 1`,
+      })
+      .where(
+        and(
+          eq(rules.id, row.id),
+          isNull(rules.deletedAt),
+          revision === undefined ? undefined : eq(rules.revision, revision),
+        ),
+      )
+      .returning({ id: rules.id }),
+    recordChange(env, {
+      productId,
+      actor,
+      action: 'deleted',
+      target: 'rule',
+      targetId: row.id,
+      details: { name: row.name },
+      now,
+    }),
+  ])
+  if (gone.length > 0) return
+  const left = await findRule(env, productId, ruleId)
+  // Someone else deleted it first: it is gone, as asked.
+  if (left) throw await changedRefusal(env, 'rule', left)
+}
+
+/**
+ * Test: what the saved rule would do with one stored event of its name. It
+ * sends nothing and makes no delivery; it keeps only `tested_at`.
+ */
+export async function testRule(
+  env: Bindings,
+  productId: string,
+  ruleId: string,
+  eventId: string,
+) {
+  const row = await requireRule(env, productId, ruleId)
+  const db = getDb(env)
+  const [event] = await db
+    .select()
+    .from(events)
+    .where(
+      and(
+        eq(events.productId, productId),
+        eq(events.eventId, eventId),
+        eq(events.name, row.eventName),
+      ),
+    )
+    .limit(1)
+  if (!event) {
+    throw invalid(
+      'event_id',
+      `There is no ${row.eventName} event with this id. Choose another one.`,
+    )
+  }
+  const tried = await tryRule(
+    env,
+    productId,
+    row,
+    await findChannel(env, productId, row.channelId),
+    event,
+  )
+  const now = Date.now()
+  // An edit saved meanwhile is not what was tested.
+  await db
+    .update(rules)
+    .set({ testedAt: now })
+    .where(
+      and(
+        eq(rules.id, row.id),
+        eq(rules.updatedAt, row.updatedAt),
+        isNull(rules.deletedAt),
+      ),
+    )
+  return {
+    event: {
+      event_id: event.eventId,
+      user_id: event.userId,
+      received_at: isoTime(event.receivedAt),
+      properties: parseObject(event.properties),
+    },
+    user: { id: event.userId, traits: tried.traits },
+    fields: tried.fields,
+    /** What would keep the message from going out. Empty: it would be sent. */
+    stops: tried.stops,
+    tested_at: isoTime(now),
+  }
+}
+
+/** What a person is shown before the rule is turned on. */
+export async function readReach(
+  env: Bindings,
+  productId: string,
+  ruleId: string,
+) {
+  const row = await requireRule(env, productId, ruleId)
+  return {
+    event_name: row.eventName,
+    ...(await ruleReach(env, productId, row, Date.now())),
+  }
+}

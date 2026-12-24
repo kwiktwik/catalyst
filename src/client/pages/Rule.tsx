@@ -1,5 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useCallback, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router'
+import { LastChanged } from '../changes'
 import { homePath, useFromHome } from '../paths'
 import { RuleEditor } from '../rules/editor'
 import {
@@ -30,6 +32,9 @@ export function RulePage() {
   const navigate = useNavigate()
   const fromHome = useFromHome()
   const queryClient = useQueryClient()
+  // A new key makes a new form, filled in from the rule as it is now.
+  const [reloads, setReloads] = useState(0)
+  const reload = useCallback(() => setReloads((count) => count + 1), [])
   const list = useQuery(rulesQuery(productId))
   const channelList = useQuery(channelsQuery(productId))
   const kinds = useQuery(kindsQuery)
@@ -93,14 +98,18 @@ export function RulePage() {
         Choose the event that starts this rule, when to send, and what the
         message says.
       </PageHeader>
+      {rule ? (
+        <LastChanged change={rule.last_change} updatedAt={rule.updated_at} />
+      ) : null}
       <RuleEditor
-        key={ruleId ?? 'new'}
+        key={`${ruleId ?? 'new'} ${reloads}`}
         productId={productId}
         rule={rule}
         startEvent={params.get('event') ?? ''}
         channels={channels}
         kinds={kindList}
         seenEvents={eventNames.data?.event_names ?? []}
+        onReload={reload}
         onCreated={(created) => {
           queryClient.setQueryData(
             rulesKey(productId),

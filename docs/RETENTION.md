@@ -4,14 +4,14 @@ Catalyst keeps its own database bounded, and a customer can remove one user or a
 
 ## Where the code is
 
-| Part                                               | File                                                                                 |
-| -------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| The nightly prune                                  | `src/worker/pipeline/prune.ts`, called from `src/worker/scheduled.ts`                |
-| The two retention vars, batch size and cap         | `src/worker/limits.ts` (`retention`, `pruneBatchRows`, `pruneRowsPerTable`)          |
-| Delete a user                                      | `src/worker/user-data.ts`, called from `ingest/index.ts` (`/v1`) and `api/events.ts` |
-| Delete a product, `GET /api/products/:id/settings` | `src/worker/api/products.ts`                                                         |
-| Indexes for both                                   | `migrations/0008_deletion.sql`                                                       |
-| Screens                                            | `src/client/pages/Settings.tsx`, `src/client/pages/Person.tsx`                       |
+| Part                                               | File                                                                                      |
+| -------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| The nightly prune                                  | `src/worker/pipeline/prune.ts`, called from `src/worker/scheduled.ts`                     |
+| The two retention vars, batch size and cap         | `src/worker/limits.ts` (`retention`, `pruneBatchRows`, `pruneRowsPerTable`)               |
+| Delete a user                                      | `src/worker/user-data.ts`, called from `ingest/index.ts` (`/v1`) and `services/people.ts` |
+| Delete a product, `GET /api/products/:id/settings` | `src/worker/api/products.ts`                                                              |
+| Indexes for both                                   | `migrations/0008_deletion.sql`                                                            |
+| Screens                                            | `src/client/pages/Settings.tsx`, `src/client/pages/Person.tsx`                            |
 
 ## The nightly prune: `prune(env, now, limits)`
 
@@ -20,7 +20,8 @@ The cron `0 3 * * *` (03:00 UTC) removes, in this order:
 1. every row of deleted products, then the product itself once no table holds a row of it;
 2. deliveries in `sent`, `skipped` or `failed` whose `updated_at` is older than `DELIVERY_RETENTION_DAYS`;
 3. events whose `received_at` is older than `EVENT_RETENTION_DAYS`, except one that a delivery in `scheduled`, `queued` or `sending` still points to;
-4. expired sessions.
+4. the log of changes (docs/CHANGES.md), rows older than `DELIVERY_RETENTION_DAYS`;
+5. expired sessions.
 
 It deletes 1000 rows at a time and at most 100,000 rows per table a run. What is left goes the next night. Profiles, event names and unsubscribes of a live product are never pruned.
 
@@ -41,7 +42,9 @@ curl -X DELETE https://<host>/v1/users/u_42 -H "Authorization: Bearer ck_…"
 
 URL-encode the id. It removes the user's profile, events and deliveries in this product, in one batch. A delivery that was waiting has no row left, so it is never sent; one already being sent cannot be called back. A second call answers `200` with zeros.
 
-`suppressions` rows stay: a person who unsubscribed is still not messaged if you send them again.
+`suppressions` rows stay: a person who unsubscribed is still not messaged if you send them again. What people changed about the user stays in the log, without the user's id or any detail (docs/CHANGES.md).
+
+A new table with a `user_id` belongs in `removals` in `user-data.ts`.
 
 **Delete this user** on a person's page does the same through `DELETE /api/products/:id/users/:userId`. An event accepted a moment before the call may still be on the queue; when it is stored, the user exists again with that event only.
 

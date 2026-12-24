@@ -1,10 +1,16 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { Link, Navigate, useNavigate, useParams } from 'react-router'
 import { buildChannelPrompt } from '../../worker/agent-prompt'
 import type { Field, SetupItem } from '../../worker/channels/types'
 import { api, unwrap } from '../api'
+import {
+  conflictOf,
+  EditConflict,
+  useAskOnConflict,
+  useReadAgain,
+} from '../changes'
 import { FieldInputs, readFields } from '../fields'
 import {
   editChannelPath,
@@ -80,6 +86,8 @@ type Channel = {
   config: Record<string, unknown>
   secret_last4: Record<string, string>
   last_sent_at: string | null
+  /** Sent back with an edit, so an edit made meanwhile is not lost. */
+  revision: number
 }
 
 type SendResult =
@@ -126,14 +134,21 @@ function ChannelForm({
   channel,
   onDone,
   onCancel,
+  onReload,
 }: {
   productId: string
   kind: Kind
   channel?: Channel
   onDone: () => void
   onCancel: () => void
+  /** Starts the form again from the channel as it is now. */
+  onReload?: () => void
 }) {
   const queryClient = useQueryClient()
+  const readAgain = useReadAgain()
+  const element = useRef<HTMLFormElement>(null)
+  // The revision the form was filled in from. `channel` may be a newer one: it is read again now and then.
+  const [base, setBase] = useState(channel?.revision ?? 0)
   const [dirty, setDirty] = useState(false)
   const save = useMutation({
     mutationFn: (body: { name: string; config: Record<string, unknown> }) =>
@@ -141,7 +156,7 @@ function ChannelForm({
         ? unwrap(
             api.products[':id'].channels[':channelId'].$patch({
               param: { id: productId, channelId: channel.id },
-              json: body,
+              json: { ...body, revision: base },
             }),
           )
         : unwrap(
@@ -161,10 +176,21 @@ function ChannelForm({
       onDone()
     },
   })
+  // Someone else changed the channel and nothing was typed here: show theirs.
+  const outdated =
+    channel !== undefined &&
+    !dirty &&
+    !save.isPending &&
+    !save.isSuccess &&
+    channel.revision > base
+  useEffect(() => {
+    if (outdated) onReload?.()
+  }, [outdated, onReload])
   return (
     <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_22rem] xl:items-start">
       <UnsavedGuard dirty={dirty} />
       <form
+        ref={element}
         noValidate
         onChange={() => setDirty(true)}
         className={`${cardLook} min-w-0 space-y-4 p-4 sm:p-6`}
@@ -198,7 +224,21 @@ function ChannelForm({
             Cancel
           </Button>
         </div>
-        <ErrorLine message={errorFor(save.error, null)} />
+        <EditConflict
+          what="channel"
+          error={save.error}
+          onLoad={async () => {
+            await readAgain(channelsQuery(productId))
+            onReload?.()
+          }}
+          onKeep={(revision) => {
+            flushSync(() => setBase(revision))
+            element.current?.requestSubmit()
+          }}
+        />
+        {conflictOf(save.error) ? null : (
+          <ErrorLine message={errorFor(save.error, null)} />
+        )}
       </form>
       <aside className="space-y-2">
         <h2 className="text-base font-semibold">About {kind.label}</h2>
@@ -632,6 +672,9 @@ export function ChannelEditPage() {
   const productId = useProductId()
   const { channelId } = useParams()
   const navigate = useNavigate()
+  // A new key makes a new form, filled in from the channel as it is now.
+  const [reloads, setReloads] = useState(0)
+  const reload = useCallback(() => setReloads((count) => count + 1), [])
   const toast = useToast()
   const kinds = useQuery(kindsQuery)
   const list = useQuery(channelsQuery(productId))
@@ -672,10 +715,11 @@ export function ChannelEditPage() {
     <section className="space-y-6">
       <PageHeader title={`Edit ${channel.name}`} />
       <ChannelForm
-        key={channel.id}
+        key={`${channel.id} ${reloads}`}
         productId={productId}
         kind={kind}
         channel={channel}
+        onReload={reload}
         onDone={() => {
           toast('Saved')
           navigate(back)
@@ -702,16 +746,22 @@ function ChannelCard({
 }) {
   const queryClient = useQueryClient()
   const confirm = useConfirm()
+  const askOnConflict = useAskOnConflict()
   const toast = useToast()
   const [panel, setPanel] = useState<Panel | null>(null)
   const remove = useMutation({
     mutationFn: () =>
-      unwrap(
-        api.products[':id'].channels[':channelId'].$delete({
-          param: { id: productId, channelId: channel.id },
-        }),
+      askOnConflict(channel, 'Remove', (revision) =>
+        unwrap(
+          api.products[':id'].channels[':channelId'].$delete({
+            param: { id: productId, channelId: channel.id },
+            query: { revision: String(revision) },
+          }),
+        ),
       ),
-    onSuccess: () => toast('Channel removed'),
+    onSuccess: (done) => {
+      if (done) toast('Channel removed')
+    },
     onSettled: () =>
       queryClient.invalidateQueries({ queryKey: channelsKey(productId) }),
   })

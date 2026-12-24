@@ -8,6 +8,7 @@ import {
   api,
   createRule,
   type LocalReceiver,
+  listRules,
   startLocalReceiver,
   writeKey,
 } from './rules-setup'
@@ -228,6 +229,17 @@ for (const { name: size, width, height } of sizes) {
       await page.getByRole('button', { name: 'Add condition' }).click()
       await expect(page.getByText('Rendered with the latest')).toBeVisible()
       await check(page, 'rules editor', size)
+      const [rule] = await listRules(page, productId)
+      await api(page, 'PATCH', `/api/products/${productId}/rules/${rule?.id}`, {
+        wait_seconds: 120,
+      })
+      await page.getByRole('button', { name: 'Remove', exact: true }).click()
+      await page.getByLabel('Name', { exact: true }).fill('Mine')
+      await page.getByRole('button', { name: /^Save/ }).click()
+      await expect(
+        page.getByRole('button', { name: 'Load theirs' }),
+      ).toBeVisible()
+      await check(page, 'rules editor changed since', size)
       await page.getByRole('link', { name: 'Back to rules' }).click()
       await expect(page.getByRole('alertdialog')).toBeVisible()
       await check(page, 'rules editor leave', size)
@@ -317,11 +329,23 @@ for (const { name: size, width, height } of sizes) {
       await open(`channels/${whatsApp}/edit`)
       await check(page, 'channels edit', size)
 
+      // A person changed something about that user.
+      const off = await api(
+        page,
+        'POST',
+        `/api/products/${productId}/users/${longUser}/suppressions/email`,
+      )
+      expect(off.status).toBe(200)
       await open('agents')
       await page.getByLabel('Key name').fill(longName)
       await page.getByRole('button', { name: 'Create key and copy' }).click()
       await expect(page.getByText('It is shown only once')).toBeVisible()
-      await expect(page.locator('tbody tr')).toHaveCount(2)
+      await expect(
+        page.getByRole('table', { name: 'Connected agents' }).locator('tr'),
+      ).toHaveCount(3)
+      await expect(
+        page.getByText(`Unsubscribed ${longUser} from email`),
+      ).toBeVisible()
       await check(page, 'agents', size)
       await page.getByRole('tab', { name: 'Cursor' }).click()
       await check(page, 'agents cursor', size)

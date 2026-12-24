@@ -34,7 +34,7 @@ export type SetupStep = {
     /** `null` when it is done outside the app, or waits for an earlier step. */
     action: Action | null
     /** The rule to test or to turn on. */
-    rule: { id: string; name: string } | null
+    rule: { id: string; name: string; revision: number } | null
   } | null
 }
 
@@ -73,6 +73,7 @@ type RuleRow = {
   event_name: string
   channel_id: string
   enabled: number
+  revision: number
   tested_at: number | null
   updated_at: number
 }
@@ -163,7 +164,9 @@ function setupSteps(
       : {
           text,
           action,
-          rule: about ? { id: about.id, name: about.name } : null,
+          rule: about
+            ? { id: about.id, name: about.name, revision: about.revision }
+            : null,
         },
   })
   const needsRule = 'Write a message first, in step 3.'
@@ -418,7 +421,7 @@ export async function productStatus(
        WHERE product_id = ?1 AND deleted_at IS NULL ORDER BY created_at, id`,
     ),
     of(
-      `SELECT id, name, event_name, channel_id, enabled, tested_at, updated_at FROM rules
+      `SELECT id, name, event_name, channel_id, enabled, revision, tested_at, updated_at FROM rules
        WHERE product_id = ?1 AND deleted_at IS NULL ORDER BY created_at, id`,
     ),
     of(

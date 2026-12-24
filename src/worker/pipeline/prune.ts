@@ -25,6 +25,7 @@ const productTables = [
   'channels',
   'write_keys',
   'agent_keys',
+  'changes',
 ] as const
 
 /**
@@ -34,6 +35,7 @@ const productTables = [
  */
 const looseTables = [
   'agent_keys',
+  'changes',
 ] as const satisfies readonly (typeof productTables)[number][]
 
 const prunedTables = [...productTables, 'products', 'sessions'] as const
@@ -106,6 +108,9 @@ const oldEvents = `SELECT e.rowid FROM products p CROSS JOIN events e ON e.produ
 const oldDeliveries = `SELECT rowid FROM deliveries INDEXED BY deliveries_finished_updated
   WHERE status IN ('sent', 'skipped', 'failed') AND updated_at < ?2`
 
+/** `?2` is the cutoff. The log of changes is kept as long as the messages. */
+const oldChanges = 'SELECT rowid FROM changes WHERE created_at < ?2'
+
 /** `?2` is now. */
 const expiredSessions = 'SELECT rowid FROM sessions WHERE expires_at <= ?2'
 
@@ -145,6 +150,7 @@ export async function prune(
   }
 
   await remove('deliveries', oldDeliveries, now - deliveryDays * dayMs)
+  await remove('changes', oldChanges, now - deliveryDays * dayMs)
   await remove('events', oldEvents, now - eventDays * dayMs)
   await remove('sessions', expiredSessions, now)
 

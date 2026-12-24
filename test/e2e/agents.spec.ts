@@ -72,17 +72,16 @@ test('Agents: a key is made only on request, works, shows when it was used, and 
   // The secret is in the block of every client now, and nowhere after a reload.
   await page.getByRole('tab', { name: 'Cursor' }).click()
   await expect(block(page)).toContainText(key)
-  await expect(page.getByRole('row', { name: /Codex/ })).toContainText(
-    'Not yet',
-  )
+  // "Recent changes" below it names the key too.
+  const row = page
+    .getByRole('table', { name: 'Connected agents' })
+    .getByRole('row', { name: /Codex/ })
+  await expect(row).toContainText('Not yet')
 
   const answer = await callTool(page, key, 'check_setup')
   expect(answer.status).toBe(200)
   expect(answer.text).toContain(productId)
-  await expect(page.getByRole('row', { name: /Codex/ })).not.toContainText(
-    'Not yet',
-    { timeout: 15_000 },
-  )
+  await expect(row).not.toContainText('Not yet', { timeout: 15_000 })
   await page.reload()
   await expect(page.getByText(`ca_…${key.slice(-4)}`)).toBeVisible()
   expect(await page.content()).not.toContain(key)
