@@ -139,11 +139,14 @@ export function Preview({
   data,
   template,
   message,
+  tested,
 }: {
   data: PreviewData | undefined
   /** The chosen template, drawn as the person will see it. */
   template: ChannelTemplate | null
   message: Record<string, unknown>
+  /** The Test screen names the event, and says itself what is missing. */
+  tested?: boolean
 }) {
   if (template) {
     const rendered = data?.fields
@@ -160,7 +163,7 @@ export function Preview({
             inputValue(message, input)
           }
         />
-        {data?.event ? (
+        {tested ? null : data?.event ? (
           <p className="text-xs text-muted">
             Filled in from the latest event of this name, from user{' '}
             <span className="font-mono">{data.event.user_id}</span>.
@@ -171,7 +174,7 @@ export function Preview({
           </p>
         )}
         <ErrorLine message={error ?? undefined} />
-        {missing.length > 0 ? (
+        {missing.length > 0 && !tested ? (
           <p className="text-sm text-bad">
             No value for{' '}
             <code className="font-mono">
@@ -194,10 +197,12 @@ export function Preview({
   }
   return (
     <div className="space-y-3">
-      <p className="text-xs text-muted">
-        Rendered with the latest event of this name, from user{' '}
-        <span className="font-mono">{data.event.user_id}</span>.
-      </p>
+      {tested ? null : (
+        <p className="text-xs text-muted">
+          Rendered with the latest event of this name, from user{' '}
+          <span className="font-mono">{data.event.user_id}</span>.
+        </p>
+      )}
       {data.fields.map((field) => (
         <div key={field.key}>
           <p className="text-xs font-medium text-ink">{field.label}</p>
@@ -210,7 +215,7 @@ export function Preview({
                 : field.value || ' '}
             </pre>
           )}
-          {field.missing.length > 0 ? (
+          {field.missing.length > 0 && !tested ? (
             <p className="mt-1 text-sm text-bad">
               No value for{' '}
               {field.missing.map((path, index) => (

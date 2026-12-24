@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { flushSync } from 'react-dom'
 import { Link, Navigate, useNavigate, useParams } from 'react-router'
-import type { Field } from '../../worker/channels/types'
+import type { Field, SetupItem } from '../../worker/channels/types'
 import { buildChannelPrompt } from '../agent-prompt'
 import { api, unwrap } from '../api'
 import { FieldInputs, readFields } from '../fields'
@@ -20,6 +20,7 @@ import {
   TemplateStatus,
   templatesQuery,
 } from '../message-editor'
+import { fromHome, homePath, useFromHome } from '../paths'
 import {
   Button,
   ButtonLink,
@@ -65,6 +66,8 @@ type Kind = {
   templates?: boolean
   /** The provider can report deliveries and replies. */
   callback?: boolean
+  /** What a person needs before the form, and where to find it. */
+  setup?: SetupItem[]
 }
 
 type Channel = {
@@ -76,6 +79,7 @@ type Channel = {
   status_reason: string | null
   config: Record<string, unknown>
   secret_last4: Record<string, string>
+  last_sent_at: string | null
 }
 
 type SendResult =
@@ -514,7 +518,37 @@ function channelsQuery(productId: string) {
   }
 }
 
-/** `/channels/new` picks a kind; `/channels/new/:kind` connects it. */
+/** What to have at hand before the form, and where to find each thing. */
+function WhatYouNeed({ items }: { items: SetupItem[] }) {
+  return (
+    <ol className={`${cardLook} divide-y divide-line`}>
+      {items.map((item) => (
+        <li
+          key={item.need}
+          className="gap-4 px-4 py-3 sm:grid sm:grid-cols-[16rem_minmax(0,1fr)] sm:px-6"
+        >
+          <p className="font-medium">{item.need}</p>
+          <p>
+            {item.where}{' '}
+            {item.url ? (
+              <a
+                href={item.url}
+                target="_blank"
+                rel="noreferrer"
+                aria-label={`Open the page for: ${item.need}`}
+                className={linkLook}
+              >
+                Open
+              </a>
+            ) : null}
+          </p>
+        </li>
+      ))}
+    </ol>
+  )
+}
+
+/** `/channels/new` picks a kind; `/channels/new/:kind` says what it needs and connects it. */
 export function ConnectPage() {
   const productId = useProductId()
   const { kind: name } = useParams()
@@ -524,13 +558,15 @@ export function ConnectPage() {
   const list: Kind[] = kinds.data?.kinds ?? []
   const kind = list.find((item) => item.kind === name)
   const channels = `/products/${productId}/channels`
+  const home = useFromHome()
+  const setup = kind?.setup ?? []
   if (kinds.data && name && !kind) {
     return <Navigate to={`${channels}/new`} replace />
   }
   return (
     <section className="space-y-6">
       <PageHeader title={kind ? `Connect ${kind.label}` : 'Connect a channel'}>
-        {kind ? null : 'Choose how Catalyst sends your messages.'}
+        {kind ? null : 'First choose how Catalyst sends your messages.'}
       </PageHeader>
       {kinds.isPending ? <SkeletonRows /> : null}
       {kinds.isError ? (
@@ -539,16 +575,29 @@ export function ConnectPage() {
           onRetry={() => kinds.refetch()}
         />
       ) : null}
+      {kind && setup.length > 0 ? (
+        <section className="space-y-3">
+          <h2 className="text-base font-semibold">
+            What you need and where to find it
+          </h2>
+          <WhatYouNeed items={setup} />
+        </section>
+      ) : null}
       {kind ? (
-        <ChannelForm
-          productId={productId}
-          kind={kind}
-          onDone={() => {
-            toast('Channel connected')
-            navigate(channels)
-          }}
-          onCancel={() => navigate(`${channels}/new`)}
-        />
+        <section className="space-y-3">
+          <h2 className="text-base font-semibold">Fill in and check</h2>
+          <ChannelForm
+            productId={productId}
+            kind={kind}
+            onDone={() => {
+              toast('Channel connected')
+              navigate(home ? homePath(productId) : channels)
+            }}
+            onCancel={() =>
+              navigate(`${channels}/new`, { state: home ? fromHome : null })
+            }
+          />
+        </section>
       ) : (
         <>
           <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -556,6 +605,7 @@ export function ConnectPage() {
               <li key={item.kind}>
                 <Link
                   to={`${channels}/new/${encodeURIComponent(item.kind)}`}
+                  state={home ? fromHome : null}
                   className="block h-full rounded-lg border border-line bg-card p-4 hover:border-accent"
                 >
                   <span className="block font-semibold">{item.label}</span>
@@ -568,7 +618,9 @@ export function ConnectPage() {
               </li>
             ))}
           </ul>
-          <ButtonLink to={channels}>Cancel</ButtonLink>
+          <ButtonLink to={home ? homePath(productId) : channels}>
+            Cancel
+          </ButtonLink>
         </>
       )}
     </section>
@@ -587,7 +639,8 @@ export function ChannelEditPage() {
   const kindList: Kind[] = kinds.data?.kinds ?? []
   const channel = channels.find((item) => item.id === channelId)
   const kind = kindList.find((item) => item.kind === channel?.kind)
-  const back = `/products/${productId}/channels`
+  const home = useFromHome()
+  const back = home ? homePath(productId) : `/products/${productId}/channels`
   const failed = list.error ?? kinds.error
   if (list.isPending || kinds.isPending) return <SkeletonRows />
   if (failed) {
@@ -606,7 +659,7 @@ export function ChannelEditPage() {
       <EmptyState
         title="No such channel"
         action={
-          <ButtonLink to={back} variant="primary">
+          <ButtonLink to={`/products/${productId}/channels`} variant="primary">
             Go to Channels
           </ButtonLink>
         }
@@ -718,6 +771,11 @@ function ChannelCard({
             </span>
           </h2>
           <ConfigSummary channel={channel} kind={kind} />
+          <p className="mt-0.5 text-xs text-muted">
+            {channel.last_sent_at
+              ? `Last message sent ${formatTime(channel.last_sent_at)}`
+              : 'No message sent yet'}
+          </p>
         </div>
         <StatusBadge tone={broken ? 'bad' : 'good'}>
           {broken ? 'Error' : 'Working'}

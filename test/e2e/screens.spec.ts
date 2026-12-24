@@ -162,16 +162,17 @@ for (const { name: size, width, height } of sizes) {
 
       await logIn(page)
       await expect(
-        page.getByRole('heading', { name: 'No products yet' }),
+        page.getByRole('heading', { name: 'What is your product called?' }),
       ).toBeVisible()
       await check(page, 'products empty', size)
 
       const productId = await createProduct(page, 'Shop')
       for (const [path, heading] of [
-        ['home', 'Set up with your agent'],
+        ['home', 'With your coding agent'],
         ['rules', 'No rules yet'],
         ['rules/new', 'Connect a channel first'],
         ['rules/none', 'No such rule'],
+        ['rules/none/test', 'No such rule'],
         ['messages', 'No messages yet'],
         ['people', 'No people yet'],
         ['events', 'No events yet'],
@@ -181,7 +182,7 @@ for (const { name: size, width, height } of sizes) {
       ] as const) {
         await page.goto(`/products/${productId}/${path}`)
         await expect(page.getByRole('heading', { name: heading })).toBeVisible()
-        await check(page, `${path.replace('/', ' ')} empty`, size)
+        await check(page, `${path.replaceAll('/', ' ')} empty`, size)
       }
     })
 
@@ -201,10 +202,11 @@ for (const { name: size, width, height } of sizes) {
       await check(page, 'products', size)
 
       await open('home')
+      await page.getByRole('button', { name: /^Connect your app/ }).click()
       await page
         .getByRole('button', { name: 'Create key & copy prompt' })
         .click()
-      await expect(page.getByText('Key embedded')).toBeVisible()
+      await expect(page.getByText('It is shown only once')).toBeVisible()
       await check(page, 'home', size)
       await page.getByRole('button', { name: /switch product$/ }).click()
       await expect(
@@ -327,6 +329,84 @@ for (const { name: size, width, height } of sizes) {
         .click()
       await expect(page.getByText('It will not be shown again')).toBeVisible()
       await check(page, 'keys new key', size)
+    })
+
+    test('Home from the first step to the daily view, Test, and the question before turning on', async ({
+      page,
+    }) => {
+      await logIn(page)
+      const productId = await createProduct(page, `Shop ${longName}`)
+      const home = `/products/${productId}/home`
+      await page.getByRole('button', { name: 'Send a sample event' }).click()
+      await expect(page.getByText('Sample signed_up received.')).toBeVisible()
+      await check(page, 'home sample', size)
+
+      const hook = await connect(page, productId, {
+        kind: 'webhook',
+        name: 'Orders hook',
+        config: { url: receiver.url, secret: 'whsec_e2e_0123456789abcdef' },
+      })
+      const rule = await createRule(page, productId, {
+        name: longName,
+        event_name: 'signed_up',
+        conditions: [{ path: 'properties.plan', op: 'eq', value: 'pro' }],
+        channel_id: hook,
+        message: { text: 'Hi {{ user.traits.first_name }}' },
+        enabled: false,
+      })
+      const key = await writeKey(page, productId)
+      const signUp = (properties: object) => ({
+        event: 'signed_up',
+        user_id: longUser,
+        properties: { ...properties },
+      })
+      await sendEvents(page.request, key, [signUp({ plan: 'free' })])
+      await waitForStored(page.request, productId, 2)
+      await page.goto(home)
+      await expect(page.getByText('3 of 5 done')).toBeVisible()
+      await check(page, 'home steps', size)
+
+      await page.goto(`/products/${productId}/rules/${rule.id}/test`)
+      await page.getByRole('button', { name: 'Test', exact: true }).click()
+      await expect(page.getByText('2 things stop it.')).toBeVisible()
+      await check(page, 'rule test', size)
+      await page.getByRole('button', { name: 'Turn on' }).click()
+      await expect(page.getByRole('alertdialog')).toContainText(
+        'would not match',
+      )
+      await check(page, 'rule turn on', size)
+      await page.getByRole('button', { name: 'Cancel' }).click()
+      await expect(page.getByRole('button', { name: 'Turn on' })).toBeFocused()
+
+      // One message goes out and one is skipped; a live rule loses its channel.
+      await api(page, 'PATCH', `/api/products/${productId}/rules/${rule.id}`, {
+        enabled: true,
+      })
+      const removed = await connect(page, productId, {
+        kind: 'fake',
+        name: 'Old one',
+        config: { account: 'Acme', token: 'good' },
+      })
+      await createRule(page, productId, {
+        name: `Second ${longName}`,
+        event_name: 'signed_up',
+        channel_id: removed,
+        message: { outcome: 'sent' },
+      })
+      await api(
+        page,
+        'DELETE',
+        `/api/products/${productId}/channels/${removed}`,
+      )
+      await sendEvents(page.request, key, [
+        { ...signUp({ plan: 'pro' }), traits: { first_name: 'Asha' } },
+      ])
+      await page.goto(home)
+      await expect(
+        page.getByRole('heading', { name: /^Last 7 days/ }),
+      ).toBeVisible({ timeout: 30_000 })
+      await expect(page.getByText('its channel was removed')).toBeVisible()
+      await check(page, 'home daily', size)
     })
 
     test('every old address goes to the new one and keeps its query', async ({

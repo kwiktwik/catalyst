@@ -160,6 +160,17 @@ export const webhook: ChannelAdapter = {
   label: 'Webhook',
   recipientTrait: null,
   idempotent: true,
+  setup: [
+    {
+      need: 'An https:// address on your server',
+      where:
+        'A route of yours that takes a POST with JSON and answers 2xx within 10 seconds. When you connect, Catalyst sends it a signed ping.',
+    },
+    {
+      need: 'A signing secret',
+      where: `Make one up, at least ${minSecretLength} random characters, and keep the same value on your server. With it your server can check that a request is from Catalyst.`,
+    },
+  ],
   configFields: [
     {
       key: 'url',

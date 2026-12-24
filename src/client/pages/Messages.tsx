@@ -8,21 +8,18 @@ import {
 import { api, live, unwrap } from '../api'
 import {
   type Delivery,
-  firstLine,
   MessageDrawer,
-  MessageStatus,
   type Status,
   statusLabels,
 } from '../message-drawer'
+import { messageColumns } from '../message-list'
 import { messagePath } from '../paths'
 import { rulesQuery } from '../rules/model'
 import {
   Button,
   ButtonLink,
-  type Column,
   EmptyState,
   ErrorState,
-  formatTime,
   inputLook,
   labelLook,
   NoMatches,
@@ -38,46 +35,6 @@ import { useProductId } from './Product'
  * plain sentence for why. `/messages/:deliveryId` is the same list with that
  * message open, so a message has a link of its own.
  */
-
-const columns: Column<Delivery>[] = [
-  {
-    label: 'Person',
-    width: 'w-2/5 md:w-1/6',
-    cell: (delivery) => <span className="font-mono">{delivery.user_id}</span>,
-  },
-  {
-    label: 'Message',
-    wideOnly: true,
-    width: 'md:w-1/5',
-    cell: (delivery) => (
-      <p className="truncate">
-        {firstLine(delivery.rendered) ?? (
-          <span className="text-muted">Not rendered</span>
-        )}
-      </p>
-    ),
-  },
-  {
-    label: 'From',
-    wideOnly: true,
-    width: 'md:w-1/6',
-    cell: (delivery) => (
-      <span className="break-words">
-        {delivery.rule_name ?? delivery.rule_id}
-      </span>
-    ),
-  },
-  {
-    label: 'Status',
-    cell: (delivery) => <MessageStatus delivery={delivery} />,
-  },
-  {
-    label: 'Time',
-    wideOnly: true,
-    width: 'md:w-40',
-    cell: (delivery) => formatTime(delivery.created_at),
-  },
-]
 
 const filterKeys = ['user_id', 'status', 'rule_id', 'from', 'to'] as const
 
@@ -292,7 +249,7 @@ export function MessagesPage() {
       {deliveries.length > 0 ? (
         <Table
           label="Messages"
-          columns={columns}
+          columns={messageColumns}
           rows={deliveries}
           rowKey={(delivery) => delivery.id}
           onOpen={(delivery) =>

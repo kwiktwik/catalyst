@@ -38,6 +38,7 @@ function kindJson(adapter: ChannelAdapter) {
     configFields: adapter.configFields,
     messageFields: adapter.messageFields,
     // Only on kinds that have them, so the screens know what to offer.
+    ...(adapter.setup ? { setup: adapter.setup } : {}),
     ...(adapter.listTemplates ? { templates: true } : {}),
     ...(adapter.callback ? { callback: true } : {}),
   }
@@ -333,7 +334,14 @@ export const channelKindRoutes = new Hono<AppEnv>()
 export const channelRoutes = new Hono<AppEnv>()
   .get('/channels', ownProduct, async (c) => {
     const rows = await getDb(c.env)
-      .select()
+      .select({
+        channel: channels,
+        lastSentAt: sql<number | null>`(
+          SELECT max(d.sent_at) FROM deliveries d
+          WHERE d.product_id = ${c.var.productId} AND d.channel_id = "channels"."id"
+            AND d.sent_at IS NOT NULL
+        )`,
+      })
       .from(channels)
       .where(
         and(
@@ -343,7 +351,11 @@ export const channelRoutes = new Hono<AppEnv>()
       )
       .orderBy(asc(channels.createdAt))
     const list = await Promise.all(
-      rows.map(async (row) => channelJson(row, await openConfigOrNull(c, row))),
+      rows.map(async ({ channel, lastSentAt }) => ({
+        ...channelJson(channel, await openConfigOrNull(c, channel)),
+        /** `null`: no message of a rule went out through it yet. */
+        last_sent_at: isoTime(lastSentAt),
+      })),
     )
     return c.json({ channels: list })
   })

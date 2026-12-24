@@ -81,7 +81,7 @@ function parseObject(raw: string | null | undefined): Record<string, unknown> {
 }
 
 /** The address in `traits[recipientTrait]`: a non-empty string, or a number written out. */
-function addressOf(
+export function addressOf(
   traits: Record<string, unknown>,
   trait: string,
 ): string | null {
@@ -89,6 +89,24 @@ function addressOf(
   if (typeof value === 'string' && value.trim() !== '') return value.trim()
   if (typeof value === 'number' && Number.isFinite(value)) return String(value)
   return null
+}
+
+/** Whether the user did the "unless" event after `occurredAt`. */
+export async function laterUnlessEvent(
+  env: Bindings,
+  productId: string,
+  userId: string,
+  name: string,
+  occurredAt: number,
+): Promise<boolean> {
+  const later = await env.DB.prepare(
+    `SELECT 1 AS hit FROM events
+     WHERE product_id = ?1 AND user_id = ?2 AND name = ?3 AND occurred_at > ?4
+     LIMIT 1`,
+  )
+    .bind(productId, userId, name, occurredAt)
+    .first<{ hit: number }>()
+  return later !== null
 }
 
 /** The adapter's `send`, cut off after the send timeout; a throw is a retryable failure. */
@@ -284,13 +302,13 @@ export async function dispatch(
 
   // "Unless": read now from `events`, so the order the two events arrived in does not matter.
   if (rule.unless_event !== null) {
-    const later = await env.DB.prepare(
-      `SELECT 1 AS hit FROM events
-       WHERE product_id = ?1 AND user_id = ?2 AND name = ?3 AND occurred_at > ?4
-       LIMIT 1`,
+    const later = await laterUnlessEvent(
+      env,
+      row.product_id,
+      row.user_id,
+      rule.unless_event,
+      event.occurred_at,
     )
-      .bind(row.product_id, row.user_id, rule.unless_event, event.occurred_at)
-      .first<{ hit: number }>()
     if (later) {
       return skip(writer, 'unless_event_happened', rule.unless_event, {
         channelId: channel.id,

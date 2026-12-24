@@ -78,7 +78,9 @@ export function RulesPage() {
   const channels: Channel[] = channelList.data?.channels ?? []
   const kindList: Kind[] = kinds.data?.kinds ?? []
   const seenEvents: SeenEventName[] = eventNames.data?.event_names ?? []
-  const seenNames = new Set(seenEvents.map((item) => item.name))
+  const seenNames = new Set(
+    seenEvents.filter((item) => !item.sample).map((item) => item.name),
+  )
   const noChannels = channelList.data != null && channels.length === 0
   // The templates behind the rules that are on, to say which would fail now.
   const checked = channels.filter(
@@ -147,6 +149,7 @@ export function RulesPage() {
         disabled: toggle.isPending,
         onSelect: () => toggle.mutate(rule),
       },
+      { label: 'Test', to: `${rulePath(productId, rule.id)}/test` },
       {
         label: 'Delete',
         disabled: remove.isPending,

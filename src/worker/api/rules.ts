@@ -9,7 +9,7 @@ import {
   templateProblem,
 } from '../channels/templates'
 import { getDb } from '../db/client'
-import { channels, events, products, profiles, rules } from '../db/schema'
+import { channels, events, rules } from '../db/schema'
 import { type AppEnv, apiError, isoTime, jsonBody } from '../http'
 import { limits } from '../limits'
 import {
@@ -18,9 +18,8 @@ import {
   conditionPath,
   storedConditions,
 } from '../pipeline/match'
-import { messageTemplateProblem, previewMessage } from '../pipeline/message'
-import type { TemplateValues } from '../template'
-import { unsubscribeUrlFor } from '../unsubscribe/token'
+import { messageTemplateProblem } from '../pipeline/message'
+import { fillMessage, parseObject, ruleReach, tryRule } from '../rule-check'
 import {
   checkFields,
   configUnreadableProblem,
@@ -38,18 +37,6 @@ import { ownProduct } from './own-product'
 
 type RuleRow = typeof rules.$inferSelect
 type Json = Record<string, unknown>
-
-function parseObject(raw: string | null | undefined): Json {
-  if (!raw) return {}
-  try {
-    const value: unknown = JSON.parse(raw)
-    return typeof value === 'object' && value !== null && !Array.isArray(value)
-      ? (value as Json)
-      : {}
-  } catch {
-    return {}
-  }
-}
 
 function conditionsOf(raw: string): Condition[] {
   try {
@@ -76,6 +63,8 @@ function ruleJson(
     channel: channel ? { name: channel.name, kind: channel.kind } : null,
     message: parseObject(row.message),
     enabled: row.enabled,
+    /** When Test was last run on the rule as it is now; `null` after an edit. */
+    tested_at: isoTime(row.testedAt),
     created_at: isoTime(row.createdAt),
     updated_at: isoTime(row.updatedAt),
   }
@@ -111,6 +100,10 @@ const editBody = z.object({
   channel_id: z.string({ error: 'Choose a channel.' }).optional(),
   message: values.optional(),
   enabled: z.boolean({ error: 'Send enabled as true or false.' }).optional(),
+})
+
+const testBody = z.object({
+  event_id: z.string({ error: 'Choose an event.' }).max(limits.eventId.max),
 })
 
 const previewBody = z.object({
@@ -538,6 +531,7 @@ export const ruleRoutes = new Hono<AppEnv>()
       channelId: target.channel.id,
       message: JSON.stringify(target.message),
       enabled: body.enabled,
+      testedAt: null,
       createdAt: now,
       updatedAt: now,
       deletedAt: null,
@@ -576,8 +570,7 @@ export const ruleRoutes = new Hono<AppEnv>()
     if (!adapter) {
       return apiError(c, 400, 'invalid_channel_id', 'Choose a channel.')
     }
-    const db = getDb(c.env)
-    const [event] = await db
+    const [event] = await getDb(c.env)
       .select()
       .from(events)
       .where(
@@ -589,37 +582,13 @@ export const ruleRoutes = new Hono<AppEnv>()
       .orderBy(sql`${events.receivedAt} DESC`, sql`${events.eventId} DESC`)
       .limit(1)
     if (!event) return c.json({ event: null, user: null, fields: null })
-    const [[profile], [product]] = await Promise.all([
-      db
-        .select({ traits: profiles.traits })
-        .from(profiles)
-        .where(
-          and(
-            eq(profiles.productId, c.var.productId),
-            eq(profiles.userId, event.userId),
-          ),
-        )
-        .limit(1),
-      db
-        .select({ name: products.name })
-        .from(products)
-        .where(eq(products.id, c.var.productId))
-        .limit(1),
-    ])
-    const traits = parseObject(profile?.traits)
-    const properties = parseObject(event.properties)
-    const templateValues: TemplateValues = {
-      event: { name: event.name, properties },
-      user: { id: event.userId, traits },
-      product: { name: product?.name ?? '' },
-      unsubscribe_url: adapter.recipientTrait
-        ? await unsubscribeUrlFor(c.env, {
-            productId: c.var.productId,
-            medium: adapter.medium,
-            userId: event.userId,
-          })
-        : null,
-    }
+    const { properties, traits, fields } = await fillMessage(
+      c.env,
+      c.var.productId,
+      adapter,
+      body.message,
+      event,
+    )
     return c.json({
       event: {
         event_id: event.eventId,
@@ -630,11 +599,7 @@ export const ruleRoutes = new Hono<AppEnv>()
         properties,
       },
       user: { id: event.userId, traits },
-      fields: previewMessage(
-        adapter.messageFields,
-        body.message,
-        templateValues,
-      ),
+      fields,
     })
   })
   .get('/rules/:ruleId', ownProduct, async (c) => {
@@ -694,15 +659,98 @@ export const ruleRoutes = new Hono<AppEnv>()
       next.message = JSON.stringify(target.message)
       warning = target.warning
     }
+    // Test was run on the rule as it was. Turning it on or off changes nothing in it.
+    const { enabled: _, ...written } = body
+    const edited =
+      Object.keys(written).length > 0 &&
+      (
+        [
+          'name',
+          'eventName',
+          'conditions',
+          'waitSeconds',
+          'unlessEvent',
+          'channelId',
+          'message',
+        ] as const
+      ).some((key) => next[key] !== row[key])
     const [saved] = await getDb(c.env)
       .update(rules)
-      .set(next)
+      .set(edited ? { ...next, testedAt: null } : next)
       .where(and(eq(rules.id, row.id), isNull(rules.deletedAt)))
       .returning()
     if (!saved) return ruleNotFound(c)
     return c.json({
       rule: ruleJson(saved, await channelSummary(c, saved.channelId)),
       warning,
+    })
+  })
+  /**
+   * Test: what the saved rule would do with one stored event of its name. It
+   * sends nothing and makes no delivery; it keeps only `tested_at`.
+   */
+  .post('/rules/:ruleId/test', ownProduct, jsonBody(testBody), async (c) => {
+    const row = await findRule(c, c.req.param('ruleId'))
+    if (!row) return ruleNotFound(c)
+    const [event] = await getDb(c.env)
+      .select()
+      .from(events)
+      .where(
+        and(
+          eq(events.productId, c.var.productId),
+          eq(events.eventId, c.req.valid('json').event_id),
+          eq(events.name, row.eventName),
+        ),
+      )
+      .limit(1)
+    if (!event) {
+      return apiError(
+        c,
+        400,
+        'invalid_event_id',
+        `There is no ${row.eventName} event with this id. Choose another one.`,
+      )
+    }
+    const tried = await tryRule(
+      c.env,
+      c.var.productId,
+      row,
+      await findChannel(c, row.channelId),
+      event,
+    )
+    const now = Date.now()
+    // An edit saved meanwhile is not what was tested.
+    await getDb(c.env)
+      .update(rules)
+      .set({ testedAt: now })
+      .where(
+        and(
+          eq(rules.id, row.id),
+          eq(rules.updatedAt, row.updatedAt),
+          isNull(rules.deletedAt),
+        ),
+      )
+    return c.json({
+      event: {
+        event_id: event.eventId,
+        user_id: event.userId,
+        received_at: isoTime(event.receivedAt),
+        properties: parseObject(event.properties),
+      },
+      user: { id: event.userId, traits: tried.traits },
+      fields: tried.fields,
+      /** What would keep the message from going out. Empty: it would be sent. */
+      stops: tried.stops,
+      tested_at: isoTime(now),
+    })
+  })
+  /** What a person is shown before the rule is turned on. */
+  .get('/rules/:ruleId/reach', ownProduct, async (c) => {
+    const row = await findRule(c, c.req.param('ruleId'))
+    if (!row) return ruleNotFound(c)
+    return c.json({
+      event_name: row.eventName,
+      ...(await ruleReach(c.env, c.var.productId, row, Date.now())),
     })
   })
   /** Sets `deleted_at`. Deliveries not yet sent end as `skipped: rule_off`. */

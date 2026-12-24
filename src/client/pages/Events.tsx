@@ -10,6 +10,7 @@ import {
   noListenerSentence,
   notRecordedSentence,
   outcomeSentence,
+  sampleSentence,
 } from '../../worker/explain'
 import { limits } from '../../worker/limits'
 import type { Outcome } from '../../worker/pipeline/outcomes'
@@ -57,6 +58,8 @@ export type EventItem = {
   occurred_at: string
   received_at: string
   properties: Record<string, unknown>
+  /** Sent from Home, not from an app. */
+  sample: boolean
   /** `null`: not recorded. Empty: no rule listened. */
   outcomes: OutcomeItem[] | null
 }
@@ -79,6 +82,7 @@ function WhatItDid({
   event: EventItem
 }) {
   const { outcomes } = event
+  if (event.sample) return <p>{sampleSentence}</p>
   if (outcomes === null) {
     return <p className="text-muted">{notRecordedSentence}</p>
   }
@@ -191,7 +195,17 @@ function EventsTable({
   const columns: Column<EventItem>[] = [
     {
       label: 'Event',
-      cell: (event) => <span className="font-mono">{event.name}</span>,
+      cell: (event) => (
+        <>
+          <span className="font-mono">{event.name}</span>
+          {event.sample ? (
+            <>
+              {' '}
+              <StatusBadge tone="idle">Sample</StatusBadge>
+            </>
+          ) : null}
+        </>
+      ),
     },
     {
       label: 'User id',

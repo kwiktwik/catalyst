@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test'
-import { expect, test } from './helpers'
+import { confirmTurnOn, expect, test } from './helpers'
 import { eventRows, sendEvents, waitForStored } from './ingest'
 import {
   api,
@@ -181,6 +181,7 @@ for (const { size, viewport } of [
       await expect(turnOn).toBeDisabled()
       await page.getByRole('button', { name: 'Save', exact: true }).click()
       await turnOn.click()
+      await confirmTurnOn(page)
       await expect(page.getByText('This rule is on.')).toBeVisible()
       await track('u_after')
       await expect.poll(sentTo, { timeout: 30_000 }).toEqual(['u_after'])

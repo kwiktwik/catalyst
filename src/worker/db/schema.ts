@@ -110,10 +110,18 @@ export const events = sqliteTable(
     properties: text('properties').notNull(),
     /** JSON array: what the event did, per rule (`pipeline/outcomes.ts`). `null`: not recorded. */
     outcomes: text('outcomes'),
+    /** Sent from Home to try things out, not by the customer's app. It starts no rule. */
+    sample: integer('sample', { mode: 'boolean' }).notNull().default(false),
   },
   (table) => [
     primaryKey({ columns: [table.productId, table.eventId] }),
     index('events_product_received').on(table.productId, table.receivedAt),
+    // The latest events of one name (`rule-check.ts`).
+    index('events_product_name_received').on(
+      table.productId,
+      table.name,
+      table.receivedAt,
+    ),
     index('events_product_user_name_occurred').on(
       table.productId,
       table.userId,
@@ -133,6 +141,8 @@ export const eventNames = sqliteTable(
     /** The smallest and largest `received_at` stored for this name, so a replay changes neither. */
     firstSeenAt: integer('first_seen_at', { mode: 'number' }).notNull(),
     lastSeenAt: integer('last_seen_at', { mode: 'number' }).notNull(),
+    /** Only sample events had this name so far. The first real one clears it, and both times are then its own. */
+    sample: integer('sample', { mode: 'boolean' }).notNull().default(false),
   },
   (table) => [primaryKey({ columns: [table.productId, table.name] })],
 )
@@ -212,6 +222,8 @@ export const rules = sqliteTable(
     /** JSON object, shaped by the channel kind's `messageFields`. Templates are rendered at send time. */
     message: text('message').notNull(),
     enabled: integer('enabled', { mode: 'boolean' }).notNull(),
+    /** When a person last ran Test on the rule as it is now. An edit clears it. */
+    testedAt: integer('tested_at', { mode: 'number' }),
     createdAt: integer('created_at', { mode: 'number' }).notNull(),
     updatedAt: integer('updated_at', { mode: 'number' }).notNull(),
     deletedAt: integer('deleted_at', { mode: 'number' }),
@@ -305,6 +317,10 @@ export const deliveries = sqliteTable(
       table.productId,
       table.providerAddress,
     ),
+    // The last message a channel sent, and whether a product ever sent one. A row enters it once, when it is sent.
+    index('deliveries_product_channel_sent')
+      .on(table.productId, table.channelId, table.sentAt)
+      .where(sql`sent_at IS NOT NULL`),
     // The nightly prune (`pipeline/prune.ts`). Only finished rows are in it, so a send in progress never writes to it.
     index('deliveries_finished_updated')
       .on(table.updatedAt)

@@ -17,6 +17,7 @@ import { ProductLayout } from './pages/Product'
 import { ProductsPage } from './pages/Products'
 import { RulePage } from './pages/Rule'
 import { RulesPage } from './pages/Rules'
+import { RuleTestPage } from './pages/RuleTest'
 import { SettingsLayout, SettingsPage } from './pages/Settings'
 
 /** An address that moved: goes to the new one and keeps the query. */
@@ -53,6 +54,7 @@ export const routes: RouteObject[] = [
           { path: 'rules', element: <RulesPage /> },
           { path: 'rules/new', element: <RulePage /> },
           { path: 'rules/:ruleId', element: <RulePage /> },
+          { path: 'rules/:ruleId/test', element: <RuleTestPage /> },
           // One element, so opening a message keeps the list behind it.
           { path: 'messages/:deliveryId?', element: <MessagesPage /> },
           { path: 'people', element: <PeoplePage /> },

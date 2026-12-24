@@ -57,11 +57,13 @@ it('R8: three events of two names give two rows with first and last seen; a repl
       name: 'order_paid',
       first_seen_at: new Date(t2).toISOString(),
       last_seen_at: new Date(t2).toISOString(),
+      sample: false,
     },
     {
       name: 'signed_up',
       first_seen_at: new Date(t1).toISOString(),
       last_seen_at: new Date(t3).toISOString(),
+      sample: false,
     },
   ]
   expect(await eventNames(ingest)).toEqual(expected)

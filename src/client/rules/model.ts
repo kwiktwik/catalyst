@@ -1,7 +1,9 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import type { Field } from '../../worker/channels/types'
+import { limits } from '../../worker/limits'
 import { api, unwrap } from '../api'
-import { useToast } from '../ui'
+import { statusKey } from '../home/model'
+import { useConfirm, useToast } from '../ui'
 
 /** What the rule screens share: the shapes, how a form holds a rule, and the requests. */
 
@@ -27,6 +29,8 @@ export type SeenEventName = {
   name: string
   first_seen_at: string
   last_seen_at: string
+  /** Only a sample event had this name so far. */
+  sample: boolean
 }
 
 export type Op =
@@ -237,21 +241,84 @@ export function rulePath(productId: string, ruleId?: string): string {
   return ruleId ? `${list}/${encodeURIComponent(ruleId)}` : list
 }
 
-/** Turns a rule on or off. Its answer may carry a `warning` to show. */
+export type Reach = {
+  event_name: string
+  arrived: number
+  tried: number
+  matched: number
+}
+
+/** What turning a rule on would do, from the events that came in so far. */
+function reachSentence({ event_name, arrived, tried, matched }: Reach): string {
+  const past = 'Only new events send a message, past ones do not.'
+  if (tried === 0) {
+    return `${event_name} has not arrived from your app yet. The rule waits for it. ${past}`
+  }
+  const latest =
+    tried === 1 ? 'The latest one' : `${matched} of the latest ${tried}`
+  const would =
+    tried === 1
+      ? matched === 1
+        ? 'would match'
+        : 'would not match'
+      : 'would match'
+  return `${event_name} arrived ${plural(arrived, 'time')} in the last ${limits.reachDays} days. ${latest} ${would} this rule. ${past}`
+}
+
+/**
+ * Turns a rule on or off. Turning on first shows how many events it would
+ * match, and does nothing until the person says yes. Its answer may carry a
+ * `warning` to show.
+ */
 export function useSwitchRule(productId: string) {
   const queryClient = useQueryClient()
   const toast = useToast()
-  return useMutation({
-    mutationFn: (rule: { id: string; enabled: boolean }) =>
+  const confirm = useConfirm()
+  const save = useMutation({
+    mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) =>
       unwrap(
         api.products[':id'].rules[':ruleId'].$patch({
-          param: { id: productId, ruleId: rule.id },
-          json: { enabled: !rule.enabled },
+          param: { id: productId, ruleId: id },
+          json: { enabled },
         }),
       ),
     onSuccess: ({ rule }) =>
       toast(`${rule.name} is ${rule.enabled ? 'on' : 'off'}`),
     onSettled: () =>
-      queryClient.invalidateQueries({ queryKey: rulesKey(productId) }),
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: rulesKey(productId) }),
+        queryClient.invalidateQueries({ queryKey: statusKey(productId) }),
+      ]),
   })
+  const reach = useMutation({
+    mutationFn: (ruleId: string) =>
+      unwrap(
+        api.products[':id'].rules[':ruleId'].reach.$get({
+          param: { id: productId, ruleId },
+        }),
+      ),
+  })
+  return {
+    /** Not while the question is open, so the button can take the focus back. */
+    isPending: save.isPending,
+    error: reach.error ?? save.error,
+    data: save.data,
+    /** `rule.enabled` is what it is now. */
+    mutate: async (rule: { id: string; name: string; enabled: boolean }) => {
+      if (reach.isPending) return
+      save.reset()
+      if (!rule.enabled) {
+        // `error` shows why it could not be read.
+        const found = await reach.mutateAsync(rule.id).catch(() => null)
+        if (!found) return
+        const yes = await confirm({
+          title: `Turn on "${rule.name}"?`,
+          body: reachSentence(found),
+          confirm: 'Turn on',
+        })
+        if (!yes) return
+      }
+      save.mutate({ id: rule.id, enabled: !rule.enabled })
+    },
+  }
 }

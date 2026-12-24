@@ -6,23 +6,24 @@ Waits and retries are rows in `deliveries` with a `due_at`: no delayed queue mes
 
 ## Where the code is
 
-| Part                                                                        | File                                                                 |
-| --------------------------------------------------------------------------- | -------------------------------------------------------------------- |
-| Tables `rules`, `deliveries`                                                | `src/worker/db/schema.ts`, `migrations/0005_rules_deliveries.sql`    |
-| `{{ }}` templates: `parse`, `render`, `preview`                             | `src/worker/template.ts`                                             |
-| Conditions                                                                  | `src/worker/pipeline/match.ts`                                       |
-| A rule's message against its kind's `messageFields`; the 4 KB cap           | `src/worker/pipeline/message.ts`                                     |
-| Matching (events consumer steps 2 to 5)                                     | `matchRules` in `src/worker/pipeline/process-event.ts`               |
-| The delivery id and the `catalyst-sends` message                            | `src/worker/pipeline/deliveries.ts`                                  |
-| The sends consumer: `dispatch(env, deliveryId, now)`                        | `src/worker/pipeline/dispatch.ts`, called from `src/worker/queue.ts` |
-| The cron: `tick(env, now)` (repair, claim due rows); `oldestOverdueSeconds` | `src/worker/pipeline/tick.ts`, called from `src/worker/scheduled.ts` |
-| `/api/products/:id/rules…`                                                  | `src/worker/api/rules.ts`                                            |
-| Why a message did or did not go out, in words                               | `src/worker/explain.ts`                                              |
-| `/api/products/:id/deliveries…`                                             | `src/worker/api/deliveries.ts`                                       |
-| One message's drawer                                                        | `src/client/message-drawer.tsx`                                      |
-| Screens: the list, a rule's page, Messages                                  | `Rules.tsx`, `Rule.tsx`, `Messages.tsx` in `src/client/pages/`       |
-| The rule editor and what the rule screens share                             | `src/client/rules/`                                                  |
-| Every number on this page: limits, waits, the retry ladder, leases          | `src/worker/limits.ts`                                               |
+| Part                                                                        | File                                                                           |
+| --------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| Tables `rules`, `deliveries`                                                | `src/worker/db/schema.ts`, `migrations/0005_rules_deliveries.sql`              |
+| `{{ }}` templates: `parse`, `render`, `preview`                             | `src/worker/template.ts`                                                       |
+| Conditions                                                                  | `src/worker/pipeline/match.ts`                                                 |
+| A rule's message against its kind's `messageFields`; the 4 KB cap           | `src/worker/pipeline/message.ts`                                               |
+| Matching (events consumer steps 2 to 5)                                     | `matchRules` in `src/worker/pipeline/process-event.ts`                         |
+| The delivery id and the `catalyst-sends` message                            | `src/worker/pipeline/deliveries.ts`                                            |
+| The sends consumer: `dispatch(env, deliveryId, now)`                        | `src/worker/pipeline/dispatch.ts`, called from `src/worker/queue.ts`           |
+| The cron: `tick(env, now)` (repair, claim due rows); `oldestOverdueSeconds` | `src/worker/pipeline/tick.ts`, called from `src/worker/scheduled.ts`           |
+| `/api/products/:id/rules…`                                                  | `src/worker/api/rules.ts`                                                      |
+| Test, and how many events a rule would match                                | `src/worker/rule-check.ts`                                                     |
+| Why a message did or did not go out, in words                               | `src/worker/explain.ts`                                                        |
+| `/api/products/:id/deliveries…`                                             | `src/worker/api/deliveries.ts`                                                 |
+| One message's drawer                                                        | `src/client/message-drawer.tsx`                                                |
+| Screens: the list, a rule's page, Test, Messages                            | `Rules.tsx`, `Rule.tsx`, `RuleTest.tsx`, `Messages.tsx` in `src/client/pages/` |
+| The rule editor and what the rule screens share                             | `src/client/rules/`                                                            |
+| Every number on this page: limits, waits, the retry ladder, leases          | `src/worker/limits.ts`                                                         |
 
 ## A rule
 
@@ -36,6 +37,7 @@ Waits and retries are rows in `deliveries` with a `due_at`: no delayed queue mes
 | `channel_id`   | A channel of this product that is not removed.                                                                               |
 | `message`      | The fields the channel's kind declares in `messageFields`. Required fields must be there; templated fields must parse.       |
 | `enabled`      | On or off. On when the API is sent none; the screen creates rules off.                                                       |
+| `tested_at`    | When Test was last run on the rule as it is now, or `null`. Any edit clears it; turning the rule on or off does not.         |
 
 A deleted rule keeps its row with `deleted_at` set.
 
@@ -118,12 +120,14 @@ All need the session and a product of the session's account (`404` otherwise).
 
 | Route                                          | Does                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/products/:id/rules`                  | `{ rules: [{ id, name, event_name, conditions, wait_seconds, unless_event, channel_id, channel, message, enabled, created_at, updated_at }] }`, oldest first. `channel` is `{ name, kind }`, or `null` when the channel was removed.                                                                                                                                                                                                                                              |
+| `GET /api/products/:id/rules`                  | `{ rules: [{ id, name, event_name, conditions, wait_seconds, unless_event, channel_id, channel, message, enabled, tested_at, created_at, updated_at }] }`, oldest first. `channel` is `{ name, kind }`, or `null` when the channel was removed.                                                                                                                                                                                                                                   |
 | `POST /api/products/:id/rules`                 | `{ name, event_name, conditions?, wait_seconds?, unless_event?, channel_id, message?, enabled? }`. `201 { rule, warning }`; `warning` is a sentence when the provider's template could not be checked, else `null`. PATCH answers it too.                                                                                                                                                                                                                                         |
 | `GET /api/products/:id/rules/:ruleId`          | `{ rule }`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `PATCH /api/products/:id/rules/:ruleId`        | Any of the fields; the rule is checked again. A rename or turning a rule off needs no channel, so a rule whose channel was removed can still be turned off; turning it on, or a new channel or message, checks the channel and the message.                                                                                                                                                                                                                                       |
 | `DELETE /api/products/:id/rules/:ruleId`       | Sets `deleted_at`. `{ ok: true }`.                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `POST /api/products/:id/rules/preview`         | `{ event_name, channel_id, message }`. Renders the message with the latest stored event of that name and its user's profile now: `{ event, user, fields: [{ key, label, value, missing, error }] }`, a missing variable left as its tag and listed in `missing`. `event: null, fields: null` when no such event has arrived.                                                                                                                                                      |
+| `POST /api/products/:id/rules/:ruleId/test`    | `{ event_id }`, a stored event of the rule's name (else `400 invalid_event_id`). What the saved rule would do with it now: `{ event, user, fields, stops, tested_at }`, `fields` as in preview, and `stops: [{ code, sentence, fix }]`, everything that would stop the message, empty when it would send. See "Test".                                                                                                                                                             |
+| `GET /api/products/:id/rules/:ruleId/reach`    | `{ event_name, arrived, tried, matched }`: events of the rule's name in the last 7 days, the latest ones tried (at most 500), and how many of those match. Sample events are left out.                                                                                                                                                                                                                                                                                            |
 | `GET /api/products/:id/deliveries`             | Newest first by `created_at`, 50 a page, `next_before` for the next. Filters `status`, `rule_id`, `user_id`, and `from` (included) and `to` (not included): ISO 8601 times on `created_at`. Each item: `id, rule_id, rule_name, rule_deleted, event_id, user_id, channel_id, channel_name, channel_removed, channel_kind_label, status, reason, attempts, to_address, rendered, provider_message_id, last_error, due_at, sent_at, delivered_at, read_at, created_at, updated_at`. |
 | `GET /api/products/:id/deliveries/:deliveryId` | `{ delivery, steps }`. `steps` is what happened, oldest first: `[{ at, text }]`.                                                                                                                                                                                                                                                                                                                                                                                                  |
 
@@ -153,6 +157,14 @@ For a channel with provider templates the message is a picker with one input per
 **Messages** (product menu): deliveries newest first with person, the message's first line, rule, status with one sentence for the reason, and time. A sent one reads Delivered or Read once the provider reports it (docs/CHANNELS.md, "Provider callbacks"), and until then "Accepted by the provider, no delivery report". A waiting delivery says "Scheduled for <time>"; a retrying one says "Retrying at <time>, attempt N of 6" with the last error. Filters by person (the whole user id), status, rule and dates apply as they are chosen and are kept in the URL; a date is a day where the reader is. The list updates every 5 seconds while the tab is visible. With no deliveries it says what will appear there.
 
 **A message** (`/messages/<delivery id>`): the list with that message's drawer open, so it has a link that survives a reload. It shows why, the one fix with a link to where it is made, what happened step by step, the rendered message, the address, the provider's id, the error, the attempts and a link to the event.
+
+**Test** (`/rules/<rule id>/test`, from the rule's page, its `⋯` and Home): choose one of the latest events of the rule's name, and see the message for that person and what would stop it.
+
+**Turning a rule on**, wherever it is done, first asks, and says how often its event arrived in the last 7 days and how many of the latest 500 would match.
+
+### Test
+
+`tryRule` in `src/worker/rule-check.ts` reads what a send reads (the rule, its channel, the person's traits and unsubscribes, the "unless" event) and makes the same checks, but goes on after the first that fails, so a person sees all of them: a removed channel, an event too old to start a rule, each condition that does not hold, the "unless" event, no address, unsubscribed, each variable without a value. It calls no provider, makes no delivery and publishes nothing. The one thing it stores is `rules.tested_at`. A new check in `dispatch` belongs in `tryRule` too.
 
 ### Reasons and fixes
 

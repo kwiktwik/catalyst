@@ -4,7 +4,6 @@ import { Link, useNavigate } from 'react-router'
 import { api, unwrap } from '../api'
 import {
   Button,
-  EmptyState,
   ErrorLine,
   ErrorState,
   errorFor,
@@ -17,15 +16,17 @@ import {
 
 export const productsKey = ['products'] as const
 
-function CreateProductForm({ onCancel }: { onCancel: () => void }) {
+/** One field: the product's name. Then the new product's Home. */
+function CreateProductForm({ onCancel }: { onCancel?: () => void }) {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const create = useMutation({
     mutationFn: (name: string) =>
       unwrap(api.products.$post({ json: { name } })),
-    onSuccess: async ({ product }) => {
-      await queryClient.invalidateQueries({ queryKey: productsKey })
+    onSuccess: ({ product }) => {
+      // First away from here: with the new product in the list, this form is gone.
       navigate(`/products/${product.id}/home`)
+      return queryClient.invalidateQueries({ queryKey: productsKey })
     },
   })
   return (
@@ -46,9 +47,11 @@ function CreateProductForm({ onCancel }: { onCancel: () => void }) {
         <Button type="submit" disabled={create.isPending}>
           Create product
         </Button>
-        <Button variant="quiet" onClick={onCancel}>
-          Cancel
-        </Button>
+        {onCancel ? (
+          <Button variant="quiet" onClick={onCancel}>
+            Cancel
+          </Button>
+        ) : null}
       </div>
       <ErrorLine message={errorFor(create.error, null)} />
     </form>
@@ -62,6 +65,19 @@ export function ProductsPage() {
     queryFn: () => unwrap(api.products.$get()),
   })
   const products = list.data?.products ?? []
+
+  // The first login asks this one thing.
+  if (list.data && products.length === 0) {
+    return (
+      <main className="mx-auto max-w-content space-y-6 px-4 py-6 sm:px-6">
+        <PageHeader title="What is your product called?">
+          A product is one app or site of yours. You can change the name later,
+          and add more products.
+        </PageHeader>
+        <CreateProductForm />
+      </main>
+    )
+  }
 
   return (
     <main className="mx-auto max-w-content space-y-6 px-4 py-6 sm:px-6">
@@ -85,17 +101,6 @@ export function ProductsPage() {
           message={list.error.message}
           onRetry={() => list.refetch()}
         />
-      ) : null}
-      {list.data && products.length === 0 && !creating ? (
-        <EmptyState
-          title="No products yet"
-          action={
-            <Button onClick={() => setCreating(true)}>Create product</Button>
-          }
-        >
-          A product is one app or site of yours. Its write keys, events,
-          channels and rules belong to it.
-        </EmptyState>
       ) : null}
       {products.length > 0 ? (
         <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">

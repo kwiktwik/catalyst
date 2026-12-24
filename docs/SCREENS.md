@@ -1,6 +1,6 @@
 # Screens
 
-How the app a person logs in to is put together. What each screen shows is with its subject: [ACCOUNTS.md](ACCOUNTS.md), [EVENTS.md](EVENTS.md), [CHANNELS.md](CHANNELS.md), [RULES.md](RULES.md), [RETENTION.md](RETENTION.md).
+How the app a person logs in to is put together. What each screen shows is with its subject: [ACCOUNTS.md](ACCOUNTS.md), [HOME.md](HOME.md), [EVENTS.md](EVENTS.md), [CHANNELS.md](CHANNELS.md), [RULES.md](RULES.md), [RETENTION.md](RETENTION.md).
 
 ## Where the code is
 
@@ -20,7 +20,7 @@ All under `/products/:productId`. The menu has only screens that exist.
 | Menu     | Address                                                                          |
 | -------- | -------------------------------------------------------------------------------- |
 | Home     | `/home`                                                                          |
-| Rules    | `/rules`, `/rules/new`, `/rules/:ruleId`                                         |
+| Rules    | `/rules`, `/rules/new`, `/rules/:ruleId`, `/rules/:ruleId/test`                  |
 | Messages | `/messages`, `/messages/:deliveryId` (the list with that message open)           |
 | People   | `/people`, `/people/:userId`                                                     |
 | Events   | `/events`                                                                        |
@@ -53,13 +53,15 @@ Old addresses go to the new ones and keep their query, so saved links work: `/se
 
 An editor is a full page with its own address, not a drawer.
 
+A button on Home passes `state={fromHome}` (`src/client/paths.ts`). The screen it opens reads `useFromHome()` and leads back to Home when it is done.
+
 ## Unsaved changes
 
 An editor renders `<UnsavedGuard dirty={…} />` (`src/client/unsaved.tsx`). While `dirty` is true, a link, Back, Forward and **Log out** ask "Leave without saving?", and closing or reloading the tab shows the browser's own question. The rule editor compares the form with what was last saved, so a change that is undone does not ask. An editor that goes to another screen after a save sets `dirty` to false first, inside `flushSync`.
 
 ## Lists that update by themselves
 
-Spread `live` (`src/client/api.ts`) into a query to ask again every 5 seconds while the tab is visible. Events and Messages do. Keep the open row's data in state, not only its id, or read the open one by itself as a message's drawer does: an update can push the row off the list, and its drawer must stay.
+Spread `live` (`src/client/api.ts`) into a query to ask again every 5 seconds while the tab is visible. Events and Messages do. Home asks every 4 seconds until the first message went out, then every minute. Keep the open row's data in state, not only its id, or read the open one by itself as a message's drawer does: an update can push the row off the list, and its drawer must stay.
 
 ## Checks
 

@@ -25,6 +25,7 @@ export type {
   EventRow,
   Field,
   SendResult,
+  SetupItem,
   TemplateInput,
   TemplateList,
   TemplateListProblem,

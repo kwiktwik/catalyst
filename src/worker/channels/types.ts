@@ -167,6 +167,16 @@ export type ChannelCallback = {
   receive(input: CallbackInput): Promise<CallbackResult>
 }
 
+/** One thing a person needs before they can connect the kind, shown above the connect form. */
+export type SetupItem = {
+  /** What it is: "Access token". */
+  need: string
+  /** Where to find it or how to get it, in a sentence or two. */
+  where: string
+  /** The page it is on. */
+  url?: string
+}
+
 export interface ChannelAdapter {
   kind: string // 'whatsapp_cloud'
   medium: string // 'whatsapp': what a person unsubscribes from
@@ -175,6 +185,8 @@ export interface ChannelAdapter {
   label: string // shown in the connect list
   recipientTrait: string | null // 'phone', 'email'; null when the channel has no per-user address
   idempotent: boolean // the provider dedupes on the delivery id
+  /** What a person needs to connect it, in the order they need it. */
+  setup?: SetupItem[]
   configFields: Field[] // drives the connect form; 'secret' fields are encrypted and never returned
   messageFields: Field[] // drives the rule's message editor
   verify(

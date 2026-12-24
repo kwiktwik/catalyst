@@ -2,7 +2,7 @@ import type { Bindings } from '../env'
 import { limits } from '../limits'
 import { type DeliveryMessage, deliveryId } from './deliveries'
 import { type EventMessage, eventTimes } from './event-message'
-import { storedConditions } from './match'
+import { storedConditions, tooOld } from './match'
 import { mergeOutcomes, readOutcomes, ruleOutcome } from './outcomes'
 import { upsertProfile } from './profiles'
 
@@ -15,6 +15,8 @@ export async function storeEvent(
   env: Bindings,
   event: EventMessage,
   now: number,
+  /** `true` only for the event Home sends (`api/status.ts`): it is stored and never matched. */
+  sample = false,
 ): Promise<void> {
   const { occurredAt, receivedAt } = eventTimes(
     event.occurred_at,
@@ -22,8 +24,8 @@ export async function storeEvent(
   )
   await env.DB.batch([
     env.DB.prepare(
-      `INSERT INTO events (product_id, event_id, name, user_id, occurred_at, received_at, properties)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+      `INSERT INTO events (product_id, event_id, name, user_id, occurred_at, received_at, properties, sample)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
        ON CONFLICT (product_id, event_id) DO NOTHING`,
     ).bind(
       event.product_id,
@@ -33,17 +35,24 @@ export async function storeEvent(
       occurredAt,
       receivedAt,
       JSON.stringify(event.properties),
+      sample ? 1 : 0,
     ),
     upsertProfile(env, event.product_id, event.user_id, event.traits, now),
     // Read from the stored row, not the message: a replay of the same
     // event_id with a later received_at leaves first and last seen as they were.
+    // The first real event of a name takes it over from the samples; a sample
+    // changes nothing on a name the app sends.
     env.DB.prepare(
-      `INSERT INTO event_names (product_id, name, first_seen_at, last_seen_at)
-       SELECT product_id, name, received_at, received_at FROM events
+      `INSERT INTO event_names (product_id, name, first_seen_at, last_seen_at, sample)
+       SELECT product_id, name, received_at, received_at, sample FROM events
        WHERE product_id = ?1 AND event_id = ?2
        ON CONFLICT (product_id, name) DO UPDATE SET
-         first_seen_at = min(first_seen_at, excluded.first_seen_at),
-         last_seen_at = max(last_seen_at, excluded.last_seen_at)`,
+         first_seen_at = CASE WHEN sample > excluded.sample THEN excluded.first_seen_at
+           ELSE min(first_seen_at, excluded.first_seen_at) END,
+         last_seen_at = CASE WHEN sample > excluded.sample THEN excluded.last_seen_at
+           ELSE max(last_seen_at, excluded.last_seen_at) END,
+         sample = excluded.sample
+       WHERE sample >= excluded.sample`,
     ).bind(event.product_id, event.event_id),
   ])
 }
@@ -165,7 +174,7 @@ export async function matchRules(
     event.received_at,
   )
   // 2. An old event (an import of history) is stored and starts no rule.
-  if (receivedAt - occurredAt > limits.eventAgeThatMayStartRuleMs) {
+  if (tooOld(occurredAt, receivedAt)) {
     await writeMatches(env, event, [], 'too_old')
     return
   }

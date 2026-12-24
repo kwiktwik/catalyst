@@ -188,6 +188,19 @@ export const emailResend: ChannelAdapter = {
   label: 'Email',
   recipientTrait: 'email',
   idempotent: true,
+  setup: [
+    {
+      need: 'A domain verified in Resend',
+      where:
+        'Resend → Domains → Add domain, then add the DNS records it shows at your DNS provider. Emails go out from an address on this domain.',
+      url: 'https://resend.com/domains',
+    },
+    {
+      need: 'An API key',
+      where: 'Resend → API Keys → Create. Sending access is enough.',
+      url: 'https://resend.com/api-keys',
+    },
+  ],
   configFields: [
     {
       key: 'api_key',

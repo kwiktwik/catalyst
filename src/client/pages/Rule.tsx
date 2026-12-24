@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useParams, useSearchParams } from 'react-router'
+import { homePath, useFromHome } from '../paths'
 import { RuleEditor } from '../rules/editor'
 import {
   type Channel,
@@ -27,6 +28,7 @@ export function RulePage() {
   const { ruleId } = useParams()
   const [params] = useSearchParams()
   const navigate = useNavigate()
+  const fromHome = useFromHome()
   const queryClient = useQueryClient()
   const list = useQuery(rulesQuery(productId))
   const channelList = useQuery(channelsQuery(productId))
@@ -106,7 +108,10 @@ export function RulePage() {
               old && { rules: [...old.rules, created] },
           )
           // Back goes to where the new rule was started from.
-          navigate(rulePath(productId, created.id), { replace: true })
+          navigate(
+            fromHome ? homePath(productId) : rulePath(productId, created.id),
+            { replace: true },
+          )
         }}
       />
     </section>

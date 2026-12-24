@@ -46,15 +46,19 @@ export function ButtonLink({
   children,
   variant = 'quiet',
   newTab,
+  state,
 }: {
   to: string
   children: ReactNode
   variant?: ButtonVariant
   newTab?: boolean
+  /** Passed on to the screen it opens. */
+  state?: unknown
 }) {
   return (
     <Link
       to={to}
+      state={state}
       target={newTab ? '_blank' : undefined}
       className={buttonLook(variant)}
     >
