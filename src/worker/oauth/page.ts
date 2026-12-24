@@ -28,7 +28,7 @@ const styles = `
   legend, .label { display: block; padding: 0; margin: 0 0 4px; font-weight: 500; }
   .field { margin-top: 20px; }
   select, input[type=text] { width: 100%; height: 40px; padding: 0 12px; border: 1px solid #868e9c; border-radius: 6px; background: #fff; color: inherit; font: inherit; }
-  .choice { display: flex; gap: 8px; padding: 6px 0; }
+  .choice { display: flex; align-items: flex-start; gap: 8px; padding: 6px 0; }
   .choice input { margin: 3px 0 0; flex: none; }
   .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 24px; }
   button { min-height: 40px; padding: 0 16px; border: 1px solid #2b4fc7; border-radius: 6px; background: #2b4fc7; color: #fff; font: inherit; font-weight: 500; cursor: pointer; }
