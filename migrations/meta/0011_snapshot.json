@@ -32,9 +32,7 @@
       "indexes": {
         "accounts_email_unique": {
           "name": "accounts_email_unique",
-          "columns": [
-            "email"
-          ],
+          "columns": ["email"],
           "isUnique": true
         }
       },
@@ -113,16 +111,12 @@
       "indexes": {
         "agent_keys_key_hash_unique": {
           "name": "agent_keys_key_hash_unique",
-          "columns": [
-            "key_hash"
-          ],
+          "columns": ["key_hash"],
           "isUnique": true
         },
         "agent_keys_product_id": {
           "name": "agent_keys_product_id",
-          "columns": [
-            "product_id"
-          ],
+          "columns": ["product_id"],
           "isUnique": false
         }
       },
@@ -222,9 +216,7 @@
       "indexes": {
         "channels_product_id": {
           "name": "channels_product_id",
-          "columns": [
-            "product_id"
-          ],
+          "columns": ["product_id"],
           "isUnique": false
         }
       },
@@ -233,12 +225,8 @@
           "name": "channels_product_id_products_id_fk",
           "tableFrom": "channels",
           "tableTo": "products",
-          "columnsFrom": [
-            "product_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["product_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -402,67 +390,43 @@
       "indexes": {
         "deliveries_status_due": {
           "name": "deliveries_status_due",
-          "columns": [
-            "status",
-            "due_at"
-          ],
+          "columns": ["status", "due_at"],
           "isUnique": false
         },
         "deliveries_product_created": {
           "name": "deliveries_product_created",
-          "columns": [
-            "product_id",
-            "created_at"
-          ],
+          "columns": ["product_id", "created_at"],
           "isUnique": false
         },
         "deliveries_product_event": {
           "name": "deliveries_product_event",
-          "columns": [
-            "product_id",
-            "event_id"
-          ],
+          "columns": ["product_id", "event_id"],
           "isUnique": false
         },
         "deliveries_product_user": {
           "name": "deliveries_product_user",
-          "columns": [
-            "product_id",
-            "user_id"
-          ],
+          "columns": ["product_id", "user_id"],
           "isUnique": false
         },
         "deliveries_product_provider_message": {
           "name": "deliveries_product_provider_message",
-          "columns": [
-            "product_id",
-            "provider_message_id"
-          ],
+          "columns": ["product_id", "provider_message_id"],
           "isUnique": false
         },
         "deliveries_product_provider_address": {
           "name": "deliveries_product_provider_address",
-          "columns": [
-            "product_id",
-            "provider_address"
-          ],
+          "columns": ["product_id", "provider_address"],
           "isUnique": false
         },
         "deliveries_product_channel_sent": {
           "name": "deliveries_product_channel_sent",
-          "columns": [
-            "product_id",
-            "channel_id",
-            "sent_at"
-          ],
+          "columns": ["product_id", "channel_id", "sent_at"],
           "isUnique": false,
           "where": "sent_at IS NOT NULL"
         },
         "deliveries_finished_updated": {
           "name": "deliveries_finished_updated",
-          "columns": [
-            "updated_at"
-          ],
+          "columns": ["updated_at"],
           "isUnique": false,
           "where": "status IN ('sent', 'skipped', 'failed')"
         }
@@ -472,12 +436,8 @@
           "name": "deliveries_product_id_products_id_fk",
           "tableFrom": "deliveries",
           "tableTo": "products",
-          "columnsFrom": [
-            "product_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["product_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -532,22 +492,15 @@
           "name": "event_names_product_id_products_id_fk",
           "tableFrom": "event_names",
           "tableTo": "products",
-          "columnsFrom": [
-            "product_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["product_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
         "event_names_product_id_name_pk": {
-          "columns": [
-            "product_id",
-            "name"
-          ],
+          "columns": ["product_id", "name"],
           "name": "event_names_product_id_name_pk"
         }
       },
@@ -625,29 +578,17 @@
       "indexes": {
         "events_product_received": {
           "name": "events_product_received",
-          "columns": [
-            "product_id",
-            "received_at"
-          ],
+          "columns": ["product_id", "received_at"],
           "isUnique": false
         },
         "events_product_name_received": {
           "name": "events_product_name_received",
-          "columns": [
-            "product_id",
-            "name",
-            "received_at"
-          ],
+          "columns": ["product_id", "name", "received_at"],
           "isUnique": false
         },
         "events_product_user_name_occurred": {
           "name": "events_product_user_name_occurred",
-          "columns": [
-            "product_id",
-            "user_id",
-            "name",
-            "occurred_at"
-          ],
+          "columns": ["product_id", "user_id", "name", "occurred_at"],
           "isUnique": false
         }
       },
@@ -656,22 +597,15 @@
           "name": "events_product_id_products_id_fk",
           "tableFrom": "events",
           "tableTo": "products",
-          "columnsFrom": [
-            "product_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["product_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
         "events_product_id_event_id_pk": {
-          "columns": [
-            "product_id",
-            "event_id"
-          ],
+          "columns": ["product_id", "event_id"],
           "name": "events_product_id_event_id_pk"
         }
       },
@@ -713,9 +647,7 @@
       "indexes": {
         "identities_account_id": {
           "name": "identities_account_id",
-          "columns": [
-            "account_id"
-          ],
+          "columns": ["account_id"],
           "isUnique": false
         }
       },
@@ -724,22 +656,15 @@
           "name": "identities_account_id_accounts_id_fk",
           "tableFrom": "identities",
           "tableTo": "accounts",
-          "columnsFrom": [
-            "account_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
         "identities_provider_subject_pk": {
-          "columns": [
-            "provider",
-            "subject"
-          ],
+          "columns": ["provider", "subject"],
           "name": "identities_provider_subject_pk"
         }
       },
@@ -826,9 +751,7 @@
       "indexes": {
         "products_account_id": {
           "name": "products_account_id",
-          "columns": [
-            "account_id"
-          ],
+          "columns": ["account_id"],
           "isUnique": false
         }
       },
@@ -837,12 +760,8 @@
           "name": "products_account_id_accounts_id_fk",
           "tableFrom": "products",
           "tableTo": "accounts",
-          "columnsFrom": [
-            "account_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -893,11 +812,7 @@
       "indexes": {
         "profiles_product_updated": {
           "name": "profiles_product_updated",
-          "columns": [
-            "product_id",
-            "updated_at",
-            "user_id"
-          ],
+          "columns": ["product_id", "updated_at", "user_id"],
           "isUnique": false
         }
       },
@@ -906,22 +821,15 @@
           "name": "profiles_product_id_products_id_fk",
           "tableFrom": "profiles",
           "tableTo": "products",
-          "columnsFrom": [
-            "product_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["product_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
         "profiles_product_id_user_id_pk": {
-          "columns": [
-            "product_id",
-            "user_id"
-          ],
+          "columns": ["product_id", "user_id"],
           "name": "profiles_product_id_user_id_pk"
         }
       },
@@ -1034,10 +942,7 @@
       "indexes": {
         "rules_product_event": {
           "name": "rules_product_event",
-          "columns": [
-            "product_id",
-            "event_name"
-          ],
+          "columns": ["product_id", "event_name"],
           "isUnique": false
         }
       },
@@ -1046,12 +951,8 @@
           "name": "rules_product_id_products_id_fk",
           "tableFrom": "rules",
           "tableTo": "products",
-          "columnsFrom": [
-            "product_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["product_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -1059,12 +960,8 @@
           "name": "rules_channel_id_channels_id_fk",
           "tableFrom": "rules",
           "tableTo": "channels",
-          "columnsFrom": [
-            "channel_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["channel_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1108,9 +1005,7 @@
       "indexes": {
         "sessions_account_id": {
           "name": "sessions_account_id",
-          "columns": [
-            "account_id"
-          ],
+          "columns": ["account_id"],
           "isUnique": false
         }
       },
@@ -1119,12 +1014,8 @@
           "name": "sessions_account_id_accounts_id_fk",
           "tableFrom": "sessions",
           "tableTo": "accounts",
-          "columnsFrom": [
-            "account_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1178,23 +1069,15 @@
           "name": "suppressions_product_id_products_id_fk",
           "tableFrom": "suppressions",
           "tableTo": "products",
-          "columnsFrom": [
-            "product_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["product_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
         "suppressions_product_id_medium_user_id_pk": {
-          "columns": [
-            "product_id",
-            "medium",
-            "user_id"
-          ],
+          "columns": ["product_id", "medium", "user_id"],
           "name": "suppressions_product_id_medium_user_id_pk"
         }
       },
@@ -1257,16 +1140,12 @@
       "indexes": {
         "write_keys_key_hash_unique": {
           "name": "write_keys_key_hash_unique",
-          "columns": [
-            "key_hash"
-          ],
+          "columns": ["key_hash"],
           "isUnique": true
         },
         "write_keys_product_id": {
           "name": "write_keys_product_id",
-          "columns": [
-            "product_id"
-          ],
+          "columns": ["product_id"],
           "isUnique": false
         }
       },
@@ -1275,12 +1154,8 @@
           "name": "write_keys_product_id_products_id_fk",
           "tableFrom": "write_keys",
           "tableTo": "products",
-          "columnsFrom": [
-            "product_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["product_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }

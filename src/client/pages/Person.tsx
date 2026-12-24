@@ -7,6 +7,8 @@ import {
 } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link, useParams } from 'react-router'
+import { personTask } from '../agent-block'
+import { AskAgent } from '../agent-key'
 import { api, unwrap } from '../api'
 import { type Delivery, MessageDrawer, MessageStatus } from '../message-drawer'
 import {
@@ -416,6 +418,11 @@ export function PersonPage() {
                 </div>
               </section>
               {subscriptions}
+              <AskAgent
+                productId={productId}
+                task={personTask(userId)}
+                heading="h2"
+              />
             </div>
             <Timeline productId={productId} userId={userId} />
           </div>

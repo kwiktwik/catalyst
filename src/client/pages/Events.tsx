@@ -14,6 +14,8 @@ import {
 import { outcomeSentence, wholeEventSentence } from '../../worker/explain'
 import { limits } from '../../worker/limits'
 import type { Outcome } from '../../worker/pipeline/outcomes'
+import { eventTask } from '../agent-block'
+import { AskAgent } from '../agent-key'
 import { api, live, unwrap } from '../api'
 import { type Status, statusLabels } from '../message-drawer'
 import { messagePath, personPath } from '../paths'
@@ -170,6 +172,7 @@ export function EventDrawer({
           <WhatItDid productId={productId} event={event} />
         </div>
       </section>
+      <AskAgent productId={productId} task={eventTask(event)} />
     </Drawer>
   )
 }

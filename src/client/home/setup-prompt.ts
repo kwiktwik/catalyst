@@ -6,6 +6,13 @@ import {
   nextAgentKeyName,
 } from '../../worker/agent-prompt'
 import { limits } from '../../worker/limits'
+import { buildAgentBlock, connectAppTask } from '../agent-block'
+import {
+  agentKeysQuery,
+  agentsPath,
+  createAgentKey,
+  useAgentClient,
+} from '../agent-key'
 import { api, unwrap } from '../api'
 import { productKey } from '../pages/Product'
 import { channelsQuery, kindsQuery, rulesQuery } from '../rules/model'
@@ -19,6 +26,9 @@ import { copyToClipboard } from '../ui'
 export function useSetupPrompt(productId: string) {
   const queryClient = useQueryClient()
   const [freshKey, setFreshKey] = useState<string | null>(null)
+  const [freshAgentKey, setFreshAgentKey] = useState<string | null>(null)
+  const agent = useAgentClient()
+  const agentKeys = useQuery(agentKeysQuery(productId))
   const [autoCopied, setAutoCopied] = useState(false)
   const product = useQuery({
     queryKey: productKey(productId),
@@ -35,7 +45,15 @@ export function useSetupPrompt(productId: string) {
   const rules = useQuery(rulesQuery(productId))
 
   const origin = window.location.origin
-  const promptWith = (writeKey: string | null) =>
+  const promptWith = (writeKey: string | null, agentKey: string | null) =>
+    buildAgentBlock({
+      client: agent.client,
+      origin,
+      agentsUrl: `${origin}${agentsPath(productId)}`,
+      agentKey,
+      ...connectAppTask(setupWith(writeKey)),
+    })
+  const setupWith = (writeKey: string | null) =>
     buildSetupPrompt({
       origin,
       productId,
@@ -47,24 +65,41 @@ export function useSetupPrompt(productId: string) {
     })
 
   const create = useMutation({
-    mutationFn: () =>
-      unwrap(
+    mutationFn: async () => {
+      const { secret } = await unwrap(
         api.products[':id'].keys.$post({
           param: { id: productId },
           json: { name: nextAgentKeyName(keys.data?.keys ?? []) },
         }),
-      ),
-    onSuccess: async ({ secret }) => {
+      )
+      // Shown only once, so nothing after this may lose it.
       setFreshKey(secret)
-      setAutoCopied(await copyToClipboard(promptWith(secret)))
-      await queryClient.invalidateQueries({ queryKey: ['keys', productId] })
+      // The app can be wired up without it, so the step goes on when there is none.
+      const agentKey = await createAgentKey(
+        productId,
+        agent.label,
+        agentKeys.data?.keys ?? [],
+      ).catch(() => null)
+      setFreshAgentKey(agentKey)
+      return { secret, agentKey }
+    },
+    onSuccess: async ({ secret, agentKey }) => {
+      setAutoCopied(await copyToClipboard(promptWith(secret, agentKey)))
+      await Promise.all(
+        [['keys', productId], agentKeysQuery(productId).queryKey].map(
+          (queryKey) => queryClient.invalidateQueries({ queryKey }),
+        ),
+      )
     },
   })
   const active = (keys.data?.keys ?? []).filter((key) => !key.revoked_at).length
   return {
     freshKey,
+    /** Creating the write key worked and the agent key did not. */
+    noAgentKey: create.isSuccess && freshAgentKey === null,
+    agent,
     autoCopied,
-    prompt: promptWith(freshKey),
+    prompt: promptWith(freshKey, freshAgentKey),
     curl: buildTrackCurl(origin, freshKey),
     atKeyLimit: active >= limits.activeWriteKeysPerProduct,
     create,

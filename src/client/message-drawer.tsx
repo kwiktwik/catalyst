@@ -8,6 +8,8 @@ import {
   notSentAgainSentence,
   placePath,
 } from '../worker/explain'
+import { messageTask } from './agent-block'
+import { AskAgent } from './agent-key'
 import { api, live, unwrap } from './api'
 import { personPath } from './paths'
 import { rulePath } from './rules/model'
@@ -292,7 +294,12 @@ export function MessageDrawer({
       ) : (
         <SkeletonRows />
       )}
-      {delivery ? <Facts productId={productId} delivery={delivery} /> : null}
+      {delivery ? (
+        <>
+          <AskAgent productId={productId} task={messageTask(delivery)} />
+          <Facts productId={productId} delivery={delivery} />
+        </>
+      ) : null}
     </Drawer>
   )
 }

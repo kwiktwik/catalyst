@@ -1,5 +1,8 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { Link } from 'react-router'
 import { limits } from '../../worker/limits'
+import { agentClients } from '../agent-block'
+import { agentsPath, WhatAgentsRead } from '../agent-key'
 import { api, unwrap } from '../api'
 import {
   Button,
@@ -8,6 +11,8 @@ import {
   CopyButton,
   ErrorLine,
   errorFor,
+  linkLook,
+  Tabs,
 } from '../ui'
 import { statusKey } from './model'
 import type { SetupPrompt } from './setup-prompt'
@@ -63,7 +68,8 @@ export function ConnectApp({
   /** A sample event may be sent: no rule is on. */
   sample: boolean
 }) {
-  const { freshKey, autoCopied, prompt, curl, atKeyLimit, create } = setup
+  const { freshKey, autoCopied, prompt, curl, atKeyLimit, create, agent } =
+    setup
   return (
     <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
       <div className="min-w-0 space-y-3">
@@ -81,7 +87,7 @@ export function ConnectApp({
           ) : atKeyLimit ? (
             `This product already has ${limits.activeWriteKeysPerProduct} active keys. Revoke one under Settings → Write keys to create another here, or copy the prompt below.`
           ) : (
-            'Creates a write key and copies one prompt that holds it. Paste it into your agent.'
+            'Creates a write key for your server and a read key for your agent, and copies one prompt that holds both. Paste it into your agent.'
           )}
         </p>
         <div className="flex flex-wrap gap-2">
@@ -107,9 +113,26 @@ export function ConnectApp({
           )}
         </div>
         <ErrorLine message={errorFor(create.error, null)} />
-        <CodeBlock label="Prompt for your agent" tall>
-          {prompt}
-        </CodeBlock>
+        {setup.noAgentKey ? (
+          <p className="text-muted">
+            No agent key was made, so the prompt asks for one. Create it on{' '}
+            <Link to={agentsPath(productId)} className={linkLook}>
+              Agents
+            </Link>
+            .
+          </p>
+        ) : null}
+        {freshKey ? null : <WhatAgentsRead />}
+        <Tabs
+          label="Your coding agent"
+          tabs={agentClients}
+          selected={agent.client}
+          onSelect={agent.choose}
+        >
+          <CodeBlock label="Prompt for your agent" tall>
+            {prompt}
+          </CodeBlock>
+        </Tabs>
       </div>
       <div className="min-w-0 space-y-6">
         <div className="space-y-3">
