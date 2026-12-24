@@ -16,6 +16,7 @@ import {
   flowMessages,
   flowOf,
   flowsOn,
+  handle,
   hour,
   liveFlow,
   message,
@@ -23,12 +24,15 @@ import {
   newFlowSetup,
   type Owner,
   publishOk,
+  pump,
   runRows,
   textsSent,
   tickPump,
   turnOff,
   wait,
+  watchedDb,
 } from './flows'
+import { trackOk } from './waits'
 
 /** KWIK-2178 12.1, 12.2, 12.4 and 12.5: who is where in a flow, taking them out, and copying a flow. */
 
@@ -270,6 +274,38 @@ it('12.4: "Stop everyone on the old version" stops them and no one else', async 
   await happen(setup, 'u_3')
   await tickPump(setup, Date.now() + hour + minute)
   expect(textsSent(setup)).toEqual(['three'])
+})
+
+it('12.4: an event that was read before "Stop everyone" starts the new version, not the old one', async () => {
+  const setup = await newFlowSetup()
+  const draft = (text: string) =>
+    flowOf([wait('w1', 3600), message('m1', setup.channelId, text)])
+  const flow = await liveFlow(setup, draft('one'))
+  await trackOk(setup, { event: 'cart_abandoned', user_id: 'u_1' })
+  const [body] = setup.queue.take()
+  // Between the two batches of `decideFlows`: the old version is read, no run is stored.
+  let published = 0
+  const slow = watchedDb(setup.env, async (run, sql) => {
+    const result = await run()
+    if (sql.includes('v.id AS version_id') && published++ === 0) {
+      await publishOver(setup, flow.id, draft('two'), 'stop')
+    }
+    return result
+  })
+  await handle(slow, body, Date.now())
+  expect(published).toBe(1)
+  expect(await runRows(setup.productId)).toEqual([])
+  // The event goes on as a message of its own, and reads the version of now.
+  await pump(setup)
+  const { results } = await env.DB.prepare(
+    `SELECT v.number, r.status FROM flow_runs r JOIN flow_versions v ON v.id = r.version_id
+     WHERE r.product_id = ?1`,
+  )
+    .bind(setup.productId)
+    .all()
+  expect(results).toEqual([{ number: 2, status: 'active' }])
+  await tickPump(setup, Date.now() + hour + minute)
+  expect(textsSent(setup)).toEqual(['two'])
 })
 
 it('12.4: of a converted flow, the rule’s own messages are an old version from its second publish on', async () => {

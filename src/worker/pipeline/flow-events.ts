@@ -56,15 +56,24 @@ async function runId(flowId: string, eventId: string): Promise<string> {
 }
 
 /**
- * Nobody has decided this event, and its outcomes are as they were read. `?1`
- * is the product, `?2` the event and `?3` the outcomes. Every statement of the
- * batch asks for it, so the batch applies whole or not at all.
+ * Nobody has decided this event, its outcomes are as they were read, and every
+ * flow it was matched against still has the version that was read: "Stop
+ * everyone on the old version" may have ended its runs a moment ago, and a run
+ * started now would be one it missed. A flow that is no longer on is left out:
+ * it starts nothing anyway. `?1` is the product, `?2` the event, `?3` the
+ * outcomes and `?4` the versions. Every statement of the batch asks for it, so
+ * the batch applies whole or not at all.
  */
-const undecided = `e.product_id = ?1 AND e.event_id = ?2 AND e.flows_decided_at IS NULL AND e.outcomes IS ?3`
+const undecided = `e.product_id = ?1 AND e.event_id = ?2 AND e.flows_decided_at IS NULL AND e.outcomes IS ?3
+  AND NOT EXISTS (
+    SELECT 1 FROM json_each(?4) q
+    JOIN flows f ON f.id = q.value->>'flow' AND f.status = 'on' AND f.deleted_at IS NULL
+    WHERE ${liveVersionOf} IS NOT q.value->>'version'
+  )`
 
 /**
- * Two D1 calls. Throws when another run of the same event wrote in between;
- * the caller tries again with a message of its own.
+ * Two D1 calls. Throws when another run of the same event wrote in between,
+ * or a flow got a new version; the caller tries again with a message of its own.
  */
 export async function decideFlows(
   env: Bindings,
@@ -134,23 +143,32 @@ export async function decideFlows(
       })),
   )
 
+  const versionsRead = JSON.stringify(
+    listening.map((flow) => ({ flow: flow.id, version: flow.version_id })),
+  )
   const write = (sql: string, ...values: unknown[]) =>
-    env.DB.prepare(sql).bind(productId, eventId, event.outcomes, ...values)
+    env.DB.prepare(sql).bind(
+      productId,
+      eventId,
+      event.outcomes,
+      versionsRead,
+      ...values,
+    )
   const results = await env.DB.batch([
     // Exits come before starts. Each run leaves on the exit events of the version it is on.
     write(
       `UPDATE flow_runs SET status = 'ended', exit_reason = 'exit_event_happened', step_id = NULL,
-         due_at = NULL, lease_until = NULL, updated_at = ?7
-       WHERE product_id = ?1 AND user_id = ?4 AND status = 'active'
+         due_at = NULL, lease_until = NULL, updated_at = ?8
+       WHERE product_id = ?1 AND user_id = ?5 AND status = 'active'
          AND EXISTS (SELECT 1 FROM events e WHERE ${undecided})
          AND EXISTS (
            SELECT 1 FROM flow_versions v, json_each(v.definition, '$.exit_events') x
-           WHERE v.id = flow_runs.version_id AND x.value = ?5
+           WHERE v.id = flow_runs.version_id AND x.value = ?6
          )
          AND (
            SELECT t.occurred_at FROM events t
            WHERE t.product_id = flow_runs.product_id AND t.event_id = flow_runs.event_id
-         ) < ?6`,
+         ) < ?7`,
       event.user_id,
       event.name,
       event.occurred_at,
@@ -163,13 +181,13 @@ export async function decideFlows(
       write(
         `INSERT INTO flow_runs (id, product_id, flow_id, version_id, event_id, user_id, entry,
            due_at, lease_until, status, created_at, updated_at)
-         SELECT ?4, e.product_id, f.id, ?6, e.event_id, e.user_id, ?7, ?8, ?9, 'active', ?8, ?8
-         FROM events e JOIN flows f ON f.id = ?5 AND f.status = 'on' AND f.deleted_at IS NULL
-         WHERE ${undecided} AND NOT (?7 = 'once_at_a_time' AND EXISTS (
+         SELECT ?5, e.product_id, f.id, ?7, e.event_id, e.user_id, ?8, ?9, ?10, 'active', ?9, ?9
+         FROM events e JOIN flows f ON f.id = ?6 AND f.status = 'on' AND f.deleted_at IS NULL
+         WHERE ${undecided} AND NOT (?8 = 'once_at_a_time' AND EXISTS (
            SELECT 1 FROM flow_runs r
            WHERE r.product_id = e.product_id AND r.user_id = e.user_id AND r.flow_id = f.id
              AND r.status = 'active' AND r.entry = 'every_time'
-         )) AND NOT EXISTS (SELECT 1 FROM deliveries d WHERE d.id = ?10)
+         )) AND NOT EXISTS (SELECT 1 FROM deliveries d WHERE d.id = ?11)
          ON CONFLICT DO NOTHING`,
         flow.runId,
         flow.id,
@@ -188,11 +206,11 @@ export async function decideFlows(
             write(
               `INSERT INTO deliveries (id, product_id, rule_id, event_id, user_id, channel_id,
                  status, reason, attempts, created_at, updated_at, flow_run_id)
-               SELECT ?4, r.product_id, ?5, r.event_id, r.user_id,
-                 coalesce((SELECT s.channel_id FROM rules s WHERE s.id = ?5), ''),
-                 'skipped', '${convertedReason}', 0, ?7, ?7, r.id
+               SELECT ?5, r.product_id, ?6, r.event_id, r.user_id,
+                 coalesce((SELECT s.channel_id FROM rules s WHERE s.id = ?6), ''),
+                 'skipped', '${convertedReason}', 0, ?8, ?8, r.id
                FROM flow_runs r
-               WHERE r.id = ?6 AND EXISTS (SELECT 1 FROM events e WHERE ${undecided})
+               WHERE r.id = ?7 AND EXISTS (SELECT 1 FROM events e WHERE ${undecided})
                ON CONFLICT DO NOTHING`,
               flow.ruleMessageId,
               flow.source_rule_id,
@@ -205,14 +223,14 @@ export async function decideFlows(
     // the person inside, or was turned off a moment ago, or came after the rule
     // it replaces; then it did nothing.
     write(
-      `UPDATE events AS e SET flows_decided_at = ?4, outcomes = CASE WHEN ?5 IS NULL THEN e.outcomes ELSE (
+      `UPDATE events AS e SET flows_decided_at = ?5, outcomes = CASE WHEN ?6 IS NULL THEN e.outcomes ELSE (
          SELECT json_group_array(json(CASE
            WHEN o.value->>'flow_id' IS NOT NULL AND o.value->>'result' = 'matched' AND NOT EXISTS (
              SELECT 1 FROM flow_runs r
              WHERE r.product_id = ?1 AND r.event_id = ?2 AND r.flow_id = o.value->>'flow_id'
            ) THEN json_set(o.value, '$.result', 'already_in_flow')
            ELSE o.value END))
-         FROM json_each(?5) o
+         FROM json_each(?6) o
          WHERE o.value->>'flow_id' IS NULL OR o.value->>'result' <> 'matched' OR EXISTS (
            SELECT 1 FROM flow_runs r
            WHERE r.product_id = ?1 AND r.user_id = e.user_id AND r.flow_id = o.value->>'flow_id'
@@ -232,7 +250,9 @@ export async function decideFlows(
     ),
   ])
   if (results.at(-1)?.meta.changes === 0) {
-    throw new Error('Another run of this event wrote at the same time.')
+    throw new Error(
+      'Another run of this event or a publish wrote at the same time.',
+    )
   }
   await publishRuns(
     env,

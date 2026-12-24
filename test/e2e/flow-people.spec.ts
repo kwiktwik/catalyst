@@ -57,12 +57,20 @@ async function liveFlow(page: Page, productId: string, steps: unknown[]) {
   return id
 }
 
-const inside = (page: Page, productId: string, flowId: string) =>
+/**
+ * How many have come to a wait. A person is inside a moment earlier, and the
+ * step that then takes them to the wait would undo a `due_at` moved before it.
+ */
+const waiting = (page: Page, productId: string, flowId: string) =>
   expect.poll(
     async () => {
-      const path = `/api/products/${productId}/flows/${flowId}`
-      const { body } = await api<{ flow: Flow }>(page, 'GET', path)
-      return body.flow.people_inside
+      const path = `/api/products/${productId}/flows/${flowId}/people`
+      const { body } = await api<{ steps: { waiting: number }[] }>(
+        page,
+        'GET',
+        path,
+      )
+      return body.steps.reduce((sum, step) => sum + step.waiting, 0)
     },
     { timeout: 20_000 },
   )
@@ -115,7 +123,7 @@ for (const { name: size, width, height } of sizes) {
       ])
       const key = await writeKey(page, productId)
       await sendEvents(page.request, key, [cart('u_goes'), cart('u_stays')])
-      await inside(page, productId, flowId).toBe(2)
+      await waiting(page, productId, flowId).toBe(2)
       d1(
         `UPDATE flow_runs SET due_at = ${Date.now() - 1000} WHERE product_id = ${q(productId)} AND user_id = 'u_goes'`,
       )
@@ -271,6 +279,7 @@ for (const { name: size, width, height } of sizes) {
       await expect(page.getByText('1 person inside')).toBeVisible({
         timeout: 20_000,
       })
+      await waiting(page, productId, flowUrl.split('/').at(-1) ?? '').toBe(1)
       const past = Date.now() - 1000
       d1(
         `UPDATE flow_runs SET due_at = ${past} WHERE product_id = ${q(productId)} AND status = 'active'`,

@@ -461,14 +461,21 @@ export async function updateFlow(
 
 /**
  * The runs inside a flow end now. In the batch after the write that turned the
- * flow off or deleted it: until then an event may still start one.
+ * flow off or, with `deleted`, deleted it: until then an event may still start one.
  */
-function stopEveryone(env: Bindings, flowId: string, now: number) {
+function stopEveryone(
+  env: Bindings,
+  flowId: string,
+  now: number,
+  { deleted }: { deleted: boolean },
+) {
+  // Only after the write that did it: a delete may have been refused.
+  const over = deleted ? 'deleted_at IS NOT NULL' : "status <> 'on'"
   return env.DB.prepare(
     `UPDATE flow_runs SET status = 'ended', exit_reason = 'flow_off', step_id = NULL,
        due_at = NULL, lease_until = NULL, updated_at = ?2
      WHERE flow_id = ?1 AND status = 'active'
-       AND EXISTS (SELECT 1 FROM flows WHERE id = ?1 AND (status <> 'on' OR deleted_at IS NOT NULL))`,
+       AND EXISTS (SELECT 1 FROM flows WHERE id = ?1 AND ${over})`,
   ).bind(flowId, now)
 }
 
@@ -530,7 +537,7 @@ export async function turnOffFlow(
     ),
     ...(people === 'stop'
       ? [
-          stopEveryone(env, row.id, now),
+          stopEveryone(env, row.id, now, { deleted: false }),
           ...stopRule(env, row.id, now, { deleted: false }),
         ]
       : []),
@@ -582,7 +589,7 @@ export async function deleteFlow(
         now,
       }),
     ),
-    stopEveryone(env, row.id, now),
+    stopEveryone(env, row.id, now, { deleted: true }),
     ...stopRule(env, row.id, now, { deleted: true }),
     ...settleFinishing(env, row.id, now),
   ])

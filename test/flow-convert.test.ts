@@ -333,13 +333,18 @@ describe('turned off with a message of the rule still waiting', () => {
 
   it('deleted: it is not sent, and the rule is gone with the flow', async () => {
     const { setup, rule, flow } = await waiting()
-    // A delete that is refused stops nothing.
+    await happen(setup, 'u_2')
+    // A delete that is refused stops nothing, and nobody.
     await turnOff(setup, flow.id, 'finish')
     const refused = await flowCall(setup, 'DELETE', `/${flow.id}?revision=1`)
     expect(refused.status).toBe(409)
     expect(await ruleMessages(setup, rule.id)).toEqual(['scheduled'])
+    expect(await runRows(setup.productId)).toMatchObject([{ status: 'active' }])
 
     expect((await flowCall(setup, 'DELETE', `/${flow.id}`)).status).toBe(200)
+    expect(await runRows(setup.productId)).toMatchObject([
+      { status: 'ended', exit_reason: 'flow_off' },
+    ])
     expect(await ruleInD1(rule.id)).toMatchObject({
       enabled: 0,
       deleted_at: expect.any(Number),

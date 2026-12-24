@@ -223,7 +223,7 @@ The builder names no channel kind: the message editor, the template picker and t
 ## Running
 
 1. **An event: rules first, then flows.** `processEvent` stores and publishes the rules' messages before it looks at flows. An error in the flow part is caught and logged (`event_flows_failed`), and that part goes back on `catalyst-events` by itself as `{ "type": "flow_event", "product_id", "event_id" }`. So it never stops, delays or repeats a rule.
-2. **An event is decided once.** `decideFlows` ends the runs the event is an exit event of, then starts the live flows it is the trigger of, and sets `events.flows_decided_at`, all in one batch. Every statement in it applies only while that column is empty. A crash before the batch loses nothing, and a replay never starts a flow its first copy did not start. An event stored while flows were off, by an older Worker, or as a sample is closed from the beginning.
+2. **An event is decided once.** `decideFlows` ends the runs the event is an exit event of, then starts the live flows it is the trigger of, and sets `events.flows_decided_at`, all in one batch. Every statement in it applies only while that column is empty and each flow still has the live version that was read. If a publish came in between, nothing is written and the event is read again, so "Stop everyone on the old version" misses nobody. A crash before the batch loses nothing, and a replay never starts a flow its first copy did not start. An event stored while flows were off, by an older Worker, or as a sample is closed from the beginning.
 3. **A run** is one person in one flow. Its id comes from SHA-256 of `flow_id:event_id`. Starting it puts `{ "type": "run", "id" }` on `catalyst-events`. Of two events at the same moment the index `flow_runs_one_active` lets one start; the other is recorded as `already_in_flow` (docs/EVENTS.md).
 4. **`advanceRun`** reads the version the person entered, goes through the steps in memory up to the next wait, and stores the steps passed, the messages and the new place in one batch. Each statement applies only while the run still stands where it was read, so a message that comes twice moves the run once.
 5. **The cron** publishes the runs whose `due_at` has passed, up to 1000 a tick, and those whose lease (10 minutes) ran out because their message was lost.
@@ -259,7 +259,7 @@ Prefer the switch to a rollback: a Worker from before flows skips each flow mess
 
 ### D1 calls
 
-A batch counts as one. An `event` message makes at most 11 calls: 9 as a rule, 2 more when another copy of the same event wrote in between. A `run` message makes 4. So a full batch of 50 stays under 600, and D1 allows 1000 on the Free plan. `test/flow-once.test.ts` counts them.
+A batch counts as one. An `event` message makes at most 11 calls: 9 as a rule, 2 more when another copy of the same event, or a publish, wrote in between. A `run` message makes 4. So a full batch of 50 stays under 600, and D1 allows 1000 on the Free plan. `test/flow-once.test.ts` counts them.
 
 ## Tables
 
