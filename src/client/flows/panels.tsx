@@ -23,6 +23,7 @@ import {
   waitSecondsOf,
 } from '../rules/model'
 import { Button, ErrorLine, inputBase, inputLook, labelLook } from '../ui'
+import { entryLabels } from './step-words'
 
 /**
  * The settings of the parts that are not a message. Each keeps what is typed as
@@ -60,12 +61,12 @@ export function StartPanel({
   const entries = [
     {
       value: 'once_at_a_time',
-      label: 'Once at a time',
+      label: entryLabels.once_at_a_time,
       note: 'Someone who is inside is not started again until they are through.',
     },
     {
       value: 'every_time',
-      label: 'Every time',
+      label: entryLabels.every_time,
       note: 'Each event starts the flow, also for someone who is inside.',
     },
   ] as const

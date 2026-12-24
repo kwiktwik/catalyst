@@ -16,6 +16,7 @@ import { checkTestSend, testChannel, testUserId } from './channel-writes'
 import {
   changedFlow,
   checkWhole,
+  draftOf,
   requireFlow,
   triggerEvent,
   unfinished,
@@ -63,7 +64,11 @@ export async function sendFlowMessages(
   if (revision !== undefined && revision !== row.draftRevision) {
     throw await changedFlow(env, row)
   }
-  const { problems, flow, channels } = await checkWhole(env, productId, row)
+  const { problems, flow, channels } = await checkWhole(
+    env,
+    productId,
+    draftOf(row),
+  )
   if (!flow || problems.length > 0) throw unfinished(problems, 'send it')
   const event = await triggerEvent(env, productId, flow, event_id)
   const { path, traits } = await tryFlow(env, productId, flow, channels, event)

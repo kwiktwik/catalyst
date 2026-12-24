@@ -9,7 +9,7 @@ import { type AppEnv, apiError, appOrigin } from '../http'
 import { limits } from '../limits'
 import { gitSha } from '../sha'
 import { register, type ToolContext } from './tool'
-import { tools } from './tools'
+import { toolsOn } from './tools'
 
 const may: Record<AgentAccess, string> = {
   read: 'This key reads one product and changes nothing; the tools that need Build access are refused.',
@@ -27,7 +27,9 @@ function serverFor(context: ToolContext): McpServer {
     { name: 'catalyst', title: 'Catalyst', version: gitSha },
     { instructions: instructions(context.access) },
   )
-  for (const definition of tools) register(server, definition, context)
+  for (const definition of toolsOn(context.env)) {
+    register(server, definition, context)
+  }
   return server
 }
 

@@ -60,6 +60,33 @@ export function LastChanged({
   )
 }
 
+/** In an editor that took over what someone else saved, because nothing was unsaved in it. */
+export function ChangedByOther({
+  what,
+  change,
+  onSeen,
+}: {
+  what: 'flow'
+  change: LastChange
+  onSeen: () => void
+}) {
+  const who = useWho()
+  return (
+    <Callout
+      tone="idle"
+      role="status"
+      action={
+        <Button variant="quiet" onClick={onSeen}>
+          OK
+        </Button>
+      }
+    >
+      Changed by {who(change.by)}, {formatTime(change.at)}. You see the {what}{' '}
+      as it is now.
+    </Callout>
+  )
+}
+
 /** What a `409 changed` says, `null` for every other error. */
 export function conflictOf(error: Error | null): ChangedSince | null {
   return error instanceof ApiError && error.code === 'changed'

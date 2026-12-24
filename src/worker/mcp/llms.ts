@@ -1,9 +1,13 @@
+import type { Bindings } from '../env'
 import { limits } from '../limits'
 import { toolText } from './tool'
-import { tools } from './tools'
+import { toolsOn } from './tools'
 
 /** `/llms.txt`: what an agent that has no key yet can know. */
-export function llmsText(origin: string): string {
+export function llmsText(
+  env: Pick<Bindings, 'PREVIEW_FEATURES'>,
+  origin: string,
+): string {
   return `# Catalyst
 
 > Catalyst sends messages to an app's users when things happen in that app. The app sends events; a person writes rules that turn an event into a message on a connected channel.
@@ -25,7 +29,9 @@ Plain HTTP and JSON, no SDK. \`Authorization: Bearer ck_…\`, a write key. It b
 
 MCP over Streamable HTTP at \`${origin}/mcp\`. \`Authorization: Bearer ca_…\`, an agent key: one product, 120 calls a minute. A person creates it on the product's Agents screen, with Read or Build access; the screen also gives the command for each client. What would message real people or delete something waits for that person's approval in the browser.
 
-${tools.map((tool) => `- \`${tool.name}\`: ${toolText(tool)}`).join('\n')}
+${toolsOn(env)
+  .map((tool) => `- \`${tool.name}\`: ${toolText(tool)}`)
+  .join('\n')}
 
 Start with \`check_setup\`. Addresses are masked and unsubscribe links are removed from every result.
 

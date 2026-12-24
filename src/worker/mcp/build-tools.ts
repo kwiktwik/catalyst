@@ -2,13 +2,8 @@ import { z } from 'zod'
 import { usersWithAddress } from '../addresses'
 import { type ChannelAdapter, getChannel } from '../channels'
 import { limits } from '../limits'
-import {
-  type ApprovalJson,
-  type Ask,
-  askApproval,
-  readApproval,
-} from '../services/approvals'
-import { type Actor, changedRefusal, revisionField } from '../services/changes'
+import { type ApprovalJson, readApproval } from '../services/approvals'
+import { changedRefusal } from '../services/changes'
 import {
   channelTestBody,
   checkTestSend,
@@ -37,11 +32,16 @@ import { withChannel } from '../services/rules'
 import { listWriteKeys, newWriteKeyBody } from '../services/write-keys'
 import { dataKey, maskAnyAddress } from './redact'
 import {
+  actorOf,
+  approvalUrl,
+  ask,
   channelIds,
   fixJson,
   id,
   personHelp,
+  requestIdOf,
   requirePerson,
+  revision,
   ruleIds,
   ruleOut,
   screen,
@@ -55,45 +55,9 @@ import { dataNote, type Tool, type ToolContext, tool } from './tool'
  * person approves it on a page, and no tool here can do that.
  */
 
-function actorOf(context: ToolContext): Actor {
-  return { type: 'agent', id: context.agentKeyId }
-}
-
-const revision = revisionField
-  .unwrap()
-  .describe(
-    'The "revision" you read. Refused when someone changed it since: read it again first.',
-  )
-
 /** A link a person opens to do what no agent may. */
 function link(url: string, nextStep: string) {
   return { result: { status: 'needs_person', url, next_step: nextStep } }
-}
-
-function approvalUrl(context: ToolContext, approvalId: string): string {
-  return screen(context, `approvals/${encodeURIComponent(approvalId)}`)
-}
-
-/** Stores the action and answers with the page where a person approves it. */
-async function ask(context: ToolContext, wanted: Ask) {
-  const approval = await askApproval(
-    context.env,
-    context.productId,
-    context.agentKeyId,
-    wanted,
-  )
-  return {
-    people: wanted.userId ? [wanted.userId] : [],
-    result: {
-      status: 'needs_approval',
-      approval_id: approval.id,
-      approval_url: approvalUrl(context, approval.id),
-      asks_to: approval.ask,
-      expires_at: approval.expires_at,
-      next_step:
-        'Nothing has happened yet. Stop, and show the person approval_url: only they can approve it, in their browser. When they say they did, call get_approval with this approval_id. Do not do the action again.',
-    },
-  }
 }
 
 function channelOut(context: ToolContext, row: ChannelRow) {
@@ -367,8 +331,6 @@ const editFields = {
   ),
 }
 
-const requestIdError = `Send a request_id of your own, at most ${limits.requestId.max} characters.`
-
 const ruleTools: Tool[] = [
   tool({
     name: 'create_rule',
@@ -377,13 +339,7 @@ const ruleTools: Tool[] = [
     description:
       'Creates a rule that is off, so it sends nothing. After it: test_rule, then turn_on_rule.',
     input: z.strictObject({
-      request_id: z
-        .string({ error: requestIdError })
-        .min(limits.requestId.min, { error: requestIdError })
-        .max(limits.requestId.max, { error: requestIdError })
-        .describe(
-          'Your own id for this rule, like "welcome-1". Sent again after an error, it returns the rule made first and never makes a second one.',
-        ),
+      request_id: requestIdOf('rule', 'welcome-1'),
       name: newRuleBody.shape.name.describe(ruleFields.name),
       event_name: newRuleBody.shape.event_name.describe(ruleFields.event_name),
       conditions: newRuleBody.shape.conditions.describe(ruleFields.conditions),

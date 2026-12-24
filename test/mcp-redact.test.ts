@@ -1,6 +1,7 @@
 import { env } from 'cloudflare:test'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { maskAnyAddress, redact } from '../src/worker/mcp/redact'
+import { flowOf, liveFlow, wait } from './flows'
 import { addMessages } from './home'
 import { type Mcp, mcpFor } from './mcp'
 import { createRuleOk, deliveryRows, drainAll } from './rules'
@@ -44,7 +45,13 @@ function leaks(text: string): string[] {
   return found
 }
 
-type World = { setup: EmailSetup; mcp: Mcp; link: string; messageId: string }
+type World = {
+  setup: EmailSetup
+  mcp: Mcp
+  link: string
+  messageId: string
+  flowId: string
+}
 
 /** One person whose address and link are in every place 5.7 lists. */
 async function newWorld(): Promise<World> {
@@ -116,6 +123,32 @@ async function newWorld(): Promise<World> {
     },
   })
   await drainAll(setup)
+  // The same in a flow: what Test fills in, and a trigger that quotes an address.
+  const flow = await liveFlow(setup, {
+    trigger: { event: 'signed_up', conditions: [] },
+    exit_events: ['order_paid'],
+    steps: [
+      {
+        id: 'm1',
+        type: 'message',
+        channel_id: setup.channelId,
+        message: {
+          subject: '{{ user.traits.bio }}',
+          html: '{{ event.properties.note }} {{ unsubscribe_url }}',
+        },
+      },
+      {
+        id: 'c1',
+        type: 'condition',
+        all: [
+          { path: 'properties.contact', op: 'eq', value: 'nobody' },
+          { path: 'properties.link', op: 'eq', value: 'none' },
+        ],
+        yes: [],
+        no: [wait('w1')],
+      },
+    ],
+  })
   const rows = await deliveryRows(setup.productId)
   const messageId = rows.find((row) => row.event_id === 'e:2')?.id ?? ''
   await setDelivery(messageId, {
@@ -124,11 +157,17 @@ async function newWorld(): Promise<World> {
     last_error: `${JSON.stringify({ to: written, link })} ${'x'.repeat(400)}${email.slice(0, 12)}`,
     provider_address: '919876543210',
   })
-  return { setup, mcp: await mcpFor(setup, 'build'), link, messageId }
+  return {
+    setup,
+    mcp: await mcpFor(setup, 'build'),
+    link,
+    messageId,
+    flowId: flow.id,
+  }
 }
 
 it('5.7: an address and an unsubscribe link in every place are in no tool’s result', async () => {
-  const { setup, mcp, link, messageId } = await newWorld()
+  const { setup, mcp, link, messageId, flowId } = await newWorld()
 
   // They really are in every place first, or this test would prove nothing.
   const stored = async (sql: string) =>
@@ -164,7 +203,7 @@ it('5.7: an address and an unsubscribe link in every place are in no tool’s re
   }[]
   const calls: Record<string, Record<string, unknown>[]> = {
     check_setup: [{}],
-    get_guide: [{}, { step: 'connect_app' }],
+    get_guide: [{}, { step: 'connect_app' }, { step: 'flows' }],
     list_channel_kinds: [{}],
     list_channels: [{}],
     list_templates: [{ channel_id: channelId }],
@@ -181,6 +220,9 @@ it('5.7: an address and an unsubscribe link in every place are in no tool’s re
         },
       },
     ],
+    list_flows: [{}],
+    get_flow: [{ flow_id: flowId }],
+    list_flow_people: [{ flow_id: flowId }, { flow_id: flowId, step_id: 'w1' }],
     list_events: [{}, { event_id: 'e:2' }],
     list_event_names: [{}],
     list_messages: [{}, { status: 'failed' }],
@@ -217,13 +259,35 @@ it('5.7: an address and an unsubscribe link in every place are in no tool’s re
     unsubscribe_person: [{ user_id: 'u_1', medium: 'email' }],
     resubscribe_person: [{ user_id: 'u_1', medium: 'email' }],
     delete_person: [{ user_id: 'u_1' }],
+    create_flow: [
+      {
+        request_id: 'two',
+        name: 'By trait',
+        definition: flowOf([
+          {
+            id: 'm1',
+            type: 'message',
+            channel_id: channelId,
+            message: { subject: '{{ user.traits.email }}', html: link },
+          },
+        ]),
+      },
+    ],
+    update_flow: [{ flow_id: flowId, revision: 2, name: 'Hello' }],
+    test_flow: [{ flow_id: flowId, event_id: 'e:2' }],
+    convert_rule: [{ rule_id: rules[1]?.rule_id }],
+    publish_flow: [{ flow_id: flowId, revision: 3 }],
+    turn_off_flow: [{ flow_id: flowId, people: 'finish' }],
+    remove_person_from_flow: [{ flow_id: flowId, user_id: 'u_1' }],
+    delete_flow: [{ flow_id: flowId, revision: 4 }],
   }
   const { tools } = await mcp.client.listTools()
   expect(Object.keys(calls)).toEqual(tools.map((tool) => tool.name))
   const seen: Record<string, string> = {}
   for (const [name, inputs] of Object.entries(calls)) {
     for (const input of inputs) {
-      const { text, json } = await mcp.tool(name, input)
+      const { text, json, isError } = await mcp.tool(name, input)
+      if (name.includes('flow')) expect(isError, `${name}: ${text}`).toBe(false)
       expect(leaks(text), `${name}: ${text}`).toEqual([])
       seen[name] = (seen[name] ?? '') + text
       if (!json.approval_id) continue
@@ -242,6 +306,7 @@ it('5.7: an address and an unsubscribe link in every place are in no tool’s re
     'explain',
     'get_person',
     'test_rule',
+    'test_flow',
   ]) {
     expect(seen[name], name).toContain('••••.com')
     expect(seen[name], name).toContain('••••3210')

@@ -8,7 +8,7 @@ The var `PREVIEW_FEATURES` in `wrangler.jsonc` has `flows` in it. Taking it out 
 
 | Part                                                             | File                                                                                                                                                                         |
 | ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| What a flow is; `readDraft`, what a save refuses                 | `src/worker/flows/definition.ts`                                                                                                                                             |
+| What a flow is; `readShape` and `readDraft`, what a save refuses | `src/worker/flows/definition.ts`                                                                                                                                             |
 | `checkFlow`, the full check                                      | `src/worker/flows/check.ts`                                                                                                                                                  |
 | `tryFlow`, the walk of Test                                      | `src/worker/flows/try.ts`                                                                                                                                                    |
 | List, read, create, edit, check, test, publish, turn off, delete | `src/worker/services/flows.ts`                                                                                                                                               |
@@ -19,12 +19,13 @@ The var `PREVIEW_FEATURES` in `wrangler.jsonc` has `flows` in it. Taking it out 
 | `advanceRun`, `tickRuns`, runs going on                          | `src/worker/pipeline/flow-runs.ts`                                                                                                                                           |
 | A flow's message before it is sent: `flowMessage`                | `src/worker/pipeline/dispatch.ts`                                                                                                                                            |
 | "Send to me"                                                     | `src/worker/services/flow-send.ts`                                                                                                                                           |
+| An agent's tools, and what a publish approval shows              | docs/MCP.md                                                                                                                                                                  |
 | Routes                                                           | `src/worker/api/flows.ts`, `src/worker/api/flow-people.ts`                                                                                                                   |
 | The builder                                                      | `src/client/flows/`; its pages are `Flow.tsx` and `Flows.tsx` in `src/client/pages/`                                                                                         |
 | The switch                                                       | `src/worker/preview.ts`                                                                                                                                                      |
 | The list of flows and rules, and its numbers                     | `src/client/pages/Rules.tsx`, `src/worker/services/counts.ts`                                                                                                                |
 | Limits                                                           | `src/worker/limits.ts`                                                                                                                                                       |
-| `flows`, `flow_versions`, `flow_runs`, `flow_run_steps`          | `src/worker/db/schema.ts`, `migrations/0015_flows.sql`, `migrations/0016_flow_engine.sql`, `migrations/0017_converted_rules.sql`                                             |
+| `flows`, `flow_versions`, `flow_runs`, `flow_run_steps`          | `src/worker/db/schema.ts`, `migrations/0015_flows.sql`, `migrations/0016_flow_engine.sql`, `migrations/0017_converted_rules.sql`, `migrations/0018_flow_request_id.sql`      |
 | Tests                                                            | `test/flow-*.test.ts`; `flows.spec.ts`, `flow-people.spec.ts`, `flow-why.spec.ts` and `flows-off.spec.ts` in `test/e2e/`; helpers in `test/flows.ts` and `test/converted.ts` |
 
 ## The definition
@@ -78,6 +79,8 @@ The var `PREVIEW_FEATURES` in `wrangler.jsonc` has `flows` in it. Taking it out 
 - `invalid_draft`: a value of the wrong type, a step without an id (1 to 50 letters, digits, `_`, `-`) or of an unknown type, steps nested more than 20 deep, or more than 256 KB. The answer has `step_id` when it is about one step.
 - `repeated_step_id`: two steps with one id, wherever they are. A message's id comes from its step's id.
 
+The routes answer with the first of these. `readShape` finds all of them, which is what an agent gets (docs/MCP.md).
+
 Keys a flow does not have are left out of what is stored.
 
 **The check finds the rest, all at once.** `GET …/flows/:flowId/check` answers:
@@ -113,7 +116,7 @@ All under `/api/products/:id`, with the session cookie.
 | ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `GET /flows`                          | Oldest first, without the drafts. `trigger_event`, `conditions`, `messages` and `channel_ids` are those of the live version, of the draft before the first publish               |
 | `POST /flows`                         | `{ name, draft? }`. Without a draft, an empty one                                                                                                                                |
-| `GET /flows/:flowId`                  | With the draft                                                                                                                                                                   |
+| `GET /flows/:flowId`                  | With the draft, and `last_change`: who changed the flow last, and when                                                                                                           |
 | `PATCH /flows/:flowId`                | `{ name?, draft?, revision? }`. The draft replaces the stored one whole. `409 changed` as for a rule (docs/CHANGES.md)                                                           |
 | `GET /flows/:flowId/check`            | The full check, `?templates=skip` without the providers. Stores nothing                                                                                                          |
 | `POST /flows/:flowId/test`            | `{ event_id }`: Test                                                                                                                                                             |
@@ -211,7 +214,8 @@ The two numbers come from `GET /api/products/:id/rules/counts`, `{ counts: { "<r
 
 `/flows/new` offers three starting points and a block for a coding agent, and `/flows/:flowId` is the builder: the steps from top to bottom, and the settings of the chosen one beside them. Under 1024 pixels the settings open over the steps. `?step=<step id>` opens that step, and `?step=:test` opens Test: links from a message and from Home use it.
 
-- **The draft saves itself** (`autosave.ts`): 600 ms after the last change, and at the latest 1200 ms after the first. The header says "Saving…", "Saved" or "Not saved", with the reason below it. Saves, publish and turn off go one after the other, so a person never conflicts with their own save. After `409 changed` nothing is saved until the person chooses "Load theirs" or "Keep mine". Leaving the page saves first, and asks only when that fails.
+- **The draft saves itself** (`autosave.ts`): 600 ms after the last change, and at the latest 1200 ms after the first. The header says "Saving…", "Saved" or "Not saved", with the reason below it. Saves, publish and turn off go one after the other, so a person never conflicts with their own save. After `409 changed` nothing is saved until the person chooses "Load theirs" or "Keep mine".
+- **Someone else's change** shows by itself: the flow is read again every few seconds, the newer draft is loaded, and "Changed by …" stands above the steps until the person closes it. While they have an edit of their own that is not saved, nothing is loaded; their save then meets the `409 changed` above. Leaving the page saves first, and asks only when that fails.
 - **State**: Draft, On, "On, with unpublished changes", Finishing, Off. "Has a problem" stands beside it, and each problem of the check on its step. Turn on and Publish changes run the check first and open the first problem.
 - **Steps**: **+** between any two steps adds one. Move up and Move down in a step's `⋯` go through every gap in reading order, also into and out of the sides of a condition, so the keyboard reaches everything a drag does (`tree.ts`).
 - **Test** saves, then marks the path on the steps until the flow changes. "Send to me" is under it and asks first, with the address in the question.
@@ -265,12 +269,12 @@ A batch counts as one. An `event` message makes at most 11 calls: 9 as a rule, 2
 
 No foreign keys, so an older Worker can still remove a product (docs/RETENTION.md).
 
-| Table            | Holds                                                                                                                                                                                          |
-| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `flows`          | Name, status (`draft`, `on`, `finishing`, `off`), the draft and its revision, the live version (`live_version_id`, or `converted_version_id` for one made from a rule), that rule, `tested_at` |
-| `flow_versions`  | A copy per publish, never changed                                                                                                                                                              |
-| `flow_runs`      | One person in one flow: the version, the wait they are in, `due_at`, the lease, and `active`, `finished` (came to the end) or `ended` with an `exit_reason`                                    |
-| `flow_run_steps` | The steps a run passed: when, and `done`, or `yes` or `no` for a condition. How a message ended is in `deliveries`                                                                             |
+| Table            | Holds                                                                                                                                                                                                                                                    |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `flows`          | Name, status (`draft`, `on`, `finishing`, `off`), the draft and its revision, the live version (`live_version_id`, or `converted_version_id` for one made from a rule), that rule, `tested_at`, and `request_id`, an agent's own id for the flow it made |
+| `flow_versions`  | A copy per publish, never changed                                                                                                                                                                                                                        |
+| `flow_runs`      | One person in one flow: the version, the wait they are in, `due_at`, the lease, and `active`, `finished` (came to the end) or `ended` with an `exit_reason`                                                                                              |
+| `flow_run_steps` | The steps a run passed: when, and `done`, or `yes` or `no` for a condition. How a message ended is in `deliveries`                                                                                                                                       |
 
 ## When something is wrong
 

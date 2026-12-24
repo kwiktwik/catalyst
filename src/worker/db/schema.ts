@@ -328,9 +328,14 @@ export const flows = sqliteTable(
      * after a rollback, and finds here no version it could start as well.
      */
     convertedVersionId: text('converted_version_id'),
+    /** An agent's own id for the call that made the flow, as in `rules`. */
+    requestId: text('request_id'),
   },
   (table) => [
     index('flows_product_id').on(table.productId),
+    uniqueIndex('flows_product_request')
+      .on(table.productId, table.requestId)
+      .where(sql`request_id IS NOT NULL`),
     // One flow at a time takes over from a rule.
     uniqueIndex('flows_source_rule')
       .on(table.sourceRuleId)
@@ -503,6 +508,8 @@ export const approvalActions = [
   'turn_on_rule',
   'update_rule',
   'delete_rule',
+  'publish_flow',
+  'delete_flow',
   'resubscribe_person',
   'delete_person',
 ] as const
@@ -530,7 +537,7 @@ export const approvals = sqliteTable(
     productId: text('product_id').notNull(),
     agentKeyId: text('agent_key_id').notNull(),
     action: text('action', { enum: approvalActions }).notNull(),
-    /** The rule, channel or write key. `null` for a person: that id is only in `user_id`. */
+    /** The rule, flow, channel or write key. `null` for a person: that id is only in `user_id`. */
     targetId: text('target_id'),
     targetName: text('target_name'),
     /** The revision the agent read. An edit since then ends the approval. */

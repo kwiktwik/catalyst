@@ -229,6 +229,22 @@ export type Reach = {
   matched: number
 }
 
+/** How many people sent this event in the days `ruleReach` counts. */
+export async function peopleReached(
+  env: Bindings,
+  productId: string,
+  eventName: string,
+  now: number,
+): Promise<number> {
+  const row = await env.DB.prepare(
+    `SELECT count(DISTINCT user_id) AS n FROM events
+     WHERE product_id = ?1 AND name = ?2 AND received_at > ?3 AND sample = 0`,
+  )
+    .bind(productId, eventName, now - limits.reachDays * 24 * 60 * 60 * 1000)
+    .first<{ n: number }>()
+  return row?.n ?? 0
+}
+
 /** How often a rule's event comes in, and how many of the latest it would match. Samples are left out. */
 export async function ruleReach(
   env: Bindings,

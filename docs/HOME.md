@@ -56,7 +56,7 @@ With flows switched off (docs/DEPLOY.md) only rules count here and below.
 
 ## Step 1 and the agent
 
-The prompt on step 1 is the four-part block of docs/MCP.md, with the setup prompt as its task. **Create key & copy prompt** makes a write key for the server and an agent key with Build access, which the next steps need, and puts both in it. When the agent key cannot be made (10 are active), the write key is still there and the screen links to Agents. Steps 2 to 5 each have their own block behind **Copy for agent**: connect a channel, write a rule, test it, ask to turn it on.
+The prompt on step 1 is the four-part block of docs/MCP.md, with the setup prompt as its task. **Create key & copy prompt** makes a write key for the server and an agent key with Build access, which the next steps need, and puts both in it. When the agent key cannot be made (10 are active), the write key is still there and the screen links to Agents. Steps 2 to 5 each have their own block behind **Copy for agent**: connect a channel, write a rule, test it, ask to turn it on. Steps 4 and 5 speak of the flow when it is a flow they are about.
 
 ## The sample event
 

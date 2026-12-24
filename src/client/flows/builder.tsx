@@ -5,7 +5,12 @@ import { useNavigate, useSearchParams } from 'react-router'
 import type { DraftStep, FlowDraft } from '../../worker/flows/definition'
 import { useCopyBlock } from '../agent-key'
 import { ApiError, api, unwrap } from '../api'
-import { conflictOf, EditConflict, useReadAgain } from '../changes'
+import {
+  ChangedByOther,
+  conflictOf,
+  EditConflict,
+  useReadAgain,
+} from '../changes'
 import { messageProblem, templatesQuery } from '../message-editor'
 import type { Channel, Kind, SeenEventName } from '../rules/model'
 import { usePreview } from '../rules/preview'
@@ -510,8 +515,15 @@ export function FlowBuilder({
   const count = flow.people_inside
   const { replaces } = flow
   const ruleWaiting = ruleMessages(flow)
-  const problem = (
-    <SaveProblem productId={productId} flowId={flow.id} auto={auto} />
+  const { changedBy } = auto
+  // Said at the top, and in the settings when they cover it.
+  const notices = (
+    <>
+      <SaveProblem productId={productId} flowId={flow.id} auto={auto} />
+      {changedBy ? (
+        <ChangedByOther what="flow" change={changedBy} onSeen={auto.seen} />
+      ) : null}
+    </>
   )
 
   const editor = (
@@ -559,7 +571,7 @@ export function FlowBuilder({
           <p className="text-xs text-muted">
             <SaveState auto={auto} />
           </p>
-          {problem}
+          {notices}
           {body}
         </Drawer>
       ) : null}
@@ -595,7 +607,12 @@ export function FlowBuilder({
               variant="quiet"
               onClick={() =>
                 copyBlock(
-                  agentTaskOf(productId, { name, draft }, channels, kinds),
+                  agentTaskOf(
+                    productId,
+                    { id: flow.id, name, draft },
+                    channels,
+                    kinds,
+                  ),
                 )
               }
             >
@@ -643,7 +660,7 @@ export function FlowBuilder({
       <p aria-live="polite" className="sr-only">
         {said}
       </p>
-      {problem}
+      {notices}
       <ErrorLine message={live.error ? sentenceOf(live.error) : undefined} />
       <ErrorLine
         message={copying.error ? sentenceOf(copying.error) : undefined}

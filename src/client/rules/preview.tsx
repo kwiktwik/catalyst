@@ -140,6 +140,7 @@ export function Preview({
   template,
   message,
   tested,
+  named,
 }: {
   data: PreviewData | undefined
   /** The chosen template, drawn as the person will see it. */
@@ -147,6 +148,8 @@ export function Preview({
   message: Record<string, unknown>
   /** The Test screen names the event, and says itself what is missing. */
   tested?: boolean
+  /** The page says once which event this is filled in from. */
+  named?: boolean
 }) {
   if (template) {
     const rendered = data?.fields
@@ -163,7 +166,7 @@ export function Preview({
             inputValue(message, input)
           }
         />
-        {tested ? null : data?.event ? (
+        {tested || named ? null : data?.event ? (
           <p className="text-xs text-muted">
             Filled in from the latest event of this name, from user{' '}
             <span className="font-mono">{data.event.user_id}</span>.
@@ -197,7 +200,7 @@ export function Preview({
   }
   return (
     <div className="space-y-3">
-      {tested ? null : (
+      {tested || named ? null : (
         <p className="text-xs text-muted">
           Rendered with the latest event of this name, from user{' '}
           <span className="font-mono">{data.event.user_id}</span>.

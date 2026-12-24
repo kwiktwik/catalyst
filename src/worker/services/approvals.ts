@@ -1,6 +1,6 @@
 import { and, eq, gt, isNotNull, sql } from 'drizzle-orm'
 import { z } from 'zod'
-import { approvalAsk, approvalDone } from '../approval-words'
+import { approvalAsk, approvalButton, approvalDone } from '../approval-words'
 import { getDb } from '../db/client'
 import {
   type ApprovalAction,
@@ -12,10 +12,13 @@ import type { Bindings } from '../env'
 import { isoTime } from '../http'
 import { limits } from '../limits'
 import { isMessage } from '../pipeline/converted'
-import { parseObject, ruleReach } from '../rule-check'
+import { previewOn } from '../preview'
+import { parseObject, peopleReached, ruleReach } from '../rule-check'
 import type { Actor } from './changes'
 import { channelTestBody, removeChannel, testChannel } from './channel-writes'
 import { channelSummary, findChannel } from './channels'
+import { flowDetails } from './flow-details'
+import { deleteFlow, publishFlow } from './flows'
 import { deletePerson, readPerson, setSubscription } from './people'
 import { notFound, Refusal } from './refusal'
 import {
@@ -45,7 +48,7 @@ type Json = Record<string, unknown>
 /** What a tool wants done, already checked by that tool. */
 export type Ask = {
   action: ApprovalAction
-  /** The rule, channel or write key. */
+  /** The rule, flow, channel or write key. */
   target?: { id: string; name: string; revision?: number }
   userId?: string
   input?: Json
@@ -67,7 +70,7 @@ type Stored = {
   decided_at: number | null
   agent_name: string | null
   decided_by_email: string | null
-  /** Of the rule or channel as it is now. `null` once it was deleted. */
+  /** Of the rule, flow or channel as it is now. `null` once it was deleted. */
   revision_now: number | null
   /** When the person of a resubscribe unsubscribed. `null`: they are not. */
   unsubscribed_at: number | null
@@ -75,11 +78,12 @@ type Stored = {
 
 /** The row with everything its standing depends on, read at one moment. */
 const storedSelect = `SELECT a.*, k.name AS agent_name, p.email AS decided_by_email,
-    coalesce(r.revision, c.revision) AS revision_now, s.created_at AS unsubscribed_at
+    coalesce(r.revision, f.draft_revision, c.revision) AS revision_now, s.created_at AS unsubscribed_at
   FROM approvals a
   LEFT JOIN agent_keys k ON k.id = a.agent_key_id
   LEFT JOIN accounts p ON p.id = a.decided_by
   LEFT JOIN rules r ON r.id = a.target_id AND r.product_id = a.product_id AND r.deleted_at IS NULL
+  LEFT JOIN flows f ON f.id = a.target_id AND f.product_id = a.product_id AND f.deleted_at IS NULL
   LEFT JOIN channels c ON c.id = a.target_id AND c.product_id = a.product_id AND c.deleted_at IS NULL
   LEFT JOIN suppressions s ON a.action = 'resubscribe_person' AND s.product_id = a.product_id
     AND s.user_id = a.user_id AND s.medium = json_extract(a.input, '$.medium')`
@@ -102,13 +106,28 @@ export type ApprovalStatus = Stored['status'] | 'expired' | 'changed'
 
 const askAgain = 'The agent has to ask again.'
 
+function isAboutFlow({ action }: { action: ApprovalAction }): boolean {
+  return action === 'publish_flow' || action === 'delete_flow'
+}
+
+/** With flows switched off nothing may turn one on. The request waits until they are back, or expires. */
+function flowsOff(env: Bindings, row: Stored): string | null {
+  return isAboutFlow(row) && !previewOn(env, 'flows')
+    ? 'Flows are switched off in this Catalyst.'
+    : null
+}
+
 /** What it changes was edited or removed since the agent asked, as a sentence, or `null`. */
 function changedSince(row: Stored): string | null {
   if (row.input === null) {
     return 'The person this is about was deleted after the agent asked.'
   }
   if (row.target_revision !== null) {
-    const what = row.target_id?.startsWith('ch_') ? 'channel' : 'rule'
+    const what = row.target_id?.startsWith('ch_')
+      ? 'channel'
+      : isAboutFlow(row)
+        ? 'flow'
+        : 'rule'
     if (row.revision_now === null) {
       return `This ${what} was removed after the agent asked.`
     }
@@ -168,15 +187,18 @@ function standingOf(
 
 function approvalJson(row: Stored, now: number) {
   const { status, sentence } = standingOf(row, now)
-  const { medium } = parseObject(row.input)
+  const { medium, was_on } = parseObject(row.input)
+  const subject = {
+    ...row,
+    medium: typeof medium === 'string' ? medium : null,
+    was_on: was_on === true,
+  }
   return {
     id: row.id,
     action: row.action,
     /** What follows "Claude asks to". */
-    ask: approvalAsk({
-      ...row,
-      medium: typeof medium === 'string' ? medium : null,
-    }),
+    ask: approvalAsk(subject),
+    button: approvalButton(subject),
     agent: row.agent_name ?? 'An agent',
     status,
     sentence,
@@ -270,6 +292,12 @@ export async function listWaiting(env: Bindings, productId: string) {
 
 const storedMedium = z.object({ medium: z.string() })
 
+/** Of `publish_flow`. `was_on` is only for the words: the revision says that it still is. */
+const storedPublish = z.object({
+  people: z.enum(['finish', 'stop']),
+  was_on: z.boolean(),
+})
+
 /** The stored edit of a rule. `enabled` is not in it: that is `turn_on_rule`. */
 function storedEdit(row: Stored) {
   return {
@@ -327,6 +355,26 @@ async function run(
     case 'delete_rule':
       await deleteRule(env, productId, actor, target, revision)
       return { rule_id: target, deleted: true }
+    case 'publish_flow': {
+      const { people } = storedPublish.parse(parseObject(row.input))
+      const { flow, warnings } = await publishFlow(
+        env,
+        productId,
+        actor,
+        target,
+        { revision, people },
+      )
+      return {
+        flow_id: flow.id,
+        flow_status: flow.status,
+        live_version: flow.live_version,
+        revision: flow.revision,
+        warnings,
+      }
+    }
+    case 'delete_flow':
+      await deleteFlow(env, productId, actor, target, revision)
+      return { flow_id: target, deleted: true }
     case 'resubscribe_person': {
       const { medium } = storedMedium.parse(parseObject(row.input))
       await setSubscription(
@@ -413,6 +461,8 @@ export async function approve(
 ): Promise<ApprovalJson> {
   const now = Date.now()
   const row = await requirePending(env, productId, approvalId, now)
+  const off = flowsOff(env, row)
+  if (off) throw new Refusal(409, 'flows_off', off)
   await decide(env, productId, approvalId, accountId, 'running', now)
   const finish = (status: 'done' | 'failed', result: Json) =>
     getDb(env)
@@ -470,22 +520,6 @@ async function orProblem<T>(
     if (!(error instanceof Refusal)) throw error
     return { value: null, problem: error.message }
   }
-}
-
-/** How many people sent the rule's event in the days `ruleReach` counts. */
-async function peopleReached(
-  env: Bindings,
-  productId: string,
-  eventName: string,
-  now: number,
-): Promise<number> {
-  const row = await env.DB.prepare(
-    `SELECT count(DISTINCT user_id) AS n FROM events
-     WHERE product_id = ?1 AND name = ?2 AND received_at > ?3 AND sample = 0`,
-  )
-    .bind(productId, eventName, now - limits.reachDays * 24 * 60 * 60 * 1000)
-    .first<{ n: number }>()
-  return row?.n ?? 0
 }
 
 /** What a person has to see before a rule sends: as it is, as it would be, whom it reaches and what it says. */
@@ -593,9 +627,16 @@ export async function approvalPage(
   const about = (...actions: ApprovalAction[]) =>
     open && actions.includes(row.action)
   const input = parseObject(row.input)
-  const [rule, channel, person, writeKey] = await Promise.all([
+  const [rule, flow, channel, person, writeKey] = await Promise.all([
     about('turn_on_rule', 'update_rule', 'delete_rule')
       ? ruleDetails(env, productId, row)
+      : null,
+    about('publish_flow', 'delete_flow')
+      ? flowDetails(env, productId, row.target_id ?? '', {
+          publish: row.action === 'publish_flow',
+          people: input.people === 'stop' ? 'stop' : 'finish',
+          problem: flowsOff(env, row),
+        })
       : null,
     about('send_test_message', 'remove_channel')
       ? channelDetails(env, productId, row)
@@ -610,6 +651,7 @@ export async function approvalPage(
   return {
     approval,
     rule,
+    flow,
     channel,
     test: about('send_test_message')
       ? {

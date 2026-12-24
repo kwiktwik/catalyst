@@ -6,6 +6,7 @@ import {
   type ExplainedDelivery,
 } from '../src/worker/explain'
 import { call } from './api'
+import { type FlowJson, flowOf, liveFlow, message, wait } from './flows'
 import * as graph from './graph'
 import { startGraph } from './graph'
 import { connectMcp, createAgentKeyOk, type Mcp, mcpFor } from './mcp'
@@ -31,6 +32,7 @@ type World = {
   setup: Setup
   mcp: Mcp
   rule: RuleJson
+  flow: FlowJson
   /** A channel of a kind with templates and a callback. */
   graphChannelId: string
   messageId: string
@@ -54,6 +56,11 @@ async function newWorld(): Promise<World> {
     properties: { total: 5 },
   })
   await drainAll(setup)
+  // Live after the event, so nobody is in it.
+  const flow = await liveFlow(
+    setup,
+    flowOf([wait('s1'), message('s2', setup.channelId)]),
+  )
   startGraph()
   const connected = await graph.connect(setup)
   expect(connected.status).toBe(201)
@@ -65,6 +72,7 @@ async function newWorld(): Promise<World> {
     setup,
     mcp: await mcpFor(setup),
     rule,
+    flow,
     graphChannelId: channel.id,
     messageId: delivery?.id ?? '',
     approvalId: String(asked.json.approval_id),
@@ -89,6 +97,9 @@ const toolNames = [
   'list_rules',
   'get_rule',
   'preview_message',
+  'list_flows',
+  'get_flow',
+  'list_flow_people',
   'list_events',
   'list_event_names',
   'list_messages',
@@ -113,6 +124,9 @@ function goodCalls(world: World): Record<string, Record<string, unknown>> {
       channel_id: world.setup.channelId,
       message: { text: 'Hi {{ user.traits.first_name }}' },
     },
+    list_flows: {},
+    get_flow: { flow_id: world.flow.id },
+    list_flow_people: { flow_id: world.flow.id },
     list_events: {},
     list_event_names: {},
     list_messages: {},
@@ -163,6 +177,25 @@ it('5.5: the read tools are marked read-only, and each answers a Read key', asyn
     rule_id: a.rule.id,
     event_name: 'order_paid',
     enabled: true,
+  })
+  expect(answers.list_flows?.flows).toMatchObject([
+    { flow_id: a.flow.id, status: 'on', people_inside: 0, sent_7_days: 0 },
+  ])
+  expect(answers.get_flow).toMatchObject({
+    flow: {
+      flow_id: a.flow.id,
+      revision: a.flow.revision,
+      definition: { trigger: { event: 'cart_abandoned' } },
+      live_definition: null,
+    },
+    problems: [],
+  })
+  expect(answers.list_flow_people).toMatchObject({
+    live_version: 1,
+    steps: [
+      { step_id: 's1', type: 'wait', waiting: 0 },
+      { step_id: 's2', type: 'message', waiting: 0 },
+    ],
   })
   expect(answers.preview_message).toMatchObject({
     event: { event_id: 'order_paid:1', user_id: 'u_1' },
@@ -218,6 +251,10 @@ it('5.4: everything of product B is "not found" with a key of product A, for eve
         message: { text: 'Hi' },
       },
     ],
+    ['get_flow', { flow_id: b.flow.id }],
+    ['list_flow_people', { flow_id: b.flow.id }],
+    ['list_flow_people', { flow_id: b.flow.id, step_id: 's1' }],
+    ['list_messages', { rule_id: b.flow.id }],
     ['list_events', { event_id: 'only_b:1' }],
     ['list_events', { user_id: 'u_b' }],
     ['list_messages', { rule_id: b.rule.id }],
@@ -240,6 +277,7 @@ it('5.4: everything of product B is "not found" with a key of product A, for eve
   const bIds = [
     b.setup.productId,
     b.rule.id,
+    b.flow.id,
     b.setup.channelId,
     b.graphChannelId,
     b.messageId,
@@ -251,6 +289,7 @@ it('5.4: everything of product B is "not found" with a key of product A, for eve
     'list_channel_kinds',
     'list_channels',
     'list_rules',
+    'list_flows',
     'list_events',
     'list_event_names',
     'list_messages',

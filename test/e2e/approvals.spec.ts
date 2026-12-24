@@ -11,6 +11,7 @@ import {
   startLocalReceiver,
   writeKey,
 } from './rules-setup'
+import { check, sizes } from './screen-check'
 
 /**
  * KWIK-2173: an agent builds over MCP and a person edits and approves on the
@@ -338,3 +339,163 @@ test('the blocks on Channels, Rules and Home steps 2 to 5 use the build tools an
       .getByRole('row', { name: /Claude Code 2/ }),
   ).toContainText('Build')
 })
+
+for (const { name: size, width, height } of sizes) {
+  test.describe(`a flow by an agent, ${size}`, () => {
+    test.use({ viewport: { width, height }, actionTimeout: 10_000 })
+
+    test('13.2, 13.4: the builder follows the agent and keeps an unsaved edit; a person reads the changes and turns it on', async ({
+      page,
+    }) => {
+      const { productId, channelId, key } = await shop(page)
+      const tool = (name: string, input = {}) =>
+        toolJson(page, key, name, input)
+      const definition = (hours: number, text: string) => ({
+        trigger: { event: 'cart_abandoned', conditions: [] },
+        entry: 'once_at_a_time',
+        exit_events: ['order_paid'],
+        steps: [
+          { id: 'w1', type: 'wait', seconds: hours * 3600 },
+          {
+            id: 'm1',
+            type: 'message',
+            channel_id: channelId,
+            message: { text },
+          },
+          {
+            id: 'c1',
+            type: 'condition',
+            all: [{ event: 'cart_opened', op: 'happened' }],
+            yes: [{ id: 'e1', type: 'end' }],
+            no: [
+              {
+                id: 'm2',
+                type: 'message',
+                channel_id: channelId,
+                message: { text: 'Last call, {{ user.traits.first_name }}' },
+              },
+            ],
+          },
+        ],
+      })
+      const revisionOf = (answer: Record<string, unknown>) =>
+        (answer.flow as { revision: number }).revision
+      const made = await tool('create_flow', {
+        request_id: 'cart-1',
+        name: 'Cart reminder',
+        definition: definition(1, 'Hi {{ user.traits.first_name }}'),
+      })
+      const { flow_id } = made.flow as { flow_id: string }
+      const builder = `/products/${productId}/flows/${flow_id}`
+
+      // Open and nothing typed: the agent's draft comes in by itself.
+      await page.goto(builder)
+      await expect(
+        page.getByRole('button', { name: /^Wait 1 hour/ }),
+      ).toBeVisible()
+      const second = await tool('update_flow', {
+        flow_id,
+        revision: 1,
+        definition: definition(2, 'Hi {{ user.traits.first_name }}'),
+      })
+      await expect(
+        page.getByRole('button', { name: /^Wait 2 hours/ }),
+      ).toBeVisible({ timeout: 15_000 })
+      await expect(
+        page.getByText(/^Changed by the agent Claude Code, .*as it is now\.$/),
+      ).toBeVisible()
+      await check(page, 'flow changed by an agent', size)
+      await page.getByRole('button', { name: 'OK', exact: true }).click()
+
+      // Typed and not saved yet when the agent saves: the person's words stay.
+      const path = `/api/products/${productId}/flows/${flow_id}`
+      await page.route(`**${path}`, (route) => route.abort())
+      await page
+        .getByRole('button', { name: /^When cart_abandoned arrives/ })
+        .click()
+      const name = page.getByLabel('Name of the flow')
+      await name.fill('My words')
+      await expect(page.getByText(/^Not saved\. Catalyst/).last()).toBeVisible()
+      const third = await tool('update_flow', {
+        flow_id,
+        revision: revisionOf(second),
+        name: 'Agent words',
+      })
+      await page.unroute(`**${path}`)
+      await page.getByRole('button', { name: 'Try again' }).last().click()
+      await expect(
+        page
+          .getByText(/^Not saved\. The agent Claude Code changed this flow/)
+          .last(),
+      ).toBeVisible()
+      await expect(name).toHaveValue('My words')
+      await page.getByRole('button', { name: 'Load theirs' }).last().click()
+      await expect(name).toHaveValue('Agent words')
+
+      const asked = await tool('publish_flow', {
+        flow_id,
+        revision: revisionOf(third),
+      })
+      expect(asked.status).toBe('needs_approval')
+      await openLink(page, asked.approval_url)
+      await expect(
+        page.getByRole('heading', {
+          name: 'Claude Code asks to turn on the flow "Agent words"',
+        }),
+      ).toBeVisible()
+      await expect(
+        page.getByText(
+          'Starts on cart_abandoned: 1 event from 1 person in 7 days',
+        ),
+      ).toBeVisible()
+      await expect(
+        page.getByText('Sends up to 2 webhook messages per person.'),
+      ).toBeVisible()
+      await expect(page.getByText('Hi Asha')).toBeVisible()
+      await expect(page.getByText('Last call, Asha')).toBeVisible()
+      await expect(page.getByText('Expires in 23 h')).toBeVisible()
+      await check(page, 'approve a flow', size)
+      await page.getByRole('button', { name: 'Turn on' }).click()
+      await expect(page.getByText(/^The flow is on/)).toBeVisible()
+      await page.getByRole('link', { name: 'Open the flow' }).click()
+      await expect(page).toHaveURL(builder)
+
+      // On now: a change waits for a yes, and the page says what is different.
+      const live = await tool('get_flow', { flow_id })
+      const fourth = await tool('update_flow', {
+        flow_id,
+        revision: revisionOf(live),
+        definition: definition(2, 'Hello {{ user.traits.first_name }}'),
+      })
+      const again = await tool('publish_flow', {
+        flow_id,
+        revision: revisionOf(fourth),
+      })
+      await openLink(page, again.approval_url)
+      const row = page
+        .getByRole('table', { name: 'What changes' })
+        .locator('tbody tr')
+      await expect(row).toHaveCount(1)
+      await expect(row).toContainText('Step 2, Text')
+      await expect(row).toContainText('Hello {{ user.traits.first_name }}')
+      await check(page, 'approve changes to a flow', size)
+      await page.getByRole('button', { name: 'Reject' }).click()
+      await expect(page.getByText('Nothing was changed.')).toBeVisible()
+      expect(await tool('get_flow', { flow_id })).toMatchObject({
+        flow: { status: 'on', live_version: 1, unpublished_changes: true },
+      })
+
+      const gone = await tool('delete_flow', {
+        flow_id,
+        revision: revisionOf(fourth),
+      })
+      await openLink(page, gone.approval_url)
+      await expect(
+        page.getByText('A deleted flow does not come back.'),
+      ).toBeVisible()
+      await check(page, 'approve deleting a flow', size)
+      await page.getByRole('button', { name: 'Delete flow' }).click()
+      await expect(page.getByText('The flow is deleted.')).toBeVisible()
+    })
+  })
+}

@@ -1,6 +1,6 @@
 # Agents: the MCP server and "Copy for agent"
 
-A coding agent can look at a product and set it up: channels, rules, and why a message did not go out. It connects to `/mcp` with a key a person made on the **Agents** screen. What would message real people or delete something waits until a person approves it in the browser. No setting changes that.
+A coding agent can look at a product and set it up: channels, rules, flows, and why a message did not go out. It connects to `/mcp` with a key a person made on the **Agents** screen. What would message real people or delete something waits until a person approves it in the browser. No setting changes that.
 
 ## Where the code is
 
@@ -11,6 +11,8 @@ A coding agent can look at a product and set it up: channels, rules, and why a m
 | The tools that read                                        | `src/worker/mcp/tools.ts`, and `guide.ts` for `get_guide`                                                     |
 | The tools that change something, and `get_approval`        | `src/worker/mcp/build-tools.ts`                                                                               |
 | Approvals: storing, deciding, running, and their page      | `src/worker/services/approvals.ts`, `src/worker/api/approvals.ts`, `src/client/pages/Approval.tsx`            |
+| The tools for flows                                        | `src/worker/mcp/flow-tools.ts`; what a problem's `fix` says is in `src/worker/flows/fixes.ts`                 |
+| What a flow's approval shows                               | `src/worker/services/flow-details.ts`, `src/client/flows/approval.tsx`, `src/client/flows/diff.ts`            |
 | How a tool is run, its errors and next steps               | `src/worker/mcp/tool.ts`                                                                                      |
 | The filter every result goes through                       | `src/worker/mcp/redact.ts`                                                                                    |
 | What `/api` and `/mcp` share                               | `src/worker/services/`                                                                                        |
@@ -79,26 +81,27 @@ A request with an `Origin` is not refused. The key never travels by itself as a 
 
 ## Tools
 
-| Job          | Read                                                                         | Build: done at once                                                                   | Build: a person approves first                    |
-| ------------ | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------- |
-| Set up       | `check_setup`, `get_guide`                                                   | `request_write_key` (a link)                                                          | `revoke_write_key`                                |
-| Channels     | `list_channel_kinds`, `list_channels`, `list_templates`, `get_channel_setup` | `rename_channel`, `request_channel_connection`, `request_channel_change` (both links) | `send_test_message`, `remove_channel`             |
-| Rules        | `list_rules`, `get_rule`, `preview_message`                                  | `create_rule` (off), `update_rule` (a rule that is off), `test_rule`, `turn_off_rule` | `turn_on_rule`, `update_rule` (on), `delete_rule` |
-| Find out why | `list_events`, `list_event_names`, `list_messages`, `explain`                |                                                                                       |                                                   |
-| People       | `get_person`                                                                 | `unsubscribe_person`                                                                  | `resubscribe_person`, `delete_person`             |
-| Approvals    | `get_approval`                                                               |                                                                                       |                                                   |
+| Job          | Read                                                                         | Build: done at once                                                                                                              | Build: a person approves first                    |
+| ------------ | ---------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
+| Set up       | `check_setup`, `get_guide`                                                   | `request_write_key` (a link)                                                                                                     | `revoke_write_key`                                |
+| Channels     | `list_channel_kinds`, `list_channels`, `list_templates`, `get_channel_setup` | `rename_channel`, `request_channel_connection`, `request_channel_change` (both links)                                            | `send_test_message`, `remove_channel`             |
+| Rules        | `list_rules`, `get_rule`, `preview_message`                                  | `create_rule` (off), `update_rule` (a rule that is off), `test_rule`, `turn_off_rule`                                            | `turn_on_rule`, `update_rule` (on), `delete_rule` |
+| Flows        | `list_flows`, `get_flow`, `list_flow_people`                                 | `create_flow`, `update_flow` (both the draft), `test_flow`, `convert_rule` (a draft), `turn_off_flow`, `remove_person_from_flow` | `publish_flow`, `delete_flow`                     |
+| Find out why | `list_events`, `list_event_names`, `list_messages`, `explain`                |                                                                                                                                  |                                                   |
+| People       | `get_person`                                                                 | `unsubscribe_person`                                                                                                             | `resubscribe_person`, `delete_person`             |
+| Approvals    | `get_approval`                                                               |                                                                                                                                  |                                                   |
 
 - The first column is marked `readOnlyHint`, the last one `destructiveHint`.
 - A tool that builds answers `status`: `done`, `needs_person` (a link where the person does it) or `needs_approval`.
-- `create_rule` needs a `request_id` of the agent's own. The same one again returns the rule made first, also for two calls at once. After that rule was deleted it answers `409 request_used`.
-- Renaming, removing, updating, deleting and turning on need the `revision` that was read, and answer `409 changed` when it is an older one. `turn_off_rule` needs none: stopping must always work.
+- `create_rule` and `create_flow` need a `request_id` of the agent's own. The same one again returns the rule or flow made first, also for two calls at once. After that one was deleted it answers `409 request_used`.
+- Renaming, removing, updating, deleting and turning on need the `revision` that was read, and answer `409 changed` when it is an older one. `turn_off_rule` and `turn_off_flow` need none: stopping must always work.
 - `test_rule` does what **Test** on the screen does. It sends nothing and stores only `tested_at`.
 - Creating or deleting a product, managing agent keys, and approving are on the screens only.
 - Secrets never go through MCP. `request_channel_connection` and `request_channel_change` put the other settings in the link (`?name=…&config.<key>=…`); a secret in them is refused, and the form ignores one. The form lists what the link filled in, and the person saves.
 - `request_write_key` gives a link to **Settings → Write keys → new**. The person creates the key there and sees it once (docs/ACCOUNTS.md).
 - A list has at most 50 rows. `next_before` is the `before` of the next page, `null` on the last one.
 - In a list, properties or a message over 2000 characters are left out and the row says which call gives them whole. One page has to fit in an agent's context.
-- A flow's message has `flow_id` and a `rule_id` of `null`; its `rule_name` is the flow's name. `rule_id` in `list_messages` also takes the id of a flow. An event names the flows it started with their `messages`, and `get_person` has the steps of a flow in the timeline as sentences. There are no tools that change a flow yet: `check_setup` and `get_guide` give the link to its builder.
+- A flow's message has `flow_id` and a `rule_id` of `null`; its `rule_name` is the flow's name. `rule_id` in `list_messages` also takes the id of a flow. An event names the flows it started with their `messages`, and `get_person` has the steps of a flow in the timeline as sentences.
 - `explain` takes an event id or a message id. The sentence and the fix are the ones of the screen, from `src/worker/explain.ts`. Its times are in UTC.
 - `get_channel_setup` does not return the verify token. The person copies it from the channel's page. No tool returns a channel's settings.
 - Channel kinds come from the registry. No tool names one.
@@ -114,12 +117,41 @@ An error has the code and the sentence `/api` gives, and what to do next:
 
 Something of another product is `not_found`, for every tool.
 
+### Flows
+
+docs/FLOWS.md says what a flow is. `get_guide` with `{"step": "flows"}` gives an agent the whole format, the limits and one full example, written for a channel the product has.
+
+```
+create_flow, or convert_rule → update_flow until "problems" is empty → test_flow → publish_flow → a person turns it on
+```
+
+- **An agent writes the draft only.** `create_flow`, `update_flow` and `convert_rule` send nothing and change nothing for the people inside. `publish_flow` is what makes the draft live, and a person approves it.
+- **Every problem at once, with its step and its fix.** A definition with gaps is saved, and the answer lists what is missing:
+
+  ```json
+  {
+    "step_id": "s2",
+    "field": "channel_id",
+    "message": "Choose a channel.",
+    "fix": "Set channel_id to one of list_channels. If there is none, call request_channel_connection."
+  }
+  ```
+
+  One that cannot be stored, such as a step of an unknown type, is refused with the same list under `problems`, the gaps in it too. `step_id` is `null` for the trigger, the exit events, and a step that has no usable id; `field` then says where it is, like `steps.2.type`.
+
+- `test_flow` takes the latest event that starts the flow unless it gets an `event_id`. `would_start` and each message's `would_send` say how it would end, and `stops` why not.
+- `turn_off_flow` has no default for `people`: `"stop"` or `"finish"` has to be said, because they are very different for the people inside.
+- `list_flow_people` without a `step_id` has the counts of each step, with one the people who wait there.
+- `publish_flow` of what is live already answers `done`, and asks nobody.
+- Copying a flow to another product and "Send to me" are on the screens only.
+- With flows switched off (docs/FLOWS.md) these tools are not in the list, and `get_guide` and `/llms.txt` do not speak of them.
+
 ### Add a tool
 
 1. Write the read or write in `src/worker/services/` and let `/api` use the same function. It takes `(env, productId, …)`, a write also the actor, and throws a `Refusal` for a request it says no to.
-2. Add it to `tools.ts`, or with `access: 'build'` to `build-tools.ts`. If it would message people or delete something, it gets `asks: true` and calls `ask` instead of the write (see Approvals). Put everything a customer's users wrote, or that was made from it, under `customer_data` and add `note: dataNote`.
+2. Add it to `tools.ts`, or with `access: 'build'` to `build-tools.ts`. One for flows goes in `flow-tools.ts`, which marks all of its tools with `preview: 'flows'`. If it would message people or delete something, it gets `asks: true` and calls `ask` instead of the write (see Approvals). Put everything a customer's users wrote, or that was made from it, under `customer_data` and add `note: dataNote`.
 3. Return in `people` the user id of everyone the result is about. The filter looks their addresses up from it; without it nothing is masked.
-4. Add it to the tables in `test/mcp-tools.test.ts` or `test/mcp-build.test.ts`, and in `test/mcp-redact.test.ts`. They fail until you do.
+4. Add it to the tables in `test/mcp-tools.test.ts`, `test/mcp-build.test.ts` or `test/mcp-flows.test.ts`, and in `test/mcp-redact.test.ts`. They fail until you do.
 
 ## Approvals
 
@@ -133,11 +165,12 @@ A tool of the last column checks its input, stores the exact action in `approval
 }
 ```
 
-The person opens the link, or finds it under **Waiting for you** on Agents. The page shows what the agent asks for: for a rule its event with how many came from how many people in 7 days, the conditions, the message filled in with the latest event, and for a live rule every field that changes. Then **Reject**, or the button that does it. The agent calls `get_approval` to read how it ended; it never runs the action again.
+The person opens the link, or finds it under **Waiting for you** on Agents. The page shows what the agent asks for: for a rule its event with how many came from how many people in 7 days, the conditions, the message filled in with the latest event, and for a live rule every field that changes. For a flow it shows the same reach, the most messages one person can get, every message with its place in the flow, and each change since the live version, step by step. Then **Reject**, or the button that does it. The agent calls `get_approval` to read how it ended; it never runs the action again.
 
 - **Nothing an agent holds can approve.** `POST /api/products/:id/approvals/:approvalId/approve` and `/reject` need the person's session, and answer `403 person_only` when the request also carries a key. No tool approves.
 - **It runs once.** One `UPDATE … WHERE status = 'pending'` moves the row to `running` before anything happens, so of two clicks one runs and the other gets `409 approval_used`.
-- **Each reason to refuse has its own sentence:** `approval_expired` (24 hours), `approval_rejected`, `approval_used`, and `changed` when the rule or channel has another `revision` than the agent saw, is gone, or the person was deleted or unsubscribed again. Those two states, `expired` and `changed`, are worked out when it is read; they are not stored.
+- **Each reason to refuse has its own sentence:** `approval_expired` (24 hours), `approval_rejected`, `approval_used`, and `changed` when the rule, flow or channel has another `revision` than the agent saw, is gone, or the person was deleted or unsubscribed again. Those two states, `expired` and `changed`, are worked out when it is read; they are not stored.
+- An edit of a flow's draft, by anyone, makes a waiting publish `changed`: what goes live is what the person saw. With flows switched off, approving one answers `409 flows_off` and leaves it waiting.
 - All checks of the write itself run again when it is approved. What they refuse makes the approval `failed`, with the sentence.
 - The same request again, while it waits, is the same approval. At most 50 wait per product (`409 approval_limit`).
 - In "Recent changes" the write is the person's, "asked by" the agent.
@@ -160,11 +193,11 @@ Every result goes through `redact`:
 
 ## "Copy for agent"
 
-One block to paste into a coding agent, always with four parts: **Connect**, **Task**, **Do not**, **Check**. It is on Agents, Channels and Flows, on each step of Home, on an open event, message and person, and behind `⋯` of a channel and a rule. The flow builder has one too, about what the app has to send: agents have no tools for flows yet. `buildAgentBlock` writes it, and one function per place writes the task with the real ids. Ids and names from outside go in as JSON strings on one line.
+One block to paste into a coding agent, always with four parts: **Connect**, **Task**, **Do not**, **Check**. It is on Agents, Channels and Flows, on each step of Home, on an open event, message and person, in the flow builder, and behind `⋯` of a channel and a rule. The one in the builder has three parts: make the app send the flow's events, fill what the draft still misses and nothing else, then test it and ask to publish. `buildAgentBlock` writes it, and one function per place writes the task with the real ids. Ids and names from outside go in as JSON strings on one line.
 
 A key is in it only after the person presses **Create key and copy** (on Home **Create key & copy prompt**, which also makes the write key for the server). Without one it says `YOUR_AGENT_KEY` and links to the Agents screen. The key lives in the screen's state only and is gone after a reload.
 
-Each task has the access it needs. The blocks that set something up (Channels, Flows, Home) make a Build key, the ones that only look (event, message, person, flow) a Read key, and on Agents the person chooses.
+Each task has the access it needs. The blocks that set something up (Channels, Flows, a flow, Home) make a Build key, the ones that only look (event, message, person) a Read key, and on Agents the person chooses.
 
 ## When it breaks
 

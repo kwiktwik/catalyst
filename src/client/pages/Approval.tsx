@@ -1,14 +1,22 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import { useParams } from 'react-router'
-import { approvalButton } from '../../worker/approval-words'
 import { templateOf } from '../../worker/channels/templates'
 import type { Field } from '../../worker/channels/types'
-import { limits } from '../../worker/limits'
 import { agentsPath } from '../agent-key'
 import { api, live, unwrap } from '../api'
+import {
+  card,
+  Differences,
+  MessageValues,
+  plural,
+  ReachLine,
+} from '../approval-parts'
 import { type ApprovalView, approvalQuery, expiresIn } from '../approvals'
 import { useWho } from '../changes'
+import { type Difference, labelOf, valueText } from '../differences'
+import { FlowDetails } from '../flows/approval'
+import { flowPath } from '../flows/model'
 import { templatesQuery } from '../message-editor'
 import { personPath } from '../paths'
 import { type Condition, kindsQuery, opLabels, waitLabel } from '../rules/model'
@@ -17,8 +25,6 @@ import {
   Button,
   ButtonLink,
   Callout,
-  type Column,
-  cardLook,
   Detail,
   Details,
   ErrorLine,
@@ -27,7 +33,6 @@ import {
   formatTime,
   PageHeader,
   SkeletonRows,
-  Table,
   type Tone,
 } from '../ui'
 import { useProductId, useRuleList } from './Product'
@@ -41,33 +46,15 @@ type RuleView = NonNullable<ApprovalView['rule']>
 
 type Rule = RuleView['after']
 
-const card = `${cardLook} min-w-0 space-y-3 p-4 sm:p-6`
-
-function plural(count: number, one: string, many = `${one}s`): string {
-  return `${count} ${count === 1 ? one : many}`
-}
-
 function conditionText({ path, op, value }: Condition): string {
   const label = opLabels.find((one) => one.op === op)?.label ?? op
   return `${path} ${label}${value === undefined ? '' : ` ${JSON.stringify(value)}`}`
-}
-
-function valueText(value: unknown): string {
-  if (Array.isArray(value)) return value.map(valueText).join('\n')
-  if (value === undefined || value === null || value === '') return 'Empty'
-  return typeof value === 'string' ? value : JSON.stringify(value)
 }
 
 function useKind(name: string | undefined) {
   const kinds = useQuery(kindsQuery)
   return kinds.data?.kinds.find((kind) => kind.kind === name)
 }
-
-function labelOf(fields: readonly Field[] | undefined, key: string): string {
-  return fields?.find((field) => field.key === key)?.label ?? key
-}
-
-type Difference = { label: string; before: string; after: string }
 
 /** What an edit changes on a live rule, field by field. */
 function differences(
@@ -119,44 +106,6 @@ function differences(
   )
 }
 
-const differenceColumns: Column<Difference>[] = [
-  {
-    label: 'Field',
-    width: 'w-24 md:w-40',
-    cell: (row) => <span className="font-medium">{row.label}</span>,
-  },
-  {
-    label: 'Live now',
-    cell: (row) => (
-      <span className="whitespace-pre-wrap text-muted [overflow-wrap:anywhere]">
-        {row.before}
-      </span>
-    ),
-  },
-  {
-    label: 'After',
-    cell: (row) => (
-      <span className="whitespace-pre-wrap [overflow-wrap:anywhere]">
-        {row.after}
-      </span>
-    ),
-  },
-]
-
-/** Whom a rule reaches, from the events that came in so far. */
-function ReachLine({ rule, reach }: { rule: Rule; reach: RuleView['reach'] }) {
-  return (
-    <p className="[overflow-wrap:anywhere]">
-      Starts on <span className="font-mono">{rule.event_name}</span>:{' '}
-      {plural(reach.arrived, 'event')} from{' '}
-      {plural(reach.people, 'person', 'people')} in {limits.reachDays} days.
-      {reach.tried > 0 && rule.conditions.length > 0
-        ? ` ${reach.matched} of the latest ${reach.tried} would match.`
-        : ''}
-    </p>
-  )
-}
-
 function RuleDetails({
   productId,
   action,
@@ -191,12 +140,7 @@ function RuleDetails({
       {action === 'update_rule' ? (
         <section className="space-y-3">
           <h2 className="text-base font-semibold">What changes</h2>
-          <Table
-            label="What changes"
-            columns={differenceColumns}
-            rows={changed}
-            rowKey={(row) => row.label}
-          />
+          <Differences rows={changed} />
         </section>
       ) : null}
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-2 xl:items-start">
@@ -204,7 +148,11 @@ function RuleDetails({
           <h2 className="text-base font-semibold">
             {deleting ? 'The rule' : 'When it sends'}
           </h2>
-          <ReachLine rule={after} reach={details.reach} />
+          <ReachLine
+            eventName={after.event_name}
+            conditions={after.conditions.length}
+            reach={details.reach}
+          />
           <Details>
             <Detail label="Only when">
               {after.conditions.length === 0 ? (
@@ -260,25 +208,6 @@ function RuleDetails({
         </section>
       </div>
     </>
-  )
-}
-
-/** A message as it is stored, field by field. */
-function MessageValues({
-  message,
-  fields,
-}: {
-  message: Record<string, unknown>
-  fields: readonly Field[] | undefined
-}) {
-  return (
-    <Details>
-      {Object.entries(message).map(([key, value]) => (
-        <Detail key={key} label={labelOf(fields, key)}>
-          <span className="whitespace-pre-wrap">{valueText(value)}</span>
-        </Detail>
-      ))}
-    </Details>
   )
 }
 
@@ -393,10 +322,12 @@ function Outcome({
   const who = useWho()
   const ruleList = useRuleList()
   const { status, decided_by, decided_at } = approval
-  const next: ReactNode =
-    approval.target_id?.startsWith('rule_') && status !== 'pending' ? (
-      <ButtonLink to={ruleList.path}>Open {ruleList.name}</ButtonLink>
-    ) : null
+  const { target_id } = approval
+  const next: ReactNode = target_id?.startsWith('rule_') ? (
+    <ButtonLink to={ruleList.path}>Open {ruleList.name}</ButtonLink>
+  ) : target_id?.startsWith('flow_') && approval.action === 'publish_flow' ? (
+    <ButtonLink to={flowPath(productId, target_id)}>Open the flow</ButtonLink>
+  ) : null
   return (
     <>
       <Callout
@@ -449,7 +380,7 @@ export function ApprovalPage() {
       <SkeletonRows />
     )
   }
-  const { approval, rule, channel, test, person, write_key } = read.data
+  const { approval, rule, flow, channel, test, person, write_key } = read.data
   const pending = approval.status === 'pending'
   return (
     <section className="space-y-6">
@@ -463,6 +394,13 @@ export function ApprovalPage() {
               productId={productId}
               action={approval.action}
               details={rule}
+            />
+          ) : null}
+          {flow ? (
+            <FlowDetails
+              productId={productId}
+              action={approval.action}
+              details={flow}
             />
           ) : null}
           {channel ? <ChannelDetails details={channel} test={test} /> : null}
@@ -483,10 +421,12 @@ export function ApprovalPage() {
               Reject
             </Button>
             <Button
-              disabled={decide.isPending || Boolean(rule?.problem)}
+              disabled={
+                decide.isPending || Boolean(rule?.problem ?? flow?.problem)
+              }
               onClick={() => decide.mutate('approve')}
             >
-              {approvalButton(approval.action)}
+              {approval.button}
             </Button>
             <span className="text-muted">{expiresIn(approval.expires_at)}</span>
           </div>
