@@ -12,9 +12,9 @@ import { register, type ToolContext } from './tool'
 import { toolsOn } from './tools'
 
 const may: Record<AgentAccess, string> = {
-  read: 'This key reads one product and changes nothing; the tools that need Build access are refused.',
+  read: 'This connection reads one product and changes nothing; the tools that need Build access are refused.',
   build:
-    'This key reads one product and sets it up. What would message real people or delete something answers "needs_approval" with a link: stop and show it to the person, only they can approve it.',
+    'This connection reads one product and sets it up. What would message real people or delete something answers "needs_approval" with a link: stop and show it to the person, only they can approve it.',
 }
 
 function instructions(access: AgentAccess): string {
@@ -42,7 +42,7 @@ const agentLimit = createMiddleware<AppEnv>(async (c, next) => {
     c,
     429,
     'rate_limited',
-    'This agent key made too many calls in the last minute. Wait a minute and call again.',
+    'This agent made too many calls in the last minute. Wait a minute and call again.',
   )
 })
 
@@ -59,7 +59,7 @@ const sizeLimit = bodyLimit({
 
 /**
  * `POST /mcp`: MCP over Streamable HTTP, without sessions (docs/MCP.md). Only
- * an agent key opens it. A browser sends no such key by itself, so there is
+ * an agent key or a sign-in opens it. A browser sends neither by itself, so there is
  * nothing for another site's page to borrow and no `Origin` is refused.
  */
 export const mcpRoutes = new Hono<AppEnv>()
@@ -85,6 +85,7 @@ export const mcpRoutes = new Hono<AppEnv>()
       productId: c.var.productId,
       agentKeyId: c.var.agentKeyId,
       access: c.var.agentAccess,
+      signedIn: c.var.agentSignedIn,
       origin: appOrigin(c.env, c.req.url),
     }
     const handler = createMcpHandler(() => serverFor(context), {

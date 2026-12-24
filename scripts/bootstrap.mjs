@@ -9,7 +9,9 @@ import {
   pendingSecretsPath,
   readConfig,
   runWrangler,
+  signInBinding,
   writeDatabaseId,
+  writeKvNamespace,
 } from './cf.mjs'
 
 /**
@@ -191,6 +193,58 @@ function ensureDatabase(database) {
 }
 
 /**
+ * The KV namespace of browser sign-in for agents. An id in the config is kept:
+ * a new namespace would sign every agent out.
+ * @param {{ name: string, kv_namespaces?: { binding?: string, id?: string }[] }} config
+ */
+function ensureSignIn(config) {
+  const title = `${config.name}-oauth`
+  const listed = runWrangler(['kv', 'namespace', 'list'])
+  if (isAuthFailure(listed.output) || listed.status !== 0) {
+    fail(`Could not list KV namespaces. None was created.\n${listed.output}`)
+  }
+  const rows = parseJsonOutput(listed.output)
+  if (!Array.isArray(rows)) {
+    fail(`KV namespace list was not a JSON array.\n${listed.output}`)
+  }
+  const inConfig = config.kv_namespaces?.find(
+    (one) => one.binding === signInBinding,
+  )?.id
+  if (inConfig && rows.some((row) => rowId(row) === inConfig)) return false
+  const find = (/** @type {unknown[]} */ all) =>
+    rowId(
+      all.find(
+        (row) =>
+          row &&
+          typeof row === 'object' &&
+          /** @type {{ title?: unknown }} */ (row).title === title,
+      ),
+    )
+  let id = find(rows)
+  let created = false
+  if (!id) {
+    const made = runWrangler(['kv', 'namespace', 'create', title])
+    process.stdout.write(made.output)
+    if (made.status !== 0) fail(`Could not create KV namespace "${title}".`)
+    const again = runWrangler(['kv', 'namespace', 'list'])
+    if (again.status !== 0) {
+      fail(`Created "${title}" but could not read its id.\n${again.output}`)
+    }
+    const refreshed = parseJsonOutput(again.output)
+    if (Array.isArray(refreshed)) id = find(refreshed)
+    created = true
+  }
+  if (!id) fail(`KV namespace "${title}" has no id in the list.`)
+  const wrote = writeKvNamespace(id)
+  if (wrote) {
+    console.log(
+      `Wrote KV namespace ${id} (${signInBinding}) into wrangler.jsonc. Commit it: agents can sign in with the browser after the next deploy.`,
+    )
+  }
+  return created || wrote
+}
+
+/**
  * @param {string[]} names
  */
 function ensureQueues(names) {
@@ -226,6 +280,7 @@ for (const database of databases) {
   if (ensureDatabase(database)) changed = true
 }
 if (ensureQueues(names)) changed = true
+if (ensureSignIn(config)) changed = true
 for (const secretName of required) {
   if (ensureSecret(secretName)) changed = true
 }

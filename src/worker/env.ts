@@ -12,6 +12,8 @@ declare namespace Cloudflare {
     LOGIN_PROVIDERS: string
     /** KwikTwik common auth, entrypoint CatalystAuth. Absent on a Catalyst without it. */
     AUTH?: Fetcher
+    /** Browser sign-in for agents (src/worker/oauth). Without it agents use keys. */
+    OAUTH_KV?: KVNamespace
     PUBLIC_URL: string
     /** Comma-separated names of the parts with an off switch that are on (src/worker/preview.ts). */
     PREVIEW_FEATURES?: string

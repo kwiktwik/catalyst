@@ -86,6 +86,8 @@ export function ConnectApp({
             </>
           ) : atKeyLimit ? (
             `This product already has ${limits.activeWriteKeysPerProduct} active keys. Revoke one under Settings → Write keys to create another here, or copy the prompt below.`
+          ) : setup.signIn ? (
+            'Creates a write key for your server and copies one prompt that holds it. Paste it into your agent, which then opens Catalyst in your browser to sign in.'
           ) : (
             'Creates a write key for your server and a key for your agent, and copies one prompt that holds both. Paste it into your agent.'
           )}
@@ -122,7 +124,7 @@ export function ConnectApp({
             .
           </p>
         ) : null}
-        {freshKey ? null : <WhatAgentsRead access="build" />}
+        {freshKey || setup.signIn ? null : <WhatAgentsRead access="build" />}
         <Tabs
           label="Your coding agent"
           tabs={agentClients}

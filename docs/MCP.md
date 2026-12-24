@@ -1,31 +1,46 @@
 # Agents: the MCP server and "Copy for agent"
 
-A coding agent can look at a product and set it up: channels, rules, flows, and why a message did not go out. It connects to `/mcp` with a key a person made on the **Agents** screen. What would message real people or delete something waits until a person approves it in the browser. No setting changes that.
+A coding agent can look at a product and set it up: channels, rules, flows, and why a message did not go out. It connects to `/mcp`. The person signs it in with the browser, or gives it a key from the **Agents** screen. What would message real people or delete something waits until a person approves it in the browser. No setting changes that.
 
 ## Where the code is
 
-| Part                                                       | File                                                                                                          |
-| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `POST /mcp`, `AGENT_LIMITER`, the 256 KB limit             | `src/worker/mcp/routes.ts`                                                                                    |
-| The check of a key on every call                           | `src/worker/auth/agent-keys.ts`                                                                               |
-| The tools that read                                        | `src/worker/mcp/tools.ts`, and `guide.ts` for `get_guide`                                                     |
-| The tools that change something, and `get_approval`        | `src/worker/mcp/build-tools.ts`                                                                               |
-| Approvals: storing, deciding, running, and their page      | `src/worker/services/approvals.ts`, `src/worker/api/approvals.ts`, `src/client/pages/Approval.tsx`            |
-| The tools for flows                                        | `src/worker/mcp/flow-tools.ts`; what a problem's `fix` says is in `src/worker/flows/fixes.ts`                 |
-| What a flow's approval shows                               | `src/worker/services/flow-details.ts`, `src/client/flows/approval.tsx`, `src/client/flows/diff.ts`            |
-| How a tool is run, its errors and next steps               | `src/worker/mcp/tool.ts`                                                                                      |
-| The filter every result goes through                       | `src/worker/mcp/redact.ts`                                                                                    |
-| What `/api` and `/mcp` share                               | `src/worker/services/`                                                                                        |
-| `GET /llms.txt`                                            | `src/worker/mcp/llms.ts`                                                                                      |
-| "Recent changes" on the Agents screen                      | `src/client/changes.tsx` (docs/CHANGES.md)                                                                    |
-| Creating, listing and revoking keys                        | `src/worker/api/agent-keys.ts`                                                                                |
-| `agent_keys`, `approvals`                                  | `migrations/0012_agent_keys.sql`, `migrations/0014_approvals.sql`                                             |
-| The Agents screen, the block on every screen, and its text | `src/client/pages/Agents.tsx`, `src/client/agent-key.tsx`, `src/client/agent-block.ts`                        |
-| Tests                                                      | `test/mcp-*.test.ts`, `test/approvals.test.ts`, `test/agent-*.test.ts`, `test/e2e/{agents,approvals}.spec.ts` |
+| Part                                                       | File                                                                                                                                          |
+| ---------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /mcp`, `AGENT_LIMITER`, the 256 KB limit             | `src/worker/mcp/routes.ts`                                                                                                                    |
+| The check of a key or a sign-in on every call              | `src/worker/auth/agent-keys.ts`                                                                                                               |
+| Browser sign-in: the OAuth server, its paths, its page     | `src/worker/oauth/server.ts`, `routes.ts`, `page.ts`                                                                                          |
+| The tools that read                                        | `src/worker/mcp/tools.ts`, and `guide.ts` for `get_guide`                                                                                     |
+| The tools that change something, and `get_approval`        | `src/worker/mcp/build-tools.ts`                                                                                                               |
+| Approvals: storing, deciding, running, and their page      | `src/worker/services/approvals.ts`, `src/worker/api/approvals.ts`, `src/client/pages/Approval.tsx`                                            |
+| The tools for flows                                        | `src/worker/mcp/flow-tools.ts`; what a problem's `fix` says is in `src/worker/flows/fixes.ts`                                                 |
+| What a flow's approval shows                               | `src/worker/services/flow-details.ts`, `src/client/flows/approval.tsx`, `src/client/flows/diff.ts`                                            |
+| How a tool is run, its errors and next steps               | `src/worker/mcp/tool.ts`                                                                                                                      |
+| The filter every result goes through                       | `src/worker/mcp/redact.ts`                                                                                                                    |
+| What `/api` and `/mcp` share                               | `src/worker/services/`                                                                                                                        |
+| `GET /llms.txt`                                            | `src/worker/mcp/llms.ts`                                                                                                                      |
+| "Recent changes" on the Agents screen                      | `src/client/changes.tsx` (docs/CHANGES.md)                                                                                                    |
+| Creating, listing and revoking agents                      | `src/worker/services/agent-keys.ts`, `src/worker/api/agent-keys.ts`                                                                           |
+| `agent_keys`, `approvals`                                  | `migrations/0012_agent_keys.sql`, `0019_agent_sign_in.sql`, `0014_approvals.sql`                                                              |
+| The Agents screen, the block on every screen, and its text | `src/client/pages/Agents.tsx`, `src/client/agent-key.tsx`, `src/client/agent-block.ts`                                                        |
+| Tests                                                      | `test/mcp-*.test.ts`, `test/approvals.test.ts`, `test/agent-*.test.ts`, `test/sign-in.test.ts`, `test/e2e/{agents,approvals,sign-in}.spec.ts` |
 
 ## Connect a client
 
-The Agents screen gives the command for each client with the key in it. The parts are always the same:
+The Agents screen gives the command for each client. With browser sign-in the address is all a client needs:
+
+```sh
+# Claude Code. The login needs a terminal of the person: an agent cannot run it for them.
+claude mcp add --transport http catalyst https://<host>/mcp
+claude mcp login catalyst
+
+# Codex opens the browser from the first command. The second one signs in again.
+codex mcp add catalyst --url https://<host>/mcp
+codex mcp login catalyst
+```
+
+Cursor takes `{ "mcpServers": { "catalyst": { "url": "https://<host>/mcp" } } }` in `~/.cursor/mcp.json`, and the person signs in from its MCP settings.
+
+With a key, which every Catalyst offers, the parts are always the same:
 
 - URL: `https://<host>/mcp`
 - Transport: Streamable HTTP
@@ -55,6 +70,45 @@ Cursor reads `~/.cursor/mcp.json`:
 
 A client that is already running shows the tools after a restart. When you change a command in `agent-block.ts`, check it against that client's current docs first.
 
+## Browser sign-in
+
+It is on where the Worker has the KV binding `OAUTH_KV` (docs/DEPLOY.md, "Browser sign-in for agents"), and on the address in `PUBLIC_URL` only. Anywhere else agents use keys, and every path below answers `404` in JSON. `sign_in` in `GET /api/products/:id/agent-keys` tells the screens which of the two it is.
+
+Catalyst is an OAuth 2.1 authorization server for its own `/mcp`, with `@cloudflare/workers-oauth-provider`:
+
+| Path                                        | What it is                                                                                 |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `/.well-known/oauth-protected-resource/mcp` | Which server gives out tokens for `/mcp`. The `401` of `/mcp` names it                     |
+| `/.well-known/oauth-authorization-server`   | The three addresses below                                                                  |
+| `POST /oauth/register`                      | A client registers itself. `AUTH_LIMITER` allows 10 a minute per IP, apart from logging in |
+| `/oauth/authorize`                          | The page where a person allows it                                                          |
+| `POST /oauth/token`                         | Code to token, refresh, and a client giving its token back                                 |
+
+1. The client gets a `401`, reads the two documents, registers, and opens `/oauth/authorize` in the browser.
+2. Without a session the person goes to `/login?next=…` first, with the login providers of docs/ACCOUNTS.md, and comes back. `next` takes that one path only.
+3. The page shows the name the agent gave itself, the host its access is sent to, and who is logged in. The person chooses **one product** and **Read** or **Build**; nothing is chosen for them, whatever the client asked for. With no product yet they name one there.
+4. The client swaps its code for an access token (one hour) and a refresh token. That makes a row in `agent_keys`, with the client's name, `client_id` and `expires_at`.
+
+From then on the agent is a row like any key: same list, limit of 10, access, `AGENT_LIMITER`, approvals and log.
+
+- **The row in D1 decides, not the token.** `/mcp` reads it on every call and `/oauth/token` on every refresh. So **Revoke** works on the next call, although KV can take a minute to forget. Deleting the product does the same.
+- **It ends 30 days after the agent last fetched a token** (`agentSignInMs`). An agent in use does that every hour. Then Agents says "Signed out", and it no longer counts against the limit.
+- **The same client again on the same product** replaces its row. On another product it is a second agent.
+- **One client keeps one sign-in per address.** Two folders with two products on one computer may share it, so every copied block has the agent compare the `product_id` of `check_setup` before it goes on.
+- **The page cannot be framed or forged.** `frame-ancestors 'none'` and `X-Frame-Options: DENY`; the answer needs Catalyst's own `Origin`, the session, a value that works once within 10 minutes, and the cookie that was set with the page. It has no script, and the agent's name is escaped and loses its control characters.
+- **A wrong redirect stays on Catalyst.** A client may use the addresses it registered: `https`, or `http` on this computer, any port. Anything else is an error on our page, and the browser is sent nowhere. PKCE with S256 is required.
+- `OAUTH_KV` holds clients (90 days after their last use), codes, and tokens as hashes. The account's id is in it, no email and no secret. Everything there runs out by itself, so the nightly prune has nothing to do.
+
+Clients register themselves (RFC 7591). The newer way, a client id that is an address (CIMD), is off: it needs the compatibility flag `global_fetch_strictly_public`, which would also change how every channel calls out. The library says so in the log when the Worker starts; that line is expected.
+
+To try it by hand, with its own local state:
+
+```sh
+pnpm exec wrangler d1 migrations apply catalyst --local --persist-to .wrangler/e2e-sign-in
+pnpm exec vite --config test/e2e/sign-in.vite.config.ts --port 5177
+claude mcp add --transport http catalyst http://localhost:5177/mcp && claude mcp login catalyst
+```
+
 ## Agent keys
 
 `GET /api/products/:id/agent-keys`, `POST /api/products/:id/agent-keys` (`name`, `access`), `DELETE /api/products/:id/agent-keys/:agentKeyId` (revoke). They need a person's session: an agent cannot make a key of any kind.
@@ -71,11 +125,11 @@ A client that is already running shows the tools after a restart. When you chang
 
 It is stateless: no session, and a new server for each request (`createMcpHandler` from `agents/mcp/server`). The checks run in this order:
 
-1. An agent key as `Authorization: Bearer ca_…`, else `401 invalid_key`. A session cookie or a write key is refused.
-2. `AGENT_LIMITER`, by the key's id: 120 calls a minute, then `429 rate_limited` with `Retry-After: 60`. Cloudflare counts approximately and per location.
+1. An agent key as `Authorization: Bearer ca_…`, or the token of a browser sign-in, else `401 invalid_key`. A session cookie or a write key is refused.
+2. `AGENT_LIMITER`, by the agent's id: 120 calls a minute, then `429 rate_limited` with `Retry-After: 60`. Cloudflare counts approximately and per location.
 3. A body of at most 256 KB with one JSON-RPC message. A list of messages is refused, because it would count as one call.
 
-Any other method answers `405`. `/.well-known/*` answers `404` in JSON: a client looks there after a `401`, and there is no browser sign-in yet. `/mcp`, `/.well-known/*` and `/llms.txt` are in `run_worker_first` in `wrangler.jsonc`; without that they would get the web page.
+Any other method answers `405`. `/.well-known/*` answers `404` in JSON for what is not there: a client looks around after a `401`. `/mcp`, `/oauth/*`, `/.well-known/*` and `/llms.txt` are in `run_worker_first` in `wrangler.jsonc`; without that they would get the web page.
 
 A request with an `Origin` is not refused. The key never travels by itself as a cookie does, so another site has nothing to borrow.
 
@@ -195,15 +249,18 @@ Every result goes through `redact`:
 
 One block to paste into a coding agent, always with four parts: **Connect**, **Task**, **Do not**, **Check**. It is on Agents, Channels and Flows, on each step of Home, on an open event, message and person, in the flow builder, and behind `⋯` of a channel and a rule. The one in the builder has three parts: make the app send the flow's events, fill what the draft still misses and nothing else, then test it and ask to publish. `buildAgentBlock` writes it, and one function per place writes the task with the real ids. Ids and names from outside go in as JSON strings on one line.
 
-A key is in it only after the person presses **Create key and copy** (on Home **Create key & copy prompt**, which also makes the write key for the server). Without one it says `YOUR_AGENT_KEY` and links to the Agents screen. The key lives in the screen's state only and is gone after a reload.
+Where agents can sign in with the browser, the block holds the address of `/mcp` and nothing secret, and **Use a key instead** switches to the other one. A key is in it only after the person presses **Create key and copy** (on Home **Create key & copy prompt**, which also makes the write key for the server). Without one it says `YOUR_AGENT_KEY` and links to the Agents screen. The key lives in the screen's state only and is gone after a reload.
 
 Each task has the access it needs. The blocks that set something up (Channels, Flows, a flow, Home) make a Build key, the ones that only look (event, message, person) a Read key, and on Agents the person chooses.
 
 ## When it breaks
 
 - **`401 invalid_key`.** The key is revoked, its product is deleted, or the client sends no header. Some clients drop a header whose variable is not set: Codex needs `CATALYST_AGENT_KEY` each time it starts.
-- **The client offers to log in.** It got a `401` and looked for a sign-in. There is none yet; check the key.
-- **`needs_build_access`.** The connected key only reads. Make one with Build access on Agents and connect again with it.
+- **The client offers to log in.** With browser sign-in that is right: the sign-in was revoked, ran out, or never was. Without it, check the key.
+- **`claude mcp login` says "this isn't an interactive terminal".** The agent ran it. The person has to, in a terminal of their own.
+- **"This sign-in does not work" on the page.** The page was open for more than 10 minutes, was answered already, or the client's registration is gone. Start again from the agent.
+- **The agent works on the wrong product.** It is signed in to that one. `claude mcp logout catalyst`, then log in and choose the other.
+- **`needs_build_access`.** The agent only reads. Sign in again and choose Build, or make a key with Build access on Agents and connect again with it.
 - **The tools do not show up.** Restart the client. `claude mcp get catalyst` should say `Connected`.
 - **`429`.** More than 120 calls in a minute on one key. Give each agent its own key.
 - **`internal_error` from a tool.** Look for `mcp_tool_failed` in the Worker's logs; it names the tool.

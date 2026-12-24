@@ -14,6 +14,12 @@ export const limits = {
   activeAgentKeysPerProduct: 10,
   /** How often `agent_keys.last_used_at` is written. */
   agentKeySeenEveryMs: 60_000,
+  /**
+   * A browser sign-in of an agent ends after this long without a call to
+   * `/oauth/token`. Its access token lives an hour, so an agent in use comes
+   * back every hour.
+   */
+  agentSignInMs: 30 * 24 * 60 * 60 * 1000,
   /** One request to `/mcp`, and the rows one tool returns at most. */
   mcpBodyBytes: 256 * 1024,
   mcpRowsPerPage: 50,

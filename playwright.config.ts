@@ -18,6 +18,11 @@ const flowsOffPort = 5176
 const flowsOffURL = `http://127.0.0.1:${flowsOffPort}`
 const flowsOffState = '.wrangler/e2e-flows-off'
 
+// A fifth, where agents can sign in with the browser.
+const signInPort = 5177
+const signInURL = `http://127.0.0.1:${signInPort}`
+const signInState = '.wrangler/e2e-sign-in'
+
 export default defineConfig({
   testDir: 'test/e2e',
   fullyParallel: false,
@@ -51,6 +56,7 @@ export default defineConfig({
         'flow-why.spec.ts',
         'flow-people.spec.ts',
         'flows-off.spec.ts',
+        'sign-in.spec.ts',
       ],
       use: { ...devices['Desktop Chrome'] },
     },
@@ -87,6 +93,11 @@ export default defineConfig({
       testMatch: 'flows-off.spec.ts',
       use: { ...devices['Desktop Chrome'], baseURL: flowsOffURL },
     },
+    {
+      name: 'sign-in',
+      testMatch: 'sign-in.spec.ts',
+      use: { ...devices['Desktop Chrome'], baseURL: signInURL },
+    },
   ],
   webServer: [
     {
@@ -111,6 +122,12 @@ export default defineConfig({
     {
       command: `test -f .dev.vars || cp .dev.vars.example .dev.vars; grep -q '^LOGIN_PROVIDERS=' .dev.vars || echo 'LOGIN_PROVIDERS=dev' >> .dev.vars; pnpm exec wrangler d1 migrations apply catalyst --local --persist-to ${flowsOffState} && pnpm exec vite --config test/e2e/flows-off.vite.config.ts --host 127.0.0.1 --port ${flowsOffPort} --strictPort`,
       url: `${flowsOffURL}/health`,
+      reuseExistingServer: process.env.CI !== 'true',
+      timeout: 120_000,
+    },
+    {
+      command: `test -f .dev.vars || cp .dev.vars.example .dev.vars; grep -q '^LOGIN_PROVIDERS=' .dev.vars || echo 'LOGIN_PROVIDERS=dev' >> .dev.vars; pnpm exec wrangler d1 migrations apply catalyst --local --persist-to ${signInState} && pnpm exec vite --config test/e2e/sign-in.vite.config.ts --host 127.0.0.1 --port ${signInPort} --strictPort`,
+      url: `${signInURL}/health`,
       reuseExistingServer: process.env.CI !== 'true',
       timeout: 120_000,
     },

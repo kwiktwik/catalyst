@@ -15,6 +15,7 @@
       "/health",
       "/mcp",
       "/mcp/*",
+      "/oauth/*",
       "/.well-known/*",
       "/llms.txt"
     ]

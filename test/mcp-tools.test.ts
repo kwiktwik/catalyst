@@ -171,7 +171,7 @@ it('5.5: the read tools are marked read-only, and each answers a Read key', asyn
   expect(answers.list_channels?.channels).toHaveLength(2)
   expect(answers.list_templates?.templates).not.toHaveLength(0)
   expect(answers.get_channel_setup?.callback_url).toBe(
-    `https://catalyst.kwiktwik.com/v1/callbacks/${a.graphChannelId}`,
+    `${env.PUBLIC_URL}/v1/callbacks/${a.graphChannelId}`,
   )
   expect(answers.get_rule?.rule).toMatchObject({
     rule_id: a.rule.id,

@@ -4,14 +4,14 @@ Every write a person makes on a screen, or an agent over `/mcp`, leaves one row 
 
 ## Where the code is
 
-| Part                                                               | File                                                                                                                                                                             |
-| ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `recordChange`, `lastChanges`, `listChanges`, the `409 changed`    | `src/worker/services/changes.ts`                                                                                                                                                 |
-| The writes that use them                                           | `rule-writes.ts`, `flows.ts`, `flow-people.ts`, `channel-writes.ts`, `write-keys.ts`, `people.ts` in `src/worker/services/`; `products.ts`, `agent-keys.ts` in `src/worker/api/` |
-| `changes`, `rules.revision`, `channels.revision`                   | `migrations/0013_changes.sql`                                                                                                                                                    |
-| `GET /api/products/:id/changes`                                    | `src/worker/api/changes.ts`                                                                                                                                                      |
-| "Last changed by", "Recent changes", "Load theirs" and "Keep mine" | `src/client/changes.tsx`                                                                                                                                                         |
-| Tests                                                              | `test/changes.test.ts`, `test/e2e/conflict.spec.ts`                                                                                                                              |
+| Part                                                               | File                                                                                                                                                                                            |
+| ------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `recordChange`, `lastChanges`, `listChanges`, the `409 changed`    | `src/worker/services/changes.ts`                                                                                                                                                                |
+| The writes that use them                                           | `rule-writes.ts`, `flows.ts`, `flow-people.ts`, `channel-writes.ts`, `write-keys.ts`, `people.ts`, `products.ts`, `agent-keys.ts` in `src/worker/services/`; `products.ts` in `src/worker/api/` |
+| `changes`, `rules.revision`, `channels.revision`                   | `migrations/0013_changes.sql`                                                                                                                                                                   |
+| `GET /api/products/:id/changes`                                    | `src/worker/api/changes.ts`                                                                                                                                                                     |
+| "Last changed by", "Recent changes", "Load theirs" and "Keep mine" | `src/client/changes.tsx`                                                                                                                                                                        |
+| Tests                                                              | `test/changes.test.ts`, `test/e2e/conflict.spec.ts`                                                                                                                                             |
 
 ## Revisions
 
@@ -45,7 +45,7 @@ On the screens an editor keeps the revision its form was filled in from:
 
 | Column                     | What it holds                                                                                                                                                                                                     |
 | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `actor_type`, `actor_id`   | `person` and the account's id, or `agent` and the agent key's id. The email or the key's name is looked up when the log is read.                                                                                  |
+| `actor_type`, `actor_id`   | `person` and the account's id, or `agent` and the agent's id in `agent_keys`. The email or the key's name is looked up when the log is read.                                                                      |
 | `action`                   | `created`, `edited`, `turned_on`, `turned_off`, `deleted`, `revoked`, `unsubscribed`, `resubscribed`, `removed`                                                                                                   |
 | `target_type`, `target_id` | `product`, `rule`, `flow`, `channel`, `write_key`, `agent_key` or `user`. For a user the id is only in `user_id`.                                                                                                 |
 | `user_id`                  | The customer's user the write is about, else `null`.                                                                                                                                                              |

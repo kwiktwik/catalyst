@@ -57,7 +57,7 @@ A new table with a `user_id` belongs in `removals` in `user-data.ts`.
 **Settings**, then type the product's name. `DELETE /api/products/:id` sets `deleted_at`. From then on:
 
 - it is not in the list, and every `/api/products/:id/…` route answers `404`;
-- `/mcp` answers `401` for its agent keys at once;
+- `/mcp` answers `401` for its agent keys and signed-in agents at once;
 - `/v1` answers `401` for its keys, within the 60 seconds an isolate may cache a key (docs/ACCOUNTS.md);
 - an event still accepted or queued in that time is dropped by the events consumer;
 - a waiting delivery ends `skipped: rule_off` when it is due.

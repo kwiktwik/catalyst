@@ -11,8 +11,15 @@ const root = path.dirname(fileURLToPath(import.meta.url))
 // Local fixture only. The production key is set by bootstrap, not by tests.
 process.env.ENCRYPTION_KEY ??= 'MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA='
 
-/** `more` are vars that differ from `wrangler.jsonc`. */
-function worker(more: Record<string, string> = {}) {
+/**
+ * `more` are vars that differ from `wrangler.jsonc`. Browser sign-in for agents
+ * works on `PUBLIC_URL` only, and the tests call `https://catalyst.test`, so it
+ * is off unless they are the same.
+ */
+function worker(
+  more: Record<string, string> = {},
+  kvNamespaces: string[] = [],
+) {
   return cloudflareTest(async () => {
     const migrations = await readD1Migrations(path.join(root, 'migrations'))
     return {
@@ -28,6 +35,7 @@ function worker(more: Record<string, string> = {}) {
           PUBLIC_URL: 'https://catalyst.kwiktwik.com',
           ...more,
         },
+        kvNamespaces,
         // KwikTwik common auth, faked in Node (test/fake-auth.ts).
         serviceBindings: { AUTH: fakeAuth },
       },
@@ -57,6 +65,28 @@ export default defineConfig({
             'test/channel-seam.test.ts',
             'test/channel-docs.test.ts',
             'test/explain.test.ts',
+            'test/sign-in.test.ts',
+          ],
+          setupFiles,
+        },
+      },
+      {
+        // Browser sign-in, and every suite about agents again with agents that signed in (test/mcp.ts).
+        define: { __GIT_SHA__: JSON.stringify('test') },
+        plugins: [
+          worker(
+            { AGENTS_SIGN_IN: 'yes', PUBLIC_URL: 'https://catalyst.test' },
+            ['OAUTH_KV'],
+          ),
+        ],
+        test: {
+          name: 'signed-in',
+          include: [
+            'test/sign-in.test.ts',
+            'test/mcp-*.test.ts',
+            'test/approvals.test.ts',
+            'test/agent-keys.test.ts',
+            'test/delete-product.test.ts',
           ],
           setupFiles,
         },

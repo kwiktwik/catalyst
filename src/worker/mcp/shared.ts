@@ -81,7 +81,7 @@ export async function requirePerson(
 }
 
 export const personHelp =
-  'Use the user id this app sends as "user_id". list_events shows the ids of recent events. This key sees one product only.'
+  'Use the user id this app sends as "user_id". list_events shows the ids of recent events. You see one product only.'
 
 export const before = z
   .string()

@@ -8,20 +8,20 @@ import {
   StreamableHTTPClientTransport,
 } from '@modelcontextprotocol/client'
 import { call, origin } from './api'
+import { type Owner, signIn } from './sign-in'
 import worker from './worker-entry'
 
 /** Helpers for the MCP tests (KWIK-2171): agent keys, and the official MCP client talking to the Worker's own `fetch`. */
 
-type Owner = { session: string; productId: string }
-
 export type AgentKey = {
   id: string
   name: string
-  last4: string
+  last4: string | null
   access: string
   created_at: string
   last_used_at: string | null
   revoked_at: string | null
+  expires_at: string | null
 }
 
 export function agentKeysPath(productId: string, keyId?: string): string {
@@ -41,10 +41,29 @@ export function createAgentKey(
 
 export type Access = 'read' | 'build'
 
+export async function agentsOf(owner: Owner): Promise<AgentKey[]> {
+  const response = await call('GET', agentKeysPath(owner.productId), {
+    session: owner.session,
+  })
+  return ((await response.json()) as { keys: AgentKey[] }).keys
+}
+
+/**
+ * An agent of this product and what it sends to `/mcp`: a key, or in the
+ * project `signed-in` the token of a browser sign-in. So every suite that
+ * starts here is about both.
+ */
 export async function createAgentKeyOk(
   owner: Owner,
   access: Access = 'read',
 ): Promise<{ key: AgentKey; secret: string }> {
+  if (env.AGENTS_SIGN_IN) {
+    const before = new Set((await agentsOf(owner)).map(({ id }) => id))
+    const { access_token } = await signIn(owner, access)
+    const key = (await agentsOf(owner)).find(({ id }) => !before.has(id))
+    if (!key) throw new Error('the sign-in added no agent')
+    return { key, secret: access_token }
+  }
   const response = await createAgentKey(owner, { name: 'Claude', access })
   if (response.status !== 201) {
     throw new Error(`create agent key answered ${response.status}`)

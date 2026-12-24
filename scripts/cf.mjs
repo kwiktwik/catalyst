@@ -197,6 +197,53 @@ export function writeDatabaseId(databaseName, databaseId) {
   return true
 }
 
+/** The KV binding of browser sign-in for agents (docs/MCP.md). The name is the OAuth library's. */
+export const signInBinding = 'OAUTH_KV'
+
+/**
+ * Put the KV namespace of `signInBinding` into the config, or its id into the
+ * entry that is there. Comments stay put.
+ * @param {string} text
+ * @param {string} id
+ */
+export function withKvNamespace(text, id) {
+  const entry = new RegExp(
+    `\\{[^{}]*"binding"\\s*:\\s*"${signInBinding}"[^{}]*\\}`,
+  ).exec(text)
+  if (entry) {
+    const old = /"id"\s*:\s*"([^"]*)"/.exec(entry[0])
+    if (old?.[1] === id) return { text, changed: false }
+    const next = old
+      ? entry[0].replace(old[0], `"id": "${id}"`)
+      : entry[0].replace(/\s*\}$/, `, "id": "${id}" }`)
+    return { text: text.replace(entry[0], next), changed: true }
+  }
+  if (/^\s*"kv_namespaces"\s*:/m.test(text)) {
+    throw new Error(
+      `wrangler.jsonc has kv_namespaces without ${signInBinding}. Add { "binding": "${signInBinding}", "id": "${id}" } to it.`,
+    )
+  }
+  const at = text.search(/^ {2}"queues"\s*:/m)
+  if (at < 0) throw new Error('wrangler.jsonc has no queues.')
+  return {
+    text: `${text.slice(0, at)}  "kv_namespaces": [
+    { "binding": "${signInBinding}", "id": "${id}" }
+  ],
+${text.slice(at)}`,
+    changed: true,
+  }
+}
+
+/**
+ * @param {string} id
+ */
+export function writeKvNamespace(id) {
+  const next = withKvNamespace(readConfigText(), id)
+  if (!next.changed) return false
+  writeFileSync(configPath, next.text)
+  return true
+}
+
 /**
  * @param {string} url
  */

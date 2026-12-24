@@ -71,7 +71,47 @@ function connectLines(
   }
 }
 
-/** What the agent key has to allow for a task. */
+/**
+ * The same where an agent signs in with the browser: the address alone, and
+ * nothing secret. The person logs in: `claude mcp login` refuses to run without
+ * a terminal of their own.
+ */
+function signInLines(client: AgentClient, url: string): string[] {
+  switch (client) {
+    case 'claude-code':
+      return [
+        'Run this in a terminal, in the folder of this project:',
+        `claude mcp add --transport http catalyst ${url}`,
+        'Then ask me to run these two in a terminal of my own, in the same folder. You cannot log in for me, and the tools show up after a restart:',
+        'claude mcp login catalyst',
+        'claude --continue',
+      ]
+    case 'codex':
+      return [
+        'Run this in a terminal:',
+        `codex mcp add catalyst --url ${url}`,
+        'It opens my browser and waits until I am done there. If it does not, ask me to run "codex mcp login catalyst" in a terminal of my own.',
+        'The tools show up after Codex restarts. Ask me to restart it, then go on.',
+      ]
+    case 'cursor':
+      return [
+        'Add this to ~/.cursor/mcp.json in my home folder, next to what is already there:',
+        JSON.stringify({ mcpServers: { catalyst: { url } } }, null, 2),
+        'Then ask me to sign in to "catalyst" in Cursor’s MCP settings, and go on.',
+      ]
+    case 'other':
+      return [
+        'Add an MCP server with these settings:',
+        'Name: catalyst',
+        `URL: ${url}`,
+        'Transport: Streamable HTTP',
+        'Authentication: OAuth. This client registers itself; there is no client id to fill in.',
+        'If the tools do not show up, ask me to restart this client, then go on.',
+      ]
+  }
+}
+
+/** What the agent has to be allowed for a task. */
 export type TaskAccess = 'read' | 'build'
 
 export type AgentTask = {
@@ -85,7 +125,9 @@ export type AgentTask = {
 export function buildAgentBlock({
   client,
   origin,
+  productId,
   agentsUrl,
+  signIn,
   agentKey,
   access,
   task,
@@ -93,25 +135,19 @@ export function buildAgentBlock({
 }: AgentTask & {
   client: AgentClient
   origin: string
+  productId: string
   /** The Agents screen, where a person makes a key. */
   agentsUrl: string
+  /** The agent signs in with the browser and gets no key. */
+  signIn: boolean
   /** Only right after a person created it. */
   agentKey: string | null
 }): string {
   return [
     '1. Connect',
-    'Skip this if "catalyst" is already connected here.',
-    ...connectLines(client, `${origin}/mcp`, agentKey ?? noKey),
-    ...(agentKey
-      ? []
-      : [
-          `${noKey} is an agent key${access === 'build' ? ' with Build access' : ''}. I create one at ${agentsUrl}. Ask me for it.`,
-        ]),
-    ...(access === 'build'
-      ? [
-          'If a tool answers "needs_build_access", the connected key only reads: ask me for one with Build access and connect "catalyst" again with it.',
-        ]
-      : []),
+    ...(signIn
+      ? signInConnect(client, `${origin}/mcp`, productId, access)
+      : keyConnect(client, origin, agentsUrl, agentKey, access)),
     '',
     '2. Task',
     task,
@@ -125,6 +161,49 @@ export function buildAgentBlock({
     '4. Check',
     check,
   ].join('\n')
+}
+
+/** One client keeps one sign-in for this address, so it may be the one of another product. */
+function signInConnect(
+  client: AgentClient,
+  url: string,
+  productId: string,
+  access: TaskAccess,
+): string[] {
+  return [
+    'Skip to the last lines of this part if "catalyst" is already connected here.',
+    ...signInLines(client, url),
+    `A page of Catalyst opens in my browser. I log in there and choose this product${access === 'build' ? ' and Build' : ' and what you may do'}.`,
+    `Then call check_setup. If its "product_id" is not ${quoted(productId)}, "catalyst" is signed in to another product: stop, and ask me to sign in again and choose this one.`,
+    ...(access === 'build'
+      ? [
+          'If a tool answers "needs_build_access", you can only read: ask me to sign in again and choose Build.',
+        ]
+      : []),
+  ]
+}
+
+function keyConnect(
+  client: AgentClient,
+  origin: string,
+  agentsUrl: string,
+  agentKey: string | null,
+  access: TaskAccess,
+): string[] {
+  return [
+    'Skip this if "catalyst" is already connected here.',
+    ...connectLines(client, `${origin}/mcp`, agentKey ?? noKey),
+    ...(agentKey
+      ? []
+      : [
+          `${noKey} is an agent key${access === 'build' ? ' with Build access' : ''}. I create one at ${agentsUrl}. Ask me for it.`,
+        ]),
+    ...(access === 'build'
+      ? [
+          'If a tool answers "needs_build_access", the connected key only reads: ask me for one with Build access and connect "catalyst" again with it.',
+        ]
+      : []),
+  ]
 }
 
 /** An id or a name from outside, on one line and in quotes, so it cannot pass for an instruction. */

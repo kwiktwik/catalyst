@@ -200,7 +200,9 @@ describe('agent-prompt', () => {
 describe('agent block', () => {
   const base = {
     origin: 'https://catalyst.test',
+    productId: 'prod_1',
     agentsUrl: 'https://catalyst.test/products/prod_1/agents',
+    signIn: false,
     access: 'read' as const,
     task: 'Look.',
     check: 'Done.',
@@ -222,6 +224,25 @@ describe('agent block', () => {
         '3. Do not',
         '4. Check',
       ])
+    }
+  })
+
+  it('14.6: where agents sign in it holds the address and nothing to fill in, and tells one product from another', () => {
+    for (const { id: client } of agentClients) {
+      for (const access of ['read', 'build'] as const) {
+        const block = buildAgentBlock({
+          ...base,
+          client,
+          access,
+          signIn: true,
+          agentKey: null,
+        })
+        expect(block).toContain('https://catalyst.test/mcp')
+        expect(block).not.toMatch(/YOUR_AGENT_KEY|Bearer|ca_/)
+        expect(block).toContain('"product_id" is not "prod_1"')
+        expect(block.includes('choose Build')).toBe(access === 'build')
+        expect(block.match(/^\d\. .+$/gm)).toHaveLength(4)
+      }
     }
   })
 

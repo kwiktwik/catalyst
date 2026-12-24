@@ -216,7 +216,7 @@ const setupTools = (flows: boolean): Tool[] => [
               write_key_id: id,
               ...key,
             })),
-          /** What the agent key of this call may do. */
+          /** What the agent of this call may do. */
           access: context.access,
           note: dataNote,
         },

@@ -87,7 +87,7 @@ export async function guideFor(
         const names = await listEventNames(env, productId)
         return {
           text: lines(
-            `A rule says which event sends a message, on which channel, and what the message says. ${builds ? 'You create it, and it stays off.' : 'This key can only read, so the person creates the rule.'}`,
+            `A rule says which event sends a message, on which channel, and what the message says. ${builds ? 'You create it, and it stays off.' : 'You can only read, so the person creates the rule.'}`,
             names.length > 0
               ? `Events received so far: ${names
                   .slice(0, 50)
@@ -250,7 +250,7 @@ export async function flowGuide(
             '4. publish_flow answers with a link. Stop there and show it to the person: only they can turn a flow on.',
           ]
         : [
-            'This key can only read. The person writes the flow on the screen, or gives you a key with Build access.',
+            'You can only read. The person writes the flow on the screen, or gives you Build access.',
           ]),
     ),
     check:
