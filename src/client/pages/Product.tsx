@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { NavLink, Outlet, useParams } from 'react-router'
+import { NavLink, Outlet, ScrollRestoration, useParams } from 'react-router'
 import { api, unwrap } from '../api'
 import { ErrorState, Menu, type MenuItem } from '../ui'
 import { productsKey } from './Products'
@@ -138,6 +138,8 @@ export function ProductLayout() {
 
   return (
     <div className="lg:flex">
+      {/* A new screen starts at its top; Back returns to where the person was. */}
+      <ScrollRestoration />
       <aside className="space-y-3 border-b border-line bg-card p-4 lg:sticky lg:top-14 lg:h-[calc(100dvh-3.5rem)] lg:w-60 lg:shrink-0 lg:overflow-y-auto lg:border-r lg:border-b-0">
         {product.data ? (
           <ProductSwitcher id={id} name={product.data.product.name} />

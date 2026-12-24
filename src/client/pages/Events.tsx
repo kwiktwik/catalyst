@@ -12,7 +12,7 @@ import {
   buildTrackCurl,
   nextAgentKeyName,
 } from '../agent-prompt'
-import { api, unwrap } from '../api'
+import { api, live, unwrap } from '../api'
 import {
   Button,
   ButtonLink,
@@ -69,8 +69,8 @@ export function EventsTable({
   /** Every event is the same person's, on that person's page. */
   onePerson?: boolean
 }) {
-  const [openId, setOpenId] = useState<string | null>(null)
-  const open = events.find((event) => event.event_id === openId)
+  // The event itself, so it stays open when newer ones push it off the list.
+  const [open, setOpen] = useState<EventItem | null>(null)
   const personLink = (event: EventItem) => (
     <Link
       to={personPath(productId, event.user_id)}
@@ -109,12 +109,12 @@ export function EventsTable({
         columns={columns}
         rows={events}
         rowKey={(event) => event.event_id}
-        onOpen={(event) => setOpenId(event.event_id)}
+        onOpen={setOpen}
       />
       {open ? (
         <Drawer
           title={<span className="font-mono">{open.name}</span>}
-          onClose={() => setOpenId(null)}
+          onClose={() => setOpen(null)}
         >
           <Details>
             <Detail label="User id">{personLink(open)}</Detail>
@@ -134,7 +134,16 @@ export function EventsTable({
 }
 
 /** Empty screen: one-click key + complete agent prompt, then one call to send by hand. */
-function FirstEvent({ productId }: { productId: string }) {
+function FirstEvent({
+  productId,
+  arrived,
+  onKey,
+}: {
+  productId: string
+  /** Events are here, and this stays for the key it shows only once. */
+  arrived: boolean
+  onKey: () => void
+}) {
   const queryClient = useQueryClient()
   const [freshKey, setFreshKey] = useState<string | null>(null)
   const [autoCopied, setAutoCopied] = useState(false)
@@ -190,6 +199,7 @@ function FirstEvent({ productId }: { productId: string }) {
       ),
     onSuccess: async ({ secret }) => {
       setFreshKey(secret)
+      onKey()
       const fullPrompt = buildSetupPrompt({
         origin,
         productId,
@@ -206,7 +216,7 @@ function FirstEvent({ productId }: { productId: string }) {
 
   return (
     <EmptyState
-      title="No events yet"
+      title={arrived ? 'Your new write key' : 'No events yet'}
       action={
         <div className="grid grid-cols-1 gap-6 text-left xl:grid-cols-2">
           <div className="min-w-0 space-y-3">
@@ -262,9 +272,11 @@ function FirstEvent({ productId }: { productId: string }) {
         </div>
       }
     >
-      {freshKey
-        ? 'Your new write key is embedded below. Paste the prompt into your coding agent, then press Refresh.'
-        : 'Create a write key and copy one ready-to-paste prompt for your coding agent, then press Refresh.'}
+      {arrived
+        ? 'It is embedded in the prompt below and is not shown again once you leave this screen.'
+        : freshKey
+          ? 'Your new write key is embedded below. Paste the prompt into your coding agent. The first event shows here by itself.'
+          : 'Create a write key and copy one ready-to-paste prompt for your coding agent. The first event shows here by itself.'}
     </EmptyState>
   )
 }
@@ -277,6 +289,7 @@ function Filters({ productId }: { productId: string }) {
       unwrap(
         api.products[':id']['event-names'].$get({ param: { id: productId } }),
       ),
+    ...live,
   })
   const name = params.get('name') ?? ''
   const userId = params.get('user_id') ?? ''
@@ -333,7 +346,6 @@ function Filters({ productId }: { productId: string }) {
 
 export function EventsPage() {
   const productId = useProductId()
-  const queryClient = useQueryClient()
   const [params, setParams] = useSearchParams()
   const name = params.get('name') ?? ''
   const userId = params.get('user_id') ?? ''
@@ -356,32 +368,16 @@ export function EventsPage() {
         }),
       ),
     getNextPageParam: (last) => last.next_before ?? undefined,
+    ...live,
   })
 
+  const [keyMade, setKeyMade] = useState(false)
   const events = list.data?.pages.flatMap((page) => page.events) ?? []
   const empty = list.data != null && events.length === 0
 
   return (
     <section className="space-y-6">
-      <PageHeader
-        title="Events"
-        actions={
-          <Button
-            variant="quiet"
-            disabled={list.isFetching}
-            onClick={() => {
-              void list.refetch()
-              void queryClient.invalidateQueries({
-                queryKey: ['event-names', productId],
-              })
-            }}
-          >
-            {list.isFetching && !list.isFetchingNextPage
-              ? 'Refreshing…'
-              : 'Refresh'}
-          </Button>
-        }
-      >
+      <PageHeader title="Events">
         What your app told Catalyst, newest first.
       </PageHeader>
       {eventId ? (
@@ -402,7 +398,6 @@ export function EventsPage() {
           onRetry={() => list.refetch()}
         />
       ) : null}
-      {empty && !filtered ? <FirstEvent productId={productId} /> : null}
       {empty && filtered ? (
         <NoMatches onClear={() => setParams(new URLSearchParams())}>
           No events match these filters.
@@ -419,6 +414,13 @@ export function EventsPage() {
         >
           {list.isFetchingNextPage ? 'Loading…' : 'Older'}
         </Button>
+      ) : null}
+      {(empty && !filtered) || keyMade ? (
+        <FirstEvent
+          productId={productId}
+          arrived={!empty || filtered}
+          onKey={() => setKeyMade(true)}
+        />
       ) : null}
     </section>
   )

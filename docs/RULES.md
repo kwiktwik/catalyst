@@ -18,7 +18,8 @@ Waits and retries are rows in `deliveries` with a `due_at`: no delayed queue mes
 | The cron: `tick(env, now)` (repair, claim due rows); `oldestOverdueSeconds` | `src/worker/pipeline/tick.ts`, called from `src/worker/scheduled.ts` |
 | `/api/products/:id/rules…`                                                  | `src/worker/api/rules.ts`                                            |
 | `/api/products/:id/deliveries…`                                             | `src/worker/api/deliveries.ts`                                       |
-| Screens                                                                     | `src/client/pages/Rules.tsx`, `src/client/pages/Messages.tsx`        |
+| Screens: the list, a rule's page, Messages                                  | `Rules.tsx`, `Rule.tsx`, `Messages.tsx` in `src/client/pages/`       |
+| The rule editor and what the rule screens share                             | `src/client/rules/`                                                  |
 | Every number on this page: limits, waits, the retry ladder, leases          | `src/worker/limits.ts`                                               |
 
 ## A rule
@@ -32,7 +33,7 @@ Waits and retries are rows in `deliveries` with a `due_at`: no delayed queue mes
 | `unless_event` | One event name, or `null` (default). An empty string is `null`.                                                              |
 | `channel_id`   | A channel of this product that is not removed.                                                                               |
 | `message`      | The fields the channel's kind declares in `messageFields`. Required fields must be there; templated fields must parse.       |
-| `enabled`      | On or off. New rules are on.                                                                                                 |
+| `enabled`      | On or off. On when the API is sent none; the screen creates rules off.                                                       |
 
 A deleted rule keeps its row with `deleted_at` set.
 
@@ -140,11 +141,13 @@ Errors (`{ error: { code, message } }`):
 
 ## Screens
 
-**Rules** (product menu): each rule with its name, event, number of conditions, channel, wait ("at once", "after 2 hours"), "unless" event and On or Off, with Edit, and behind `⋯` Copy for agent (a prompt for a coding agent with the identify and track calls that rule needs; shown once the rule's channel kind has loaded), Turn off/on and Delete. With no rules it says what a rule is; with no channel it points to the Channels screen. The editor has the name, the event (suggestions from the events seen), the conditions builder (field, comparison, value and its type: text, number, true or false), the wait (a number and minutes, hours or days), the "unless" event (the same suggestions as the trigger), the channel, the message fields of that channel's kind (the same form component as the Channels screen), a preview rendered with the latest event of that name that names each variable with no value, and the list of variables. A refused save shows the server's sentence at its field.
+**Rules** (product menu): each rule with its name, event, number of conditions, channel, wait ("at once", "after 2 hours"), "unless" event and On or Off, with Edit, and behind `⋯` Copy for agent (a prompt for a coding agent with the identify and track calls that rule needs; shown once the rule's channel kind has loaded), Turn off/on and Delete. With no rules it says what a rule is; with no channel it points to the Channels screen.
+
+**A rule's page** (`/rules/new`, `/rules/<rule id>`): the editor. A new rule is created off, and its page then offers **Turn on**. A rule that is off is turned on once its changes are saved, so what goes live is what is on the screen. Saving a rule that is on says **Save and apply now**. Leaving with unsaved changes asks first (docs/SCREENS.md). The editor has the name, the event (suggestions from the events seen), the conditions builder (field, comparison, value and its type: text, number, true or false), the wait (a number and minutes, hours or days), the "unless" event (the same suggestions as the trigger), the channel, the message fields of that channel's kind (the same form component as the Channels screen), a preview rendered with the latest event of that name that names each variable with no value, and the list of variables. A refused save shows the server's sentence at its field.
 
 For a channel with provider templates the message is a picker with one input per value and a preview of the whole message. A rule that is on whose template was paused, rejected or changed says "This rule's messages will fail" and why. A list that cannot be read says what is wrong and what to do.
 
-**Messages** (product menu): deliveries newest first with time, rule, user, channel, a status label and one sentence for the reason. A sent one reads Delivered or Read once the provider reports it (docs/CHANNELS.md, "Provider callbacks"). A waiting delivery says "Scheduled for <time>"; a retrying one says "Retrying at <time>, attempt N of 6" with the last error. Filters by status and rule (kept in the URL), **Older** and **Refresh**. A row opens a drawer with the rendered message, the address, the provider's id, the error, the attempts and a link to the event. With no deliveries it says what will appear there.
+**Messages** (product menu): deliveries newest first with time, rule, user, channel, a status label and one sentence for the reason. A sent one reads Delivered or Read once the provider reports it (docs/CHANNELS.md, "Provider callbacks"). A waiting delivery says "Scheduled for <time>"; a retrying one says "Retrying at <time>, attempt N of 6" with the last error. Filters by status and rule (kept in the URL), and **Older**. The list updates every 5 seconds while the tab is visible. A row opens a drawer, which stays open and up to date when its message leaves the list, with the rendered message, the address, the provider's id, the error, the attempts and a link to the event. With no deliveries it says what will appear there.
 
 | `reason`                                                                                               | Sentence                                                                               |
 | ------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------- |

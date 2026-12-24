@@ -1,0 +1,112 @@
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useNavigate, useParams } from 'react-router'
+import { RuleEditor } from '../rules/editor'
+import {
+  type Channel,
+  channelsQuery,
+  eventNamesQuery,
+  type Kind,
+  kindsQuery,
+  type Rule,
+  rulePath,
+  rulesKey,
+  rulesQuery,
+} from '../rules/model'
+import {
+  ButtonLink,
+  EmptyState,
+  ErrorState,
+  PageHeader,
+  SkeletonRows,
+} from '../ui'
+import { useProductId } from './Product'
+
+/** `/rules/new` and, with a rule's id, `/rules/:ruleId`. */
+export function RulePage() {
+  const productId = useProductId()
+  const { ruleId } = useParams()
+  const navigate = useNavigate()
+  const queryClient = useQueryClient()
+  const list = useQuery(rulesQuery(productId))
+  const channelList = useQuery(channelsQuery(productId))
+  const kinds = useQuery(kindsQuery)
+  const eventNames = useQuery(eventNamesQuery(productId))
+
+  // A failed refetch keeps what was read before, and the form with it.
+  if (!list.data || !channelList.data || !kinds.data) {
+    const failed = [list, channelList, kinds].filter((query) => query.isError)
+    const [first] = failed
+    return first?.error ? (
+      <ErrorState
+        message={first.error.message}
+        onRetry={() => {
+          for (const query of failed) void query.refetch()
+        }}
+      />
+    ) : (
+      <SkeletonRows />
+    )
+  }
+
+  const rules: Rule[] = list.data.rules
+  const channels: Channel[] = channelList.data.channels
+  const kindList: Kind[] = kinds.data.kinds
+  const rule = rules.find((item) => item.id === ruleId) ?? null
+
+  if (ruleId && !rule) {
+    return (
+      <EmptyState
+        title="No such rule"
+        action={
+          <ButtonLink to={rulePath(productId)} variant="primary">
+            Go to Rules
+          </ButtonLink>
+        }
+      >
+        It was deleted, or this product never had it.
+      </EmptyState>
+    )
+  }
+  if (!rule && channels.length === 0) {
+    return (
+      <EmptyState
+        title="Connect a channel first"
+        action={
+          <ButtonLink
+            to={`/products/${productId}/channels/new`}
+            variant="primary"
+          >
+            Connect a channel
+          </ButtonLink>
+        }
+      >
+        A rule sends its message through a channel, and none is connected.
+      </EmptyState>
+    )
+  }
+  return (
+    <section className="space-y-6">
+      <PageHeader title={rule ? `Edit ${rule.name}` : 'New rule'}>
+        Choose the event that starts this rule, when to send, and what the
+        message says.
+      </PageHeader>
+      <RuleEditor
+        key={ruleId ?? 'new'}
+        productId={productId}
+        rule={rule}
+        channels={channels}
+        kinds={kindList}
+        seenEvents={eventNames.data?.event_names ?? []}
+        onCreated={(created) => {
+          queryClient.setQueryData(
+            rulesKey(productId),
+            (old: typeof list.data) =>
+              old && { rules: [...old.rules, created] },
+          )
+          // Back goes to where the new rule was started from.
+          navigate(rulePath(productId, created.id), { replace: true })
+        }}
+      />
+    </section>
+  )
+}
