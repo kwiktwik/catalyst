@@ -3,8 +3,9 @@ import type { Bindings } from './env'
 import { type AppEnv, apiError } from './http'
 
 /**
- * Parts that are built but not finished. Each is off unless the var
- * `PREVIEW_FEATURES` names it, so `main` can always be deployed.
+ * Parts that can be switched off. Each is off unless the var `PREVIEW_FEATURES`
+ * names it: that hides one that is not finished, and stops a live one without a
+ * rollback (docs/DEPLOY.md). `flows` is finished and on.
  */
 const previewFeatures = ['flows'] as const
 

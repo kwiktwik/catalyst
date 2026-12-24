@@ -74,13 +74,11 @@ async function errorOf(response: Response) {
   return { status: response.status, ...error }
 }
 
-it('8.2: every flow route answers 404 with the var empty, and then stores nothing', async () => {
+it('8.2: every flow route answers 404 with flows switched off, and then stores nothing', async () => {
   const setup = await newWebhookSetup()
   const flow = await createFlowOk(setup, cartReminder(setup.channelId))
   const base = `/api/products/${setup.productId}/flows`
   const before = await env.DB.prepare('SELECT * FROM flows').all()
-  // `env` holds the vars of wrangler.jsonc.
-  expect(env.PREVIEW_FEATURES).toBe('')
   for (const PREVIEW_FEATURES of ['', undefined, 'flow, other']) {
     for (const [method, path, body] of [
       ['GET', base],

@@ -11,13 +11,7 @@ import { type ApprovalView, approvalQuery, expiresIn } from '../approvals'
 import { useWho } from '../changes'
 import { templatesQuery } from '../message-editor'
 import { personPath } from '../paths'
-import {
-  type Condition,
-  kindsQuery,
-  opLabels,
-  rulePath,
-  waitLabel,
-} from '../rules/model'
+import { type Condition, kindsQuery, opLabels, waitLabel } from '../rules/model'
 import { Preview } from '../rules/preview'
 import {
   Button,
@@ -36,7 +30,7 @@ import {
   Table,
   type Tone,
 } from '../ui'
-import { useProductId } from './Product'
+import { useProductId, useRuleList } from './Product'
 
 /**
  * `/approvals/:approvalId`: what an agent asks for, everything a person needs to
@@ -397,10 +391,11 @@ function Outcome({
   approval: ApprovalView['approval']
 }) {
   const who = useWho()
+  const ruleList = useRuleList()
   const { status, decided_by, decided_at } = approval
   const next: ReactNode =
     approval.target_id?.startsWith('rule_') && status !== 'pending' ? (
-      <ButtonLink to={rulePath(productId)}>Open Rules</ButtonLink>
+      <ButtonLink to={ruleList.path}>Open {ruleList.name}</ButtonLink>
     ) : null
   return (
     <>

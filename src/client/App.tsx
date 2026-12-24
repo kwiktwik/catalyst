@@ -1,16 +1,12 @@
-import {
-  Navigate,
-  type RouteObject,
-  useLocation,
-  useParams,
-} from 'react-router'
+import { Navigate, type RouteObject, useParams } from 'react-router'
 import { GuestOnly, RequireAuth } from './auth'
+import { Moved } from './moved'
 import { AgentsPage } from './pages/Agents'
 import { ApprovalPage } from './pages/Approval'
 import { ChannelEditPage, ChannelsPage, ConnectPage } from './pages/Channels'
 import { EventsPage } from './pages/Events'
 import { FlowPage } from './pages/Flow'
-import { FlowsOnly, FlowsPage, NewFlowPage } from './pages/Flows'
+import { FlowsOnly, NewFlowPage } from './pages/Flows'
 import { HomePage } from './pages/Home'
 import { KeysPage, NewKeyPage } from './pages/Keys'
 import { LoginPage, LoginReturnPage } from './pages/Login'
@@ -20,15 +16,9 @@ import { PersonPage } from './pages/Person'
 import { ProductLayout } from './pages/Product'
 import { ProductsPage } from './pages/Products'
 import { RulePage } from './pages/Rule'
-import { RulesPage } from './pages/Rules'
+import { FlowsPage, RulesPage } from './pages/Rules'
 import { RuleTestPage } from './pages/RuleTest'
 import { SettingsLayout, SettingsPage } from './pages/Settings'
-
-/** An address that moved: goes to the new one and keeps the query. */
-function Moved({ to }: { to: string }) {
-  const { search, hash } = useLocation()
-  return <Navigate to={{ pathname: to, search, hash }} replace />
-}
 
 function MovedPerson() {
   const { userId = '' } = useParams()

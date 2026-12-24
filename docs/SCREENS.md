@@ -15,21 +15,20 @@ How the app a person logs in to is put together. What each screen shows is with 
 
 ## Menu and addresses
 
-All under `/products/:productId`. The menu has only screens that exist, and Flows only while its preview feature is on (docs/DEPLOY.md): `GET /api/products/:id` answers `preview`, the list of what is on. Without it, its addresses are unknown ones.
+All under `/products/:productId`. Flows lists the flows and the rules (docs/FLOWS.md). With flows switched off (docs/DEPLOY.md) the menu has **Rules** in that place, `/rules` is the list, and every address below `/flows` goes there: `GET /api/products/:id` answers `preview`, the list of what is on.
 
-| Menu     | Address                                                                            |
-| -------- | ---------------------------------------------------------------------------------- |
-| Home     | `/home`                                                                            |
-| Rules    | `/rules`, `/rules/new`, `/rules/:ruleId`, `/rules/:ruleId/test`                    |
-| Flows    | `/flows`, `/flows/new`, `/flows/:flowId`                                           |
-| Messages | `/messages`, `/messages/:deliveryId` (the list with that message open)             |
-| People   | `/people`, `/people/:userId`                                                       |
-| Events   | `/events`                                                                          |
-| Channels | `/channels`, `/channels/new`, `/channels/new/:kind`, `/channels/:channelId/edit`   |
-| Agents   | `/agents`, `/approvals/:approvalId` (a request of an agent; only links lead there) |
-| Settings | `/settings`, `/settings/keys`, `/settings/keys/new`                                |
+| Menu     | Address                                                                                         |
+| -------- | ----------------------------------------------------------------------------------------------- |
+| Home     | `/home`                                                                                         |
+| Flows    | `/flows`, `/flows/new`, `/flows/:flowId`, `/rules/new`, `/rules/:ruleId`, `/rules/:ruleId/test` |
+| Messages | `/messages`, `/messages/:deliveryId` (the list with that message open)                          |
+| People   | `/people`, `/people/:userId`                                                                    |
+| Events   | `/events`                                                                                       |
+| Channels | `/channels`, `/channels/new`, `/channels/new/:kind`, `/channels/:channelId/edit`                |
+| Agents   | `/agents`, `/approvals/:approvalId` (a request of an agent; only links lead there)              |
+| Settings | `/settings`, `/settings/keys`, `/settings/keys/new`                                             |
 
-Old addresses go to the new ones and keep their query, so saved links work: `/setup` to `/home`, `/activity` to `/messages`, `/keys` to `/settings/keys`, `/users/:userId` to `/people/:userId`. When you move a screen, add its old address there and to the redirect test.
+Old addresses go to the new ones and keep their query, so saved links work: `/rules` to `/flows`, `/setup` to `/home`, `/activity` to `/messages`, `/keys` to `/settings/keys`, `/users/:userId` to `/people/:userId`. When you move a screen, add its old address there and to the redirect test.
 
 ## Look
 
@@ -74,7 +73,7 @@ Spread `live` (`src/client/api.ts`) into a query to ask again every 5 seconds wh
 
 ## Checks
 
-`test/e2e/screens.spec.ts` opens every screen empty and filled, at 1280 and 390 pixels wide, with names and ids as long as a customer may make them. On each one: axe finds nothing serious or critical, the page does not scroll sideways, and every link, button and input is inside the screen. It also follows every old address and uses a drawer, a menu and a question by keyboard alone. Add a new screen, drawer or dialog there; those of flows are in `flows.spec.ts`, on the dev server that has them on. It leaves a picture of each in `test-results/screens/`.
+`test/e2e/screens.spec.ts` opens every screen empty and filled, at 1280 and 390 pixels wide, with names and ids as long as a customer may make them. On each one: axe finds nothing serious or critical, the page does not scroll sideways, and every link, button and input is inside the screen. It also follows every old address and uses a drawer, a menu and a question by keyboard alone. Add a new screen, drawer or dialog there; those of flows are in `flows.spec.ts` and `flow-why.spec.ts`, and the ones with flows switched off in `flows-off.spec.ts`. It leaves a picture of each in `test-results/screens/`.
 
 ```sh
 pnpm exec playwright test screens.spec.ts

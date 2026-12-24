@@ -121,5 +121,18 @@ export async function guideFor(
           'get_rule returns "enabled": true. After the next event, list_messages shows the message, and explain says why one did not go out.',
       }),
     }
+  const flow = step.next?.flow
+  if (flow) {
+    return {
+      text: lines(
+        `This step is about the flow ${JSON.stringify(flow.name)}, and a person ${step.id === 'test' ? 'tests it' : 'turns it on'} in its builder: there is no tool for it.`,
+        `Give them this link: ${url}`,
+        step.id === 'test'
+          ? 'Test shows what each step would say to a real person and what would stop it. It sends nothing.'
+          : 'From the moment a flow is on, it sends real messages to real people. Only the person can say yes to that.',
+      ),
+      check: `check_setup shows the step "${step.id}" with "done": true.`,
+    }
+  }
   return texts[step.id]()
 }

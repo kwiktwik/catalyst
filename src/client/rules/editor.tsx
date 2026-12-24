@@ -11,6 +11,7 @@ import {
   readMessage,
   templatesQuery,
 } from '../message-editor'
+import { useRuleList } from '../pages/Product'
 import {
   Button,
   ButtonLink,
@@ -33,7 +34,6 @@ import {
   type Row,
   type Rule,
   rowOf,
-  rulePath,
   rulesKey,
   rulesQuery,
   type SeenEventName,
@@ -89,6 +89,7 @@ export function RuleEditor({
   onReload: () => void
 }) {
   const queryClient = useQueryClient()
+  const ruleList = useRuleList()
   const readAgain = useReadAgain()
   const keepRule = useKeepRule(productId)
   const toast = useToast()
@@ -286,7 +287,7 @@ export function RuleEditor({
                   className={inputLook}
                 />
                 <p className="mt-1 text-xs text-muted">
-                  A short label shown on Rules and Messages.
+                  A short label shown on {ruleList.name} and Messages.
                 </p>
                 <ErrorLine message={fieldError('name')} />
               </div>
@@ -388,8 +389,8 @@ export function RuleEditor({
                     ? 'Save and apply now'
                     : 'Save'}
             </Button>
-            <ButtonLink to={rulePath(productId)}>
-              {rule ? 'Back to rules' : 'Cancel'}
+            <ButtonLink to={ruleList.path}>
+              {rule ? `Back to ${ruleList.name}` : 'Cancel'}
             </ButtonLink>
             {rule ? null : (
               <span className="text-xs text-muted">

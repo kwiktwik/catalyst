@@ -4,21 +4,21 @@ import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 
 /**
- * The app as `channels.vite.config.ts` serves it, with the preview feature
- * `flows` on, for `flows.spec.ts`. Its own D1 state, for the same reason.
+ * The app as `channels.vite.config.ts` serves it, with flows switched off, for
+ * `flows-off.spec.ts`. Its own D1 state, for the same reason.
  */
 export default defineConfig({
-  cacheDir: 'node_modules/.vite-flows',
+  cacheDir: 'node_modules/.vite-flows-off',
   plugins: [
     tailwindcss(),
     react(),
     cloudflare({
       viteEnvironment: { name: 'worker' },
-      persistState: { path: '.wrangler/e2e-flows' },
+      persistState: { path: '.wrangler/e2e-flows-off' },
       inspectorPort: false,
       config: {
         main: './test/e2e/channels-worker.ts',
-        vars: { PREVIEW_FEATURES: 'flows' },
+        vars: { PREVIEW_FEATURES: '' },
       },
     }),
   ],

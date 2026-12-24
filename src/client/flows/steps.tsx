@@ -1,11 +1,12 @@
 import { type ReactNode, useState } from 'react'
 import type { DraftStep, FlowDraft } from '../../worker/flows/definition'
 import type { PathStep } from '../../worker/flows/try'
+import { conditionText } from '../../worker/flows/words'
 import { limits } from '../../worker/limits'
 import type { Channel, Kind } from '../rules/model'
 import { Menu, type MenuItem, RowMenu, StatusBadge, type Tone } from '../ui'
 import { type Icon, StepIcon } from './icons'
-import { conditionText, stepWords } from './model'
+import { stepWords } from './model'
 import {
   allSteps,
   findStep,

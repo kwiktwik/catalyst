@@ -1,14 +1,21 @@
 import { useQuery } from '@tanstack/react-query'
-import { NavLink, Outlet, ScrollRestoration, useParams } from 'react-router'
+import {
+  Link,
+  Outlet,
+  ScrollRestoration,
+  useLocation,
+  useParams,
+} from 'react-router'
 import { api, unwrap } from '../api'
+import { flowPath, flowsQuery } from '../flows/model'
+import { rulePath } from '../rules/model'
 import { ErrorState, Menu, type MenuItem } from '../ui'
 import { productsKey } from './Products'
 
-/** One entry per screen of a product. `preview`: only while that part is on. */
-const menu: { to: string; label: string; preview?: 'flows' }[] = [
+/** One entry per screen of a product. */
+const menu: { to: string; label: string }[] = [
   { to: 'home', label: 'Home' },
-  { to: 'rules', label: 'Rules' },
-  { to: 'flows', label: 'Flows', preview: 'flows' },
+  { to: 'flows', label: 'Flows' },
   { to: 'messages', label: 'Messages' },
   { to: 'people', label: 'People' },
   { to: 'events', label: 'Events' },
@@ -21,7 +28,7 @@ export function productKey(id: string) {
   return ['product', id] as const
 }
 
-/** The product, and which unfinished parts are on in this installation. */
+/** The product, and which parts with an off switch are on in this installation. */
 export function productQuery(id: string) {
   return {
     queryKey: productKey(id),
@@ -33,11 +40,32 @@ export function useProductId(): string {
   return useParams().productId ?? ''
 }
 
+/** Whether flows are on in this installation. `undefined` until the product is read. */
+export function useFlowsOn(): boolean | undefined {
+  const product = useQuery(productQuery(useProductId()))
+  return product.data?.preview.includes('flows')
+}
+
+/** Where the rules are listed: among the flows, or alone with those switched off. */
+export function useRuleList(): { name: string; path: string } {
+  const productId = useProductId()
+  return useFlowsOn() === false
+    ? { name: 'Rules', path: rulePath(productId) }
+    : { name: 'Flows', path: flowPath(productId) }
+}
+
 function ProductMenu({ productId }: { productId: string }) {
-  const product = useQuery(productQuery(productId))
-  const shown = menu.filter(
-    ({ preview }) => !preview || product.data?.preview.includes(preview),
+  const { pathname } = useLocation()
+  // With flows switched off, their place holds what is left: the rules.
+  const flowsOn = useFlowsOn()
+  const shown = menu.map((item) =>
+    item.to === 'flows' && flowsOn === false
+      ? { to: 'rules', label: 'Rules' }
+      : item,
   )
+  // A rule is opened from the list of flows, and its page is below `/rules`.
+  const here = pathname.split('/')[3] ?? ''
+  const current = here === 'rules' && flowsOn !== false ? 'flows' : here
   const eventNames = useQuery({
     queryKey: ['event-names', productId],
     queryFn: () =>
@@ -56,6 +84,13 @@ function ProductMenu({ productId }: { productId: string }) {
       unwrap(api.products[':id'].rules.$get({ param: { id: productId } })),
   })
 
+  const flows = useQuery({
+    ...flowsQuery(productId),
+    enabled: flowsOn === true,
+  })
+  const rulesOn = rules.data?.rules.filter((rule) => rule.enabled).length
+  const flowsLive = flows.data?.flows.filter(({ status }) => status === 'on')
+
   // What each badge counts; `of` completes its tooltip, as in "2 active".
   const badgeFor: Record<string, { count?: number; of: string }> = {
     events: {
@@ -63,8 +98,12 @@ function ProductMenu({ productId }: { productId: string }) {
       of: eventNames.data?.event_names.length === 1 ? 'name' : 'names',
     },
     channels: { count: channels.data?.channels.length, of: 'connected' },
-    rules: {
-      count: rules.data?.rules.filter((rule) => rule.enabled).length,
+    rules: { count: rulesOn, of: 'active' },
+    flows: {
+      count:
+        rulesOn === undefined || flowsLive === undefined
+          ? undefined
+          : rulesOn + flowsLive.length,
       of: 'active',
     },
   }
@@ -75,11 +114,10 @@ function ProductMenu({ productId }: { productId: string }) {
         const badge = badgeFor[item.to]
         return (
           <li key={item.to}>
-            <NavLink
+            <Link
               to={item.to}
-              className={({ isActive }) =>
-                `flex items-center justify-center gap-2 rounded-md px-3 py-2 lg:justify-between ${isActive ? 'bg-accent-soft font-medium text-accent' : 'hover:bg-subtle'}`
-              }
+              aria-current={item.to === current ? 'page' : undefined}
+              className={`flex items-center justify-center gap-2 rounded-md px-3 py-2 lg:justify-between ${item.to === current ? 'bg-accent-soft font-medium text-accent' : 'hover:bg-subtle'}`}
             >
               <span>{item.label}</span>
               {badge?.count !== undefined ? (
@@ -91,7 +129,7 @@ function ProductMenu({ productId }: { productId: string }) {
                   {badge.count}
                 </span>
               ) : null}
-            </NavLink>
+            </Link>
           </li>
         )
       })}

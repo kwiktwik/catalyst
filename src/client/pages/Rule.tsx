@@ -22,11 +22,12 @@ import {
   PageHeader,
   SkeletonRows,
 } from '../ui'
-import { useProductId } from './Product'
+import { useProductId, useRuleList } from './Product'
 
 /** `/rules/new` (`?event=` fills in the event) and, with a rule's id, `/rules/:ruleId`. */
 export function RulePage() {
   const productId = useProductId()
+  const ruleList = useRuleList()
   const { ruleId } = useParams()
   const [params] = useSearchParams()
   const navigate = useNavigate()
@@ -66,8 +67,8 @@ export function RulePage() {
       <EmptyState
         title="No such rule"
         action={
-          <ButtonLink to={rulePath(productId)} variant="primary">
-            Go to Rules
+          <ButtonLink to={ruleList.path} variant="primary">
+            Go to {ruleList.name}
           </ButtonLink>
         }
       >

@@ -13,7 +13,7 @@ declare namespace Cloudflare {
     /** KwikTwik common auth, entrypoint CatalystAuth. Absent on a Catalyst without it. */
     AUTH?: Fetcher
     PUBLIC_URL: string
-    /** Comma-separated names of unfinished parts that are on (src/worker/preview.ts). */
+    /** Comma-separated names of the parts with an off switch that are on (src/worker/preview.ts). */
     PREVIEW_FEATURES?: string
     EVENT_RETENTION_DAYS: string
     DELIVERY_RETENTION_DAYS: string

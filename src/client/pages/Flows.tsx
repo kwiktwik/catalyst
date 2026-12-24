@@ -1,115 +1,31 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import type { InferResponseType } from 'hono/client'
-import { Navigate, Outlet, useNavigate } from 'react-router'
+import { Link, Outlet, useNavigate } from 'react-router'
 import { planFlowTask } from '../agent-block'
 import { AskAgent } from '../agent-key'
-import { api, live, unwrap } from '../api'
-import {
-  type Flow,
-  flowPath,
-  flowQuery,
-  flowsKey,
-  stateOf,
-} from '../flows/model'
+import { api, unwrap } from '../api'
+import { type Flow, flowPath, flowQuery, flowsKey } from '../flows/model'
 import { type StartId, startOf, starts } from '../flows/starts'
-import { channelsQuery, eventNamesQuery } from '../rules/model'
+import { Moved } from '../moved'
+import { channelsQuery, eventNamesQuery, rulePath } from '../rules/model'
 import {
-  ButtonLink,
-  type Column,
   cardLook,
-  EmptyState,
   ErrorLine,
   ErrorState,
+  linkLook,
   PageHeader,
   SkeletonRows,
-  StatusBadge,
-  Table,
 } from '../ui'
-import { productQuery, useProductId } from './Product'
+import { useFlowsOn, useProductId } from './Product'
 
-/** `/flows`: the list, and `/flows/new`. The builder is in `Flow.tsx`. */
+/** `/flows/new`. The list is in `Rules.tsx`, the builder in `Flow.tsx`. */
 
-/** Around every flow screen: while flows are not on in this installation, their addresses are unknown ones. */
+/** Around every flow screen: with flows switched off in this installation, their addresses lead to the rules. */
 export function FlowsOnly() {
-  const product = useQuery(productQuery(useProductId()))
-  // The product's own screen shows that it could not be read.
-  if (!product.data) return <SkeletonRows />
-  return product.data.preview.includes('flows') ? (
-    <Outlet />
-  ) : (
-    <Navigate to="/" replace />
-  )
-}
-
-type Listed = InferResponseType<
-  (typeof api.products)[':id']['flows']['$get'],
-  200
->['flows'][number]
-
-export function FlowsPage() {
   const productId = useProductId()
-  const navigate = useNavigate()
-  const list = useQuery({
-    queryKey: flowsKey(productId),
-    queryFn: () =>
-      unwrap(api.products[':id'].flows.$get({ param: { id: productId } })),
-    ...live,
-  })
-  const flows: Listed[] = list.data?.flows ?? []
-  const newButton = (
-    <ButtonLink to={flowPath(productId, 'new')} variant="primary">
-      New flow
-    </ButtonLink>
-  )
-  const columns: Column<Listed>[] = [
-    { label: 'Flow', cell: (flow) => flow.name },
-    {
-      label: 'Starts with',
-      wideOnly: true,
-      cell: (flow) => flow.trigger_event || 'No event yet',
-    },
-    {
-      label: 'State',
-      width: 'w-32',
-      cell: (flow) => {
-        const { tone, label } = stateOf(flow)
-        return <StatusBadge tone={tone}>{label}</StatusBadge>
-      },
-    },
-  ]
-  return (
-    <section className="space-y-6">
-      <PageHeader
-        title="Flows"
-        actions={flows.length > 0 ? newButton : undefined}
-      >
-        Messages with waits and conditions between them, started by one event.
-      </PageHeader>
-      {list.isPending ? <SkeletonRows /> : null}
-      {list.isError ? (
-        <ErrorState
-          message={list.error.message}
-          onRetry={() => list.refetch()}
-        />
-      ) : null}
-      {list.data && flows.length === 0 ? (
-        <EmptyState title="No flows yet" action={newButton}>
-          A flow sends more than one message, or waits and checks before it
-          does: a reminder an hour after a cart was left, that stops when the
-          order is paid.
-        </EmptyState>
-      ) : null}
-      {flows.length > 0 ? (
-        <Table
-          label="Flows"
-          columns={columns}
-          rows={flows}
-          rowKey={(flow) => flow.id}
-          onOpen={(flow) => navigate(flowPath(productId, flow.id))}
-        />
-      ) : null}
-    </section>
-  )
+  const flowsOn = useFlowsOn()
+  // The product's own screen shows that it could not be read.
+  if (flowsOn === undefined) return <SkeletonRows />
+  return flowsOn ? <Outlet /> : <Moved to={rulePath(productId)} />
 }
 
 /** Three starting points, and the block that lets an agent plan one. */
@@ -174,6 +90,12 @@ export function NewFlowPage() {
         ))}
       </ul>
       <ErrorLine message={create.error?.message} />
+      <p className="text-muted">
+        One message is enough?{' '}
+        <Link to={rulePath(productId, 'new')} className={linkLook}>
+          Create a rule
+        </Link>
+      </p>
       <div className={`${cardLook} p-4 sm:p-6`}>
         <AskAgent
           productId={productId}

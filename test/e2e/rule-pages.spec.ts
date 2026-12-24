@@ -7,6 +7,7 @@ import {
   d1,
   type LocalReceiver,
   listRules,
+  newRule,
   productWithWebhook,
   q,
   startLocalReceiver,
@@ -38,7 +39,14 @@ async function shop(page: Page) {
     message: { text: 'Hi {{ user.id }}' },
   })
   const rules = `/products/${productId}/rules`
-  return { productId, channelId, rules, edit: `${rules}/${rule.id}` }
+  return {
+    productId,
+    channelId,
+    rules,
+    /** Where `rules` leads. */
+    list: `/products/${productId}/flows`,
+    edit: `${rules}/${rule.id}`,
+  }
 }
 
 const nameField = (page: Page) => page.getByLabel('Name', { exact: true })
@@ -55,7 +63,7 @@ for (const { size, viewport } of [
     }) => {
       const { rules, edit } = await shop(page)
       await page.goto(rules)
-      await page.getByRole('link', { name: 'New rule' }).click()
+      await newRule(page)
       await expect(page).toHaveURL(`${rules}/new`)
       await page.reload()
       await expect(
@@ -74,7 +82,7 @@ for (const { size, viewport } of [
     test('unsaved changes ask before a link, Back, Log out and closing the tab; saved or undone ones do not', async ({
       page,
     }) => {
-      const { productId, rules, edit } = await shop(page)
+      const { productId, rules, list, edit } = await shop(page)
       const question = page.getByRole('alertdialog')
       const answer = (name: string) =>
         question.getByRole('button', { name }).click()
@@ -84,8 +92,8 @@ for (const { size, viewport } of [
       // A change that is undone is not a change.
       await page.getByLabel('Text').fill('Changed')
       await page.getByLabel('Text').fill('Hi {{ user.id }}')
-      await page.getByRole('link', { name: 'Back to rules' }).click()
-      await expect(page).toHaveURL(rules)
+      await page.getByRole('link', { name: 'Back to Flows' }).click()
+      await expect(page).toHaveURL(list)
       await page.getByRole('link', { name: 'Edit' }).click()
 
       const kept = async () => {
@@ -123,7 +131,7 @@ for (const { size, viewport } of [
 
       await page.goBack()
       await answer('Leave')
-      await expect(page).toHaveURL(rules)
+      await expect(page).toHaveURL(list)
       expect((await listRules(page, productId))[0]?.name).toBe('Welcome')
 
       // Saved changes are safe, so nothing asks.
@@ -134,7 +142,7 @@ for (const { size, viewport } of [
         page.getByRole('heading', { name: 'Edit Hello' }),
       ).toBeVisible()
       await page.goBack()
-      await expect(page).toHaveURL(rules)
+      await expect(page).toHaveURL(list)
       await expect(page.getByRole('heading', { name: 'Hello' })).toBeVisible()
 
       // Logging out for good drops them.
@@ -151,7 +159,7 @@ for (const { size, viewport } of [
     }) => {
       const { productId, rules } = await shop(page)
       await page.goto(rules)
-      await page.getByRole('link', { name: 'New rule' }).click()
+      await newRule(page)
       await nameField(page).fill('Paid')
       await page.getByLabel('When this event arrives').fill('order_paid')
       await page.getByLabel('Text').fill('Thanks')
@@ -188,7 +196,7 @@ for (const { size, viewport } of [
 
       // Back skips the empty form of the new rule.
       await page.goBack()
-      await expect(page).toHaveURL(rules)
+      await expect(page).toHaveURL(`/products/${productId}/flows/new`)
     })
 
     test('events and messages arrive without a click, and an open row stays open', async ({

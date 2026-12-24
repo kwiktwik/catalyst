@@ -11,6 +11,8 @@ import {
 import { messageTask } from './agent-block'
 import { AskAgent } from './agent-key'
 import { api, live, unwrap } from './api'
+import { flowStepPath } from './flows/model'
+import { useFlowsOn } from './pages/Product'
 import { personPath } from './paths'
 import { rulePath } from './rules/model'
 import {
@@ -31,8 +33,10 @@ import {
 
 export type Delivery = ExplainedDelivery & {
   id: string
+  /** Of the rule or flow it is from. */
   rule_id: string
   rule_name: string | null
+  flow_step_id: string | null
   event_id: string
   user_id: string
   channel_id: string
@@ -111,7 +115,15 @@ function WhyAndFix({
   productId: string
   delivery: Delivery
 }) {
+  const flowsOn = useFlowsOn()
   const fix = deliveryFix(delivery)
+  // With flows switched off there is no screen of one.
+  const link =
+    delivery.flow_id !== null &&
+    !flowsOn &&
+    (fix?.link?.place === 'flow' || fix?.link?.place === 'new_flow')
+      ? null
+      : fix?.link
   return (
     <>
       <MessageBadge delivery={delivery} />
@@ -123,12 +135,12 @@ function WhyAndFix({
             {isOver(delivery) ? (
               <p className="mt-1 text-muted">{notSentAgainSentence}</p>
             ) : null}
-            {fix.link ? (
+            {link ? (
               <div className="mt-2">
                 <ButtonLink
-                  to={`/products/${productId}/${placePath(fix.link.place, delivery)}`}
+                  to={`/products/${productId}/${placePath(link.place, delivery)}`}
                 >
-                  {fix.link.label}
+                  {link.label}
                 </ButtonLink>
               </div>
             ) : null}
@@ -172,6 +184,8 @@ function Facts({
   delivery: Delivery
 }) {
   // For a skip the detail is already in the sentence; the error line is for failures and retries.
+  const flowsOn = useFlowsOn()
+  const { flow_id: flowId, flow_step_id: stepId } = delivery
   const error =
     delivery.status === 'failed' || delivery.status === 'scheduled'
       ? delivery.last_error
@@ -186,11 +200,20 @@ function Facts({
           {delivery.user_id}
         </Link>
       </Detail>
-      <Detail label="Rule">
+      <Detail label={flowId === null ? 'Rule' : 'Flow'}>
         {delivery.rule_deleted ? (
           `${delivery.rule_name ?? delivery.rule_id} (deleted)`
+        ) : flowId !== null && !flowsOn ? (
+          delivery.rule_name
         ) : (
-          <Link to={rulePath(productId, delivery.rule_id)} className={linkLook}>
+          <Link
+            to={
+              flowId === null
+                ? rulePath(productId, delivery.rule_id)
+                : flowStepPath(productId, flowId, stepId)
+            }
+            className={linkLook}
+          >
             {delivery.rule_name}
           </Link>
         )}

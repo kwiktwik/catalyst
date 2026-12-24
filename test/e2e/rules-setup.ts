@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { createServer, type IncomingMessage, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import type { Page } from '@playwright/test'
@@ -98,6 +98,12 @@ export async function writeKey(page: Page, productId: string) {
   return created.body.secret
 }
 
+/** From the list, the way to a rule: "New" makes a flow, and offers the rule for a single message. */
+export async function newRule(page: Page) {
+  await page.getByRole('link', { name: 'New flow' }).click()
+  await page.getByRole('link', { name: 'Create a rule' }).click()
+}
+
 export type RuleJson = {
   id: string
   name: string
@@ -140,24 +146,21 @@ export function d1(
   sql: string,
   state = '.wrangler/e2e-channels',
 ): Array<Record<string, unknown>> {
-  const out = execFileSync(
-    'pnpm',
-    [
-      'exec',
-      'wrangler',
-      'd1',
-      'execute',
-      'catalyst',
-      '--local',
-      '--persist-to',
-      state,
-      '--json',
-      '--command',
-      sql,
-    ],
-    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
-  )
-  const parsed = JSON.parse(out) as Array<{
+  const args = ['exec', 'wrangler', 'd1', 'execute', 'catalyst', '--local']
+  args.push('--persist-to', state, '--json', '--command', sql)
+  const run = () => spawnSync('pnpm', args, { encoding: 'utf8' })
+  let ran = run()
+  // The dev server was writing: nothing was done, so once more is the same.
+  for (
+    let again = 0;
+    again < 4 && ran.stdout.includes('SQLITE_BUSY');
+    again++
+  ) {
+    ran = run()
+  }
+  // The reason is in the output.
+  if (ran.status !== 0) throw new Error(`d1: ${ran.stdout}${ran.stderr}`)
+  const parsed = JSON.parse(ran.stdout) as Array<{
     results: Array<Record<string, unknown>>
   }>
   return parsed[0]?.results ?? []

@@ -1,19 +1,13 @@
+import type { InferResponseType } from 'hono/client'
 import { useSyncExternalStore } from 'react'
 import { buildFlowPrompt } from '../../worker/agent-prompt'
-import type {
-  DraftCondition,
-  DraftStep,
-  FlowDraft,
-} from '../../worker/flows/definition'
+import { flowPlace } from '../../worker/explain'
+import type { DraftStep, FlowDraft } from '../../worker/flows/definition'
+import { conditionText, durationLabel } from '../../worker/flows/words'
 import { flowTask } from '../agent-block'
 import { api, live, unwrap } from '../api'
 import type { Message } from '../message-editor'
-import {
-  type Channel,
-  durationLabel,
-  type Kind,
-  opLabels,
-} from '../rules/model'
+import type { Channel, Kind } from '../rules/model'
 import type { Tone } from '../ui'
 import { allSteps, newStepId } from './tree'
 
@@ -39,9 +33,31 @@ export function flowPath(productId: string, flowId?: string): string {
   return flowId ? `${list}/${encodeURIComponent(flowId)}` : list
 }
 
+/** The builder of a flow, with that step open. */
+export function flowStepPath(
+  productId: string,
+  flowId: string,
+  stepId: string | null,
+): string {
+  return `/products/${productId}/${flowPlace(flowId, stepId)}`
+}
+
 export function flowsKey(productId: string) {
   return ['flows', productId] as const
 }
+
+export function flowsQuery(productId: string) {
+  return {
+    queryKey: flowsKey(productId),
+    queryFn: () =>
+      unwrap(api.products[':id'].flows.$get({ param: { id: productId } })),
+  }
+}
+
+export type ListedFlow = InferResponseType<
+  (typeof api.products)[':id']['flows']['$get'],
+  200
+>['flows'][number]
 
 export function flowQuery(productId: string, flowId: string) {
   return {
@@ -121,17 +137,6 @@ export function newStep(
     case 'end':
       return { id, type }
   }
-}
-
-/** `traits.plan is "pro"`, `app_opened has not happened since entering`. */
-export function conditionText(condition: DraftCondition): string {
-  const { path, event, op, value } = condition
-  if (event !== undefined) {
-    return `${event || 'an event'} has ${op === 'not_happened' ? 'not ' : ''}happened since entering`
-  }
-  const words = opLabels.find((one) => one.op === op)?.label ?? op ?? 'is'
-  const shown = typeof value === 'string' ? `"${value}"` : value
-  return [path || 'something', words, shown].filter((x) => x != null).join(' ')
 }
 
 /** The first words a message says: its template's name, or its first text. */

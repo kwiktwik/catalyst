@@ -27,10 +27,18 @@ type Listener = {
   delivery: { id: string; status: DeliveryStatus } | null
 }
 
+type ListenerFlow = {
+  flow_id: string
+  /** Also for a deleted flow. `null` only if the row is gone. */
+  flow_name: string | null
+  /** The messages it made for this event so far, oldest first. */
+  deliveries: { id: string; status: DeliveryStatus }[]
+}
+
 type OutcomeJson<T = Outcome> = T extends { rule_id: string }
   ? T & Listener
   : T extends { flow_id: string }
-    ? T & { flow_name: string | null }
+    ? T & ListenerFlow
     : T
 
 function eventJson(row: EventRow, outcomes: OutcomeJson[] | null) {
@@ -41,14 +49,14 @@ function eventJson(row: EventRow, outcomes: OutcomeJson[] | null) {
     occurred_at: isoTime(row.occurredAt),
     received_at: isoTime(row.receivedAt),
     properties: parseObject(row.properties),
-    /** Sent from Home to try things out. It started no rule. */
+    /** Sent from Home to try things out. It started no rule and no flow. */
     sample: row.sample,
     /** What the event did, per rule and flow. `null`: not recorded. Empty: nothing listened. */
     outcomes,
   }
 }
 
-/** Events with what each did: the rules' names and the messages they made. */
+/** Events with what each did: the names of the rules and flows, and the messages they made. */
 export async function eventsJson(
   env: Bindings,
   productId: string,
@@ -87,7 +95,8 @@ export async function eventsJson(
       ? []
       : env.DB.prepare(
           `SELECT id, rule_id, event_id, status FROM deliveries
-           WHERE product_id = ?1 AND event_id IN (SELECT value FROM json_each(?2))`,
+           WHERE product_id = ?1 AND event_id IN (SELECT value FROM json_each(?2))
+           ORDER BY created_at, rowid`,
         )
           .bind(productId, JSON.stringify(matchedEvents))
           .all<{
@@ -102,12 +111,12 @@ export async function eventsJson(
     [...ruleNames, ...flowNames].map(({ id, name }) => [id, name]),
   )
   const key = (ruleId: string, eventId: string) => `${ruleId}\n${eventId}`
-  const messageOf = new Map(
-    made.map(({ id, status, rule_id, event_id }) => [
-      key(rule_id, event_id),
-      { id, status },
-    ]),
-  )
+  // One of a rule, any number of a flow.
+  const messagesOf = new Map<string, { id: string; status: DeliveryStatus }[]>()
+  for (const { id, status, rule_id, event_id } of made) {
+    const of = key(rule_id, event_id)
+    messagesOf.set(of, [...(messagesOf.get(of) ?? []), { id, status }])
+  }
   return read.map(({ row, outcomes }) =>
     eventJson(
       row,
@@ -117,10 +126,16 @@ export async function eventsJson(
             ? {
                 ...item,
                 rule_name: nameOf.get(item.rule_id) ?? null,
-                delivery: messageOf.get(key(item.rule_id, row.eventId)) ?? null,
+                delivery:
+                  messagesOf.get(key(item.rule_id, row.eventId))?.[0] ?? null,
               }
             : 'flow_id' in item
-              ? { ...item, flow_name: nameOf.get(item.flow_id) ?? null }
+              ? {
+                  ...item,
+                  flow_name: nameOf.get(item.flow_id) ?? null,
+                  deliveries:
+                    messagesOf.get(key(item.flow_id, row.eventId)) ?? [],
+                }
               : item,
       ) ?? null,
     ),

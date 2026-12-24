@@ -143,7 +143,15 @@ it('9.1: waits, a condition, messages and an end, with the webhook body in its o
     due_at: null,
   })
   expect(await outcomesOf(setup, eventId)).toEqual([
-    { result: 'matched', flow_id: flow.id, flow_name: 'Cart reminder' },
+    {
+      result: 'matched',
+      flow_id: flow.id,
+      flow_name: 'Cart reminder',
+      deliveries: [
+        { id: delivery?.id, status: 'sent' },
+        { id: expect.any(String), status: 'sent' },
+      ],
+    },
   ])
 })
 

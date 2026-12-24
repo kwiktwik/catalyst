@@ -97,7 +97,7 @@ function checkEventCondition(
 }
 
 /** Every step, the ones inside conditions included, in reading order. */
-function* allSteps(steps: DraftStep[]): Generator<DraftStep> {
+export function* allSteps(steps: DraftStep[]): Generator<DraftStep> {
   for (const step of steps) {
     yield step
     if (step.type !== 'condition') continue

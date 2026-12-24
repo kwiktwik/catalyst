@@ -170,7 +170,7 @@ test('the list asks before it switches or deletes a rule that was changed since'
   await chooseMore(page, 'Renamed', 'Delete')
   await button(page, 'Delete').click()
   await question.getByRole('button', { name: 'Delete anyway' }).click()
-  await expect(page.getByText('No rules yet')).toBeVisible()
+  await expect(page.getByText('No flows yet')).toBeVisible()
   expect(await listRules(page, productId)).toHaveLength(0)
 })
 

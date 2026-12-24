@@ -48,8 +48,8 @@ it('every reason code the Worker writes has a sentence, and a fix with a place t
   for (const [code, { sentence, fix }] of Object.entries(reasons)) {
     for (const detail of [null, 'user.traits.name']) {
       expect(sentence(detail), code).toMatch(/^[A-Z].+\.$/)
-      expect(fix(detail).text, code).toMatch(/^[A-Z].+\.$/)
-      expect(fix(detail).link, code).not.toBeNull()
+      expect(fix(detail, 'flow').text, code).toMatch(/^[A-Z].+\.$/)
+      expect(fix(detail, 'flow').link, code).not.toBeNull()
     }
   }
 })
@@ -62,6 +62,7 @@ const failed: ExplainedDelivery = {
   due_at: null,
   delivered_at: null,
   read_at: null,
+  flow_id: null,
   rule_deleted: false,
   channel_removed: false,
 }
@@ -79,6 +80,21 @@ it.each([
     'the rule is deleted',
     { reason: 'rule_off', rule_deleted: true },
     'new_rule',
+  ],
+  [
+    'a flow with a removed channel',
+    { flow_id: 'flow_1', channel_removed: true },
+    'flow',
+  ],
+  [
+    'a message of a flow',
+    { flow_id: 'flow_1', reason: 'missing_variable' },
+    'flow',
+  ],
+  [
+    'the flow is deleted',
+    { flow_id: 'flow_1', reason: 'flow_off', rule_deleted: true },
+    'new_flow',
   ],
 ])('a fix never points at something that is gone: %s', (_, change, place) => {
   expect(deliveryFix({ ...failed, ...change })?.link?.place).toBe(place)

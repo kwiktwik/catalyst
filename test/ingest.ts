@@ -4,7 +4,6 @@ import {
   env,
   getQueueResult,
 } from 'cloudflare:test'
-import { previewOn } from '../src/worker/preview'
 import { call, createKeyOk, createProduct, login } from './api'
 import worker from './worker-entry'
 
@@ -83,7 +82,7 @@ export async function newIngest(): Promise<Ingest> {
   const { session } = await login()
   const productId = await createProduct(session)
   const key = await createKeyOk(session, productId)
-  if (previewOn(env, 'flows')) await publishFlows(session, productId)
+  if (env.LIVE_FLOWS) await publishFlows(session, productId)
   const queue = new RecordingQueue()
   return {
     session,

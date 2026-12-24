@@ -419,7 +419,7 @@ it('5.6: explain says the sentence and the fix of the screen, for a message and 
     'Big orders: not sent. properties.total was 5, needs at least 100.',
   ])
   const unheard = await a.mcp.tool('explain', { id: 'unheard:1' })
-  expect(unheard.json.what_it_did).toBe('No rule listens to unheard.')
+  expect(unheard.json.what_it_did).toBe('No rule or flow listens to unheard.')
 })
 
 it('no tool gives a verify token, a signing secret or a provider secret', async () => {

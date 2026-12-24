@@ -846,7 +846,7 @@ function ChannelCard({
   const askRemove = async () => {
     const yes = await confirm({
       title: `Remove "${channel.name}"?`,
-      body: 'Rules that send through it will stop sending.',
+      body: 'Rules and flows that send through it will stop sending.',
       confirm: 'Remove',
     })
     if (yes) remove.mutate()
@@ -995,7 +995,8 @@ export function ChannelsPage() {
       {list.data && channels.length === 0 ? (
         <EmptyState title="No channels yet" action={connectButton}>
           A channel is how Catalyst sends a message: a kind and your own
-          credentials for it. Rules send through the channels you connect here.
+          credentials for it. Rules and flows send through the channels you
+          connect here.
         </EmptyState>
       ) : null}
       {channels.length > 0 ? (

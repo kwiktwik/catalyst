@@ -1,7 +1,7 @@
 import { keepPreviousData, useQueries, useQuery } from '@tanstack/react-query'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { useNavigate } from 'react-router'
+import { useNavigate, useSearchParams } from 'react-router'
 import type { DraftStep, FlowDraft } from '../../worker/flows/definition'
 import { useCopyBlock } from '../agent-key'
 import { ApiError, api, unwrap } from '../api'
@@ -180,7 +180,16 @@ export function FlowBuilder({
   const copyBlock = useCopyBlock(productId)
   const auto = useAutosave(productId, flow)
   const { name, draft } = auto
-  const [open, setOpen] = useState<Open>(wide ? startPart : null)
+  // A link may name the part to open: the step of a message, or Test.
+  const [params] = useSearchParams()
+  const [open, setOpen] = useState<Open>(() => {
+    const asked = params.get('step')
+    const known =
+      asked !== null &&
+      ([startPart, exitPart, testPart].includes(asked) ||
+        findStep(draft.steps, asked) !== null)
+    return known ? asked : wide ? startPart : null
+  })
   const [tried, setTried] = useState<Tried | null>(null)
   const [refused, setRefused] = useState<{
     revision: number

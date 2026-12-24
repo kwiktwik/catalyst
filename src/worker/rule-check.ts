@@ -108,7 +108,7 @@ function stop(code: ReasonCode, detail: string | null = null): Stop {
   return {
     code,
     sentence: reasons[code].sentence(detail),
-    fix: reasons[code].fix(detail),
+    fix: reasons[code].fix(detail, 'rule'),
   }
 }
 

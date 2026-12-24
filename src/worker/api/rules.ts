@@ -2,6 +2,7 @@ import { Hono } from 'hono'
 import type { Bindings } from '../env'
 import { type AppEnv, jsonBody } from '../http'
 import { lastChanges, revisionQuery } from '../services/changes'
+import { sourceCounts } from '../services/counts'
 import {
   createRule,
   deleteRule,
@@ -64,6 +65,10 @@ export const ruleRoutes = new Hono<AppEnv>()
    */
   .post('/rules/preview', ownProduct, jsonBody(previewBody), async (c) =>
     c.json(await previewMessage(c.env, c.var.productId, c.req.valid('json'))),
+  )
+  /** Per rule and flow: the people inside, and the messages sent in 7 days. */
+  .get('/rules/counts', ownProduct, async (c) =>
+    c.json({ counts: await sourceCounts(c.env, c.var.productId, Date.now()) }),
   )
   .get('/rules/:ruleId', ownProduct, async (c) => {
     const { productId } = c.var
