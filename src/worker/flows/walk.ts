@@ -1,6 +1,6 @@
 import type { MatchInput } from '../pipeline/match'
 import { conditionHolds } from '../pipeline/match'
-import type { Flow, FlowStep, StepCondition } from './definition'
+import type { DraftStep, Flow, FlowStep, StepCondition } from './definition'
 
 /** Moving through the steps of a flow that has no gaps. Nothing here reads or writes. */
 
@@ -32,6 +32,31 @@ export function findStep(steps: FlowStep[], id: string): FlowStep | null {
 export function findMessage(steps: FlowStep[], id: string): MessageStep | null {
   const step = findStep(steps, id)
   return step?.type === 'message' ? step : null
+}
+
+/** The most messages one person passes on any one way through. */
+export function mostMessages(steps: DraftStep[]): number {
+  let most = 0
+  /** How many were passed on the way out, `null` when every way ends inside. */
+  const pass = (list: DraftStep[], before: number): number | null => {
+    let passed = before
+    for (const step of list) {
+      if (step.type === 'end') return null
+      if (step.type === 'message') {
+        passed += 1
+        most = Math.max(most, passed)
+      } else if (step.type === 'condition') {
+        const ways = [pass(step.yes, passed), pass(step.no, passed)].filter(
+          (way) => way !== null,
+        )
+        if (ways.length === 0) return null
+        passed = Math.max(...ways)
+      }
+    }
+    return passed
+  }
+  pass(steps, 0)
+  return most
 }
 
 /** The names the conditions among these steps ask for with `happened` or `not_happened`. */

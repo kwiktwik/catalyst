@@ -7,12 +7,14 @@ import type { ApprovalAction } from './db/schema'
 
 export type ApprovalSubject = {
   action: ApprovalAction
-  /** The name of the rule, channel or write key. `null` for a person. */
+  /** The name of the rule, flow, channel or write key. `null` for a person. */
   target_name: string | null
   /** `null` for anything but a person, and once that person was deleted. */
   user_id: string | null
   /** Of a resubscribe. */
   medium?: string | null
+  /** Of a publish: the flow was on already, so this only changes it. */
+  was_on?: boolean
 }
 
 const words: Record<
@@ -55,6 +57,16 @@ const words: Record<
     button: 'Delete rule',
     done: 'The rule is deleted.',
   },
+  publish_flow: {
+    ask: (name) => `turn on the flow ${name}`,
+    button: 'Turn on',
+    done: 'The flow is on, with what the agent asked to publish.',
+  },
+  delete_flow: {
+    ask: (name) => `delete the flow ${name}`,
+    button: 'Delete flow',
+    done: 'The flow is deleted.',
+  },
   resubscribe_person: {
     ask: (name) => `resubscribe ${name}`,
     button: 'Resubscribe',
@@ -74,11 +86,20 @@ export function approvalAsk(subject: ApprovalSubject): string {
     const person = user_id === null ? 'a person' : `the person ${user_id}`
     return `${words[action].ask(person)}${medium ? ` to ${medium}` : ''}`
   }
-  return words[action].ask(`"${target_name ?? ''}"`)
+  const name = `"${target_name ?? ''}"`
+  if (action === 'publish_flow' && subject.was_on) {
+    return `publish changes to the flow ${name}, which is on`
+  }
+  return words[action].ask(name)
 }
 
-export function approvalButton(action: ApprovalAction): string {
-  return words[action].button
+export function approvalButton({
+  action,
+  was_on,
+}: Pick<ApprovalSubject, 'action' | 'was_on'>): string {
+  return action === 'publish_flow' && was_on
+    ? 'Publish changes'
+    : words[action].button
 }
 
 export function approvalDone(action: ApprovalAction): string {

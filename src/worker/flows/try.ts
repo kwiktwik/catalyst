@@ -26,7 +26,7 @@ import type { Flow, FlowStep, StepCondition } from './definition'
  * every wait were over now. It sends nothing and makes no delivery and no run.
  */
 
-type FlowStop = {
+export type FlowStop = {
   code: Stop['code'] | 'exit_event_happened'
   sentence: string
   fix: Fix | null

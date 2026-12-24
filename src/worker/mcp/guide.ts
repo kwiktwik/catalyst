@@ -1,7 +1,10 @@
 import { eq } from 'drizzle-orm'
 import { buildSetupPrompt } from '../agent-prompt'
+import { type ChannelAdapter, getChannel } from '../channels'
 import { getDb } from '../db/client'
 import { products } from '../db/schema'
+import type { Flow } from '../flows/definition'
+import { limits } from '../limits'
 import {
   channelSummary,
   listChannelKinds,
@@ -123,16 +126,134 @@ export async function guideFor(
     }
   const flow = step.next?.flow
   if (flow) {
-    return {
-      text: lines(
-        `This step is about the flow ${JSON.stringify(flow.name)}, and a person ${step.id === 'test' ? 'tests it' : 'turns it on'} in its builder: there is no tool for it.`,
-        `Give them this link: ${url}`,
-        step.id === 'test'
-          ? 'Test shows what each step would say to a real person and what would stop it. It sends nothing.'
-          : 'From the moment a flow is on, it sends real messages to real people. Only the person can say yes to that.',
-      ),
-      check: `check_setup shows the step "${step.id}" with "done": true.`,
-    }
+    const about = `This step is about the flow ${JSON.stringify(flow.name)}, with the flow_id ${JSON.stringify(flow.id)}.`
+    return step.id === 'test'
+      ? {
+          text: lines(
+            about,
+            'Test shows what each step would say to a real person and what would stop it. It sends nothing.',
+            builds
+              ? 'Call test_flow with the flow_id, and fix everything under "stops" and "problems".'
+              : `The person runs it on the screen. Give them this link: ${url}`,
+          ),
+          check:
+            'get_flow returns a "tested_at" time. An edit to the flow sets it back to null.',
+        }
+      : {
+          text: lines(
+            about,
+            'From the moment a flow is on, it sends real messages to real people. Only the person can say yes to that.',
+            builds
+              ? 'Call publish_flow with the flow_id and its revision, then stop and show them the approval_url it returns. get_approval says when they decided.'
+              : `Give them this link: ${url}`,
+          ),
+          check: 'get_flow returns "status": "on".',
+        }
   }
   return texts[step.id]()
+}
+
+/** A message for the example: what this kind asks for, or its first field when it asks for nothing. */
+function exampleMessage(
+  { messageFields }: ChannelAdapter,
+  text: string,
+): Record<string, unknown> {
+  const required = messageFields.filter((field) => field.required)
+  const shown = required.length > 0 ? required : messageFields.slice(0, 1)
+  return Object.fromEntries(
+    shown.map((field) => {
+      const value =
+        field.templated === undefined
+          ? `<${field.label}, from list_templates>`
+          : field.templated === 'html'
+            ? `<p>${text}</p>`
+            : text
+      return [field.key, field.type === 'list' ? [value] : value]
+    }),
+  )
+}
+
+/** The cart reminder, on the product's first channel. */
+async function exampleFlow({ env, productId }: ToolContext): Promise<Flow> {
+  const channel = (await listChannels(env, productId))
+    .map((one) => one.channel)
+    .find(({ kind }) => getChannel(kind) !== null)
+  const adapter = channel && getChannel(channel.kind)
+  const message = (id: string, text: string) => ({
+    id,
+    type: 'message' as const,
+    channel_id: channel?.id ?? '<channel_id, from list_channels>',
+    message: adapter ? exampleMessage(adapter, text) : {},
+  })
+  return {
+    trigger: {
+      event: 'cart_abandoned',
+      conditions: [{ path: 'properties.total', op: 'gt', value: 0 }],
+    },
+    entry: 'once_at_a_time',
+    exit_events: ['order_paid'],
+    steps: [
+      { id: 'wait_1_hour', type: 'wait', seconds: 3600 },
+      message(
+        'first_reminder',
+        'Hi {{ user.traits.first_name | default: "there" }}, your cart is still waiting for you.',
+      ),
+      { id: 'wait_1_day', type: 'wait', seconds: 86_400 },
+      {
+        id: 'came_back',
+        type: 'condition',
+        all: [{ event: 'cart_opened', op: 'happened' }],
+        yes: [{ id: 'leave', type: 'end' }],
+        no: [
+          message(
+            'last_reminder',
+            'Your cart is still here, {{ user.traits.first_name | default: "there" }}. This is the last reminder.',
+          ),
+        ],
+      },
+    ],
+  }
+}
+
+/** The format of a flow's definition, with one full example. */
+export async function flowGuide(
+  context: ToolContext,
+): Promise<{ guide: string; check: string }> {
+  const builds = context.access === 'build'
+  const days = limits.pathWaitSeconds / 86_400
+  return {
+    guide: lines(
+      'A flow is a series of messages that one event starts for one person, with waits and conditions between them. For one message after one event a rule is enough: get_guide with {"step": "write_message"}.',
+      '',
+      'The definition is one JSON object:',
+      `- "trigger": { "event", "conditions" }. The event that starts the flow, and up to ${limits.conditionsPerRule} conditions that must all hold. Leave conditions empty to take every one.`,
+      '- "entry": "once_at_a_time" takes nobody in who is inside already. "every_time" starts again for each event.',
+      `- "exit_events": up to ${limits.exitEventsPerFlow} event names. When the person sends one, they leave at once and get nothing more. Use it for what the messages want them to do.`,
+      `- "steps": up to ${limits.stepsPerFlow} in all, done in order. Each has an "id" of your own, different from all others in the flow, and a "type":`,
+      `  - "wait": "seconds", 1 or more. All waits on one way through add up to at most ${days} days.`,
+      '  - "message": "channel_id" from list_channels, and "message" with the messageFields of that channel’s kind (list_channel_kinds). For a kind with templates, list_templates has them.',
+      `  - "condition": "all" is a list of 1 to ${limits.conditionsPerRule}. When all hold the person takes the steps in "yes", else those in "no"; either may be empty. After it they go on with the next step. Conditions go at most ${limits.conditionLevelsPerFlow} levels deep.`,
+      '  - "end": the person leaves here.',
+      '',
+      'A condition looks at a value: { "path": "properties.total" or "traits.plan", "op": eq, neq, gt, gte, lt, lte, contains, exists or not_exists, "value" }. Inside a condition step it may also ask what the person did since they came in: { "event", "op": "happened" or "not_happened" }.',
+      '',
+      ...templateHelp.map((line) => line.replace('the rule', 'the flow')),
+      '',
+      'A full example, a cart reminder. Use event names from list_event_names, or ones this app will really send:',
+      JSON.stringify(await exampleFlow(context), null, 2),
+      '',
+      ...(builds
+        ? [
+            '1. create_flow with a name and the definition. It is a draft and sends nothing. The answer lists every problem at once, with the step and how to fix it.',
+            '2. Correct them all with one update_flow. Send the whole definition and the revision you read.',
+            '3. test_flow shows what each step would say for a real event, and what would stop it. Show the person the messages.',
+            '4. publish_flow answers with a link. Stop there and show it to the person: only they can turn a flow on.',
+          ]
+        : [
+            'This key can only read. The person writes the flow on the screen, or gives you a key with Build access.',
+          ]),
+    ),
+    check:
+      'get_flow returns the flow with an empty "problems" list. After a person approved publish_flow, its "status" is "on".',
+  }
 }

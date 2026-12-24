@@ -172,6 +172,21 @@ export const previewBody = z.object({
   }),
 })
 
+/** The latest stored event of this name: what a preview is filled in with. */
+export async function latestEvent(
+  env: Bindings,
+  productId: string,
+  name: string,
+) {
+  const [event] = await getDb(env)
+    .select()
+    .from(events)
+    .where(and(eq(events.productId, productId), eq(events.name, name)))
+    .orderBy(sql`${events.receivedAt} DESC`, sql`${events.eventId} DESC`)
+    .limit(1)
+  return event ?? null
+}
+
 /**
  * A message rendered with the latest stored event of that name and its user's
  * profile now. `event: null` when there is none yet. It records nothing.
@@ -186,17 +201,7 @@ export async function previewMessage(
   if (!adapter) {
     throw new Refusal(400, 'invalid_channel_id', 'Choose a channel.')
   }
-  const [event] = await getDb(env)
-    .select()
-    .from(events)
-    .where(
-      and(
-        eq(events.productId, productId),
-        eq(events.name, body.event_name.trim()),
-      ),
-    )
-    .orderBy(sql`${events.receivedAt} DESC`, sql`${events.eventId} DESC`)
-    .limit(1)
+  const event = await latestEvent(env, productId, body.event_name.trim())
   if (!event) return { event: null, user: null, fields: null }
   const { properties, traits, fields } = await fillMessage(
     env,

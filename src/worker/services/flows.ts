@@ -22,6 +22,7 @@ import {
   type FlowDraft,
   type FlowStep,
   readDraft,
+  readShape,
 } from '../flows/definition'
 import { isSame } from '../flows/same'
 import { tryFlow } from '../flows/try'
@@ -131,9 +132,34 @@ export function liveVersionId(row: FlowRow): string | null {
   return row.liveVersionId ?? row.convertedVersionId
 }
 
-function flowJson(row: FlowRow, { version, inside, replaces }: Standing) {
+export function draftOf(row: FlowRow): FlowDraft {
   // Written by `readDraft` and `publishFlow` only.
-  const draft = JSON.parse(row.draft) as FlowDraft
+  return JSON.parse(row.draft) as FlowDraft
+}
+
+/** What was last published: what new people go through while the flow is on. `null` before the first time. */
+export async function lastPublished(
+  env: Bindings,
+  row: FlowRow,
+): Promise<{ number: number; definition: Flow } | null> {
+  const [version] = await getDb(env)
+    .select({
+      number: flowVersions.number,
+      definition: flowVersions.definition,
+    })
+    .from(flowVersions)
+    .where(eq(flowVersions.id, liveVersionId(row) ?? ''))
+  return version
+    ? {
+        number: version.number,
+        // Written by `publishFlow` only.
+        definition: JSON.parse(version.definition) as Flow,
+      }
+    : null
+}
+
+function flowJson(row: FlowRow, { version, inside, replaces }: Standing) {
+  const draft = draftOf(row)
   return {
     id: row.id,
     name: row.name,
@@ -155,6 +181,8 @@ function flowJson(row: FlowRow, { version, inside, replaces }: Standing) {
     revision: row.draftRevision,
   }
 }
+
+export type FlowJson = ReturnType<typeof flowJson>
 
 async function withStanding(env: Bindings, row: FlowRow) {
   const versionId = liveVersionId(row)
@@ -216,8 +244,7 @@ export async function listFlows(env: Bindings, productId: string) {
     .where(and(eq(flows.productId, productId), isNull(flows.deletedAt)))
     .orderBy(asc(flows.createdAt), asc(flows.id))
   return rows.map(({ flow: row, definition }) => {
-    // Written by `readDraft` and `publishFlow` only.
-    const draft = JSON.parse(row.draft) as FlowDraft
+    const draft = draftOf(row)
     const live =
       definition === null ? null : (JSON.parse(definition) as FlowDraft)
     // What people go through now, before the first publish what is being written.
@@ -288,14 +315,46 @@ export async function readFlow(
   return withStanding(env, await requireFlow(env, productId, flowId))
 }
 
-/** `sourceRuleId` is the rule it is made from (`convert.ts`), which has at most one flow. */
+/** The flow an earlier call with this `request_id` made, or `null`. */
+async function madeBefore(
+  env: Bindings,
+  productId: string,
+  requestId: string | null,
+) {
+  if (requestId === null) return null
+  const [row] = await getDb(env)
+    .select()
+    .from(flows)
+    .where(and(eq(flows.productId, productId), eq(flows.requestId, requestId)))
+    .limit(1)
+  if (!row) return null
+  if (row.deletedAt !== null) {
+    throw new Refusal(
+      409,
+      'request_used',
+      'This request_id made a flow that was deleted since. Send a new one to make another flow.',
+    )
+  }
+  return withStanding(env, row)
+}
+
 export async function createFlow(
   env: Bindings,
   productId: string,
   actor: Actor,
   body: z.output<typeof newFlowBody>,
-  sourceRuleId: string | null = null,
+  {
+    sourceRuleId = null,
+    requestId = null,
+  }: {
+    /** The rule it is made from (`convert.ts`), which has at most one flow. */
+    sourceRuleId?: string | null
+    /** An agent's own id for the call: the same one again answers with the flow it made first. */
+    requestId?: string | null
+  } = {},
 ) {
+  const first = await madeBefore(env, productId, requestId)
+  if (first) return first
   const now = Date.now()
   const row: FlowRow = {
     id: `flow_${crypto.randomUUID()}`,
@@ -311,6 +370,7 @@ export async function createFlow(
     updatedAt: now,
     deletedAt: null,
     convertedVersionId: null,
+    requestId,
   }
   const db = getDb(env)
   const [inserted] = await db.batch([
@@ -318,7 +378,8 @@ export async function createFlow(
     // Every column, in the order of the schema.
     db.insert(flows).select(sql`
       SELECT ${row.id}, ${productId}, ${row.name}, ${row.status}, ${row.draft},
-        ${row.draftRevision}, NULL, ${sourceRuleId}, NULL, ${now}, ${now}, NULL, NULL
+        ${row.draftRevision}, NULL, ${sourceRuleId}, NULL, ${now}, ${now}, NULL, NULL,
+        ${requestId}
       WHERE (
         SELECT count(*) FROM flows
         WHERE product_id = ${productId} AND deleted_at IS NULL
@@ -335,6 +396,9 @@ export async function createFlow(
     }),
   ])
   if (inserted.meta.changes === 0) {
+    // The same call twice at once.
+    const other = await madeBefore(env, productId, requestId)
+    if (other) return other
     throw new Refusal(
       409,
       'flow_limit',
@@ -386,8 +450,7 @@ export async function copyFlow(
   if (!target) {
     throw invalid('product_id', 'Choose another product of this account.')
   }
-  // Written by `readDraft` and `publishFlow` only.
-  const draft = JSON.parse(row.draft) as FlowDraft
+  const draft = draftOf(row)
   const flow = await createFlow(env, target.id, actor, {
     name: row.name,
     draft: { ...draft, steps: withoutChannels(draft.steps) },
@@ -602,7 +665,7 @@ export async function deleteFlow(
 async function checkDraft(
   env: Bindings,
   productId: string,
-  row: FlowRow,
+  draft: FlowDraft,
 ): Promise<CheckedFlow & { channels: Map<string, ChannelRow> }> {
   const channels = new Map(
     (await listChannels(env, productId)).map(({ channel }) => [
@@ -610,7 +673,7 @@ async function checkDraft(
       channel,
     ]),
   )
-  return { ...checkFlow(JSON.parse(row.draft), channels), channels }
+  return { ...checkFlow(draft, channels), channels }
 }
 
 /** The flow with these messages in place of its own, by step id. */
@@ -636,12 +699,12 @@ function withMessages(
 export async function checkWhole(
   env: Bindings,
   productId: string,
-  row: FlowRow,
+  draft: FlowDraft,
 ) {
   const { problems, warnings, flow, messages, channels } = await checkDraft(
     env,
     productId,
-    row,
+    draft,
   )
   const compared = await Promise.all(
     // A draft with more messages than a flow has steps is refused as it is.
@@ -709,7 +772,7 @@ export async function checkFlowDraft(
   const { problems, warnings } = await (templates ? checkWhole : checkDraft)(
     env,
     productId,
-    row,
+    draftOf(row),
   )
   return {
     problems,
@@ -717,6 +780,54 @@ export async function checkFlowDraft(
     /** The revision that was checked. */
     revision: row.draftRevision,
   }
+}
+
+/**
+ * For a draft as an agent sends it. One that cannot be stored is refused with
+ * the reason and everything the check finds in the rest of it, so one answer
+ * has all there is to correct. `createFlow` and `updateFlow` stop at the first.
+ */
+export async function requireStorable(
+  env: Bindings,
+  productId: string,
+  raw: unknown,
+): Promise<void> {
+  const { draft, problems } = readShape(raw)
+  const [first] = problems
+  if (!first) return
+  const checked = await checkWhole(env, productId, draft)
+  // A part that could not be read is a gap in the draft, and not missing as well.
+  const said = (problem: FlowProblem) =>
+    problems.some(
+      ({ step_id, field }) =>
+        step_id === problem.step_id &&
+        (field === '' ||
+          field === problem.field ||
+          problem.field.startsWith(`${field}.`)),
+    )
+  const others = checked.problems
+    // A step without a usable id has its place for one (`readShape`).
+    .map((problem) =>
+      problem.step_id?.includes('.')
+        ? {
+            ...problem,
+            step_id: null,
+            field: `${problem.step_id}.${problem.field}`,
+          }
+        : problem,
+    )
+    .filter((problem) => !said(problem))
+  throw new Refusal(
+    400,
+    first.code,
+    'This definition cannot be stored as it is, so nothing was saved.',
+    {
+      problems: [
+        ...problems.map(({ code: _, ...problem }) => problem),
+        ...others,
+      ],
+    },
+  )
 }
 
 export function unfinished(problems: FlowProblem[], then: string): Refusal {
@@ -745,7 +856,11 @@ export async function publishFlow(
   if (revision !== undefined && revision !== row.draftRevision) {
     throw await changedFlow(env, row)
   }
-  const { problems, warnings, flow } = await checkWhole(env, productId, row)
+  const { problems, warnings, flow } = await checkWhole(
+    env,
+    productId,
+    draftOf(row),
+  )
   if (!flow || problems.length > 0) {
     throw unfinished(problems, 'publish it')
   }
@@ -857,7 +972,11 @@ export async function testFlow(
   eventId: string,
 ) {
   const row = await requireFlow(env, productId, flowId)
-  const { problems, flow, channels } = await checkDraft(env, productId, row)
+  const { problems, flow, channels } = await checkDraft(
+    env,
+    productId,
+    draftOf(row),
+  )
   if (!flow) throw unfinished(problems, 'test it')
   const event = await triggerEvent(env, productId, flow, eventId)
   const tried = await tryFlow(env, productId, flow, channels, event)

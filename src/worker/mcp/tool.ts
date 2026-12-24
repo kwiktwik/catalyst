@@ -6,6 +6,9 @@ import type {
 import { z } from 'zod'
 import type { AgentAccess } from '../db/schema'
 import type { Bindings } from '../env'
+import type { FlowProblem } from '../flows/check'
+import { withFix } from '../flows/fixes'
+import { type PreviewFeature, previewOn } from '../preview'
 import { Refusal } from '../services/refusal'
 import { addressesOf, redact } from './redact'
 
@@ -34,6 +37,8 @@ export type Tool = {
   input: z.ZodObject
   /** Default `read`. A `build` one is refused for a key that only reads. */
   access?: AgentAccess
+  /** It is there only while this preview feature is on. */
+  preview?: PreviewFeature
   /** It may answer `needs_approval`: a person has to say yes first. */
   asks?: true
   /** The filters of a list answer `invalid_query`, like `/api`; other input `invalid_<field>`. */
@@ -90,6 +95,7 @@ function failure(
   code: string,
   message: string,
   nextStep: string,
+  details: { problems?: object[] } = {},
 ): CallToolResult {
   return {
     isError: true,
@@ -98,7 +104,10 @@ function failure(
         type: 'text',
         // No address is known here, but a link in it still goes.
         text: json(
-          redact({ error: { code, message }, next_step: nextStep }, []),
+          redact(
+            { error: { code, message, ...details }, next_step: nextStep },
+            [],
+          ),
         ),
       },
     ],
@@ -119,8 +128,30 @@ function invalidInput(definition: Tool, error: z.ZodError): CallToolResult {
     : failure(`invalid_${field ?? 'body'}`, message, nextStep)
 }
 
-function nextStepOf(definition: Tool, refusal: Refusal): string {
+/** Everything that is wrong with a flow's definition, each with how to correct it. */
+function problemsOf({ details }: Refusal): { problems?: object[] } {
+  return details && 'problems' in details && Array.isArray(details.problems)
+    ? { problems: (details.problems as FlowProblem[]).map(withFix) }
+    : {}
+}
+
+function nextStepOf(
+  definition: Tool,
+  refusal: Refusal,
+  { env }: ToolContext,
+): string {
   switch (refusal.code) {
+    case 'invalid_draft':
+    case 'repeated_step_id':
+      return `Correct everything under "problems" and call ${definition.name} again. get_guide with {"step": "flows"} has the format and an example.`
+    case 'flow_has_problems':
+      return `Correct everything under "problems" with one call to update_flow, then call ${definition.name} again. get_guide with {"step": "flows"} has the format and an example.`
+    case 'rule_converted':
+      return previewOn(env, 'flows') &&
+        refusal.details &&
+        'flow_id' in refusal.details
+        ? `Call get_flow with {"flow_id": ${JSON.stringify(refusal.details.flow_id)}}.`
+        : 'Tell the person. No tool can do this for them.'
     case 'not_found':
       return (
         definition.ifNotFound ??
@@ -135,6 +166,7 @@ function nextStepOf(definition: Tool, refusal: Refusal): string {
     case 'request_used':
       return `Call ${definition.name} again with a new request_id if another one is wanted.`
     case 'rule_limit':
+    case 'flow_limit':
     case 'approval_limit':
     case 'config_unreadable':
       return 'Tell the person. No tool can do this for them.'
@@ -175,7 +207,12 @@ async function call(
     }
   } catch (error) {
     if (error instanceof Refusal) {
-      return failure(error.code, error.message, nextStepOf(definition, error))
+      return failure(
+        error.code,
+        error.message,
+        nextStepOf(definition, error, context),
+        problemsOf(error),
+      )
     }
     console.log(
       JSON.stringify({

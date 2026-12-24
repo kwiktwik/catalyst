@@ -6,7 +6,7 @@ import { Refusal } from '../services/refusal'
 /**
  * What a flow is (docs/FLOWS.md): one trigger, nested steps and exit events,
  * as JSON. A draft has the same shape as a finished flow, but may have gaps:
- * `readDraft` refuses only what could not be stored or shown, and
+ * `readShape` finds only what could not be stored or shown, and
  * `check.ts` finds the rest.
  */
 
@@ -43,6 +43,8 @@ export type FlowDraft = {
   exit_events: string[]
   steps: DraftStep[]
 }
+
+export const stepTypes = ['wait', 'message', 'condition', 'end'] as const
 
 export const eventOps = ['happened', 'not_happened'] as const
 
@@ -82,135 +84,239 @@ function isObject(value: unknown): value is Json {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-function refuse(message: string, stepId?: string): Refusal {
-  return new Refusal(
-    400,
-    'invalid_draft',
-    stepId === undefined ? message : `Step ${stepId}: ${message}`,
-    stepId === undefined ? undefined : { step_id: stepId },
+/** Something that keeps a draft from being stored. */
+export type ShapeProblem = {
+  code: 'invalid_draft' | 'repeated_step_id'
+  /** `null` for the trigger and the exit events, and for a step without a usable id. */
+  step_id: string | null
+  /** The part of it. For a step without a usable id it starts with where the step is, like `steps.2.id`. `''`: all of it. */
+  field: string
+  message: string
+}
+
+/** Notes one problem; the reader goes on with a gap in its place. */
+type Note = (field: string, message: string) => void
+
+function readList(raw: unknown, problem: () => void): unknown[] {
+  if (raw == null) return []
+  if (Array.isArray(raw)) return raw
+  problem()
+  return []
+}
+
+function readText(raw: unknown, problem: () => void): string {
+  if (raw == null) return ''
+  if (typeof raw === 'string') return raw.trim()
+  problem()
+  return ''
+}
+
+function readCondition(item: unknown, problem: () => void): DraftCondition {
+  if (!isObject(item)) {
+    problem()
+    return {}
+  }
+  let wrong = false
+  const bad = () => {
+    wrong = true
+  }
+  const condition: DraftCondition = {}
+  for (const key of ['path', 'event', 'op'] as const) {
+    if (item[key] != null) condition[key] = readText(item[key], bad)
+  }
+  const { value } = item
+  if (
+    typeof value === 'string' ||
+    typeof value === 'number' ||
+    typeof value === 'boolean'
+  ) {
+    condition.value = value
+  } else if (value != null) bad()
+  if (!wrong) return condition
+  problem()
+  return {}
+}
+
+function readConditions(
+  raw: unknown,
+  field: string,
+  note: Note,
+): DraftCondition[] {
+  return readList(raw, () => note(field, 'send the conditions as a list.')).map(
+    (item, index) =>
+      readCondition(item, () =>
+        note(
+          `${field}.${index}`,
+          'send each condition as { path, op, value } or { event, op }, with text, a number, true or false as the value.',
+        ),
+      ),
   )
 }
 
-function readList(raw: unknown, problem: () => Refusal): unknown[] {
-  if (raw == null) return []
-  if (!Array.isArray(raw)) throw problem()
-  return raw
-}
-
-function readText(raw: unknown, problem: () => Refusal): string {
-  if (raw == null) return ''
-  if (typeof raw !== 'string') throw problem()
-  return raw.trim()
-}
-
-function readConditions(raw: unknown, stepId?: string): DraftCondition[] {
-  return readList(raw, () =>
-    refuse('send the conditions as a list.', stepId),
-  ).map((item) => {
-    const problem = () =>
-      refuse(
-        'send each condition as { path, op, value } or { event, op }, with text, a number, true or false as the value.',
-        stepId,
-      )
-    if (!isObject(item)) throw problem()
-    const condition: DraftCondition = {}
-    for (const key of ['path', 'event', 'op'] as const) {
-      if (item[key] != null) condition[key] = readText(item[key], problem)
-    }
-    const { value } = item
-    if (
-      typeof value === 'string' ||
-      typeof value === 'number' ||
-      typeof value === 'boolean'
-    ) {
-      condition.value = value
-    } else if (value != null) throw problem()
-    return condition
-  })
-}
-
-function readMessage(raw: unknown, stepId: string): DraftMessage {
+function readMessage(raw: unknown, note: Note): DraftMessage {
   if (raw == null) return {}
-  const problem = () =>
-    refuse(
+  const problem = (field: string) =>
+    note(
+      field,
       'send the message as a JSON object whose values are text or lists of text.',
-      stepId,
     )
-  if (!isObject(raw)) throw problem()
+  if (!isObject(raw)) {
+    problem('message')
+    return {}
+  }
   const message: DraftMessage = {}
   for (const [key, value] of Object.entries(raw)) {
     if (value == null) continue
     const isList =
       Array.isArray(value) && value.every((item) => typeof item === 'string')
-    if (typeof value !== 'string' && !isList) throw problem()
-    message[key] = value as string | string[]
+    if (typeof value === 'string' || isList) {
+      message[key] = value as string | string[]
+    } else problem(`message.${key}`)
   }
   return message
 }
 
 const stepIdPattern = /^[A-Za-z0-9_-]+$/
 
-function readSteps(raw: unknown, seen: Set<string>, level: number) {
-  const list = readList(raw, () => refuse('Send the steps as a list.'))
-  // More levels than a flow may have steps cannot come to anything, and this reads itself.
-  if (list.length > 0 && level > limits.stepsPerFlow) {
-    throw refuse('The steps are nested too deep.')
+/**
+ * Reads a draft as far as it can be read, with everything that keeps it from
+ * being stored. What could not be read is a gap in `draft`, and a step without
+ * a usable id has the place where it is, like `steps.2`, as its id.
+ */
+export function readShape(raw: unknown): {
+  draft: FlowDraft
+  problems: ShapeProblem[]
+} {
+  const problems: ShapeProblem[] = []
+  const refuse = (field: string, message: string) => {
+    problems.push({ code: 'invalid_draft', step_id: null, field, message })
   }
-  return list.map((item) => readStep(item, seen, level))
-}
+  const seen = new Set<string>()
 
-function readStep(raw: unknown, seen: Set<string>, level: number): DraftStep {
-  if (!isObject(raw)) throw refuse('Send each step as a JSON object.')
-  const { id, type } = raw
-  if (
-    typeof id !== 'string' ||
-    id.length > limits.stepId.max ||
-    !stepIdPattern.test(id)
-  ) {
-    throw refuse(
-      `Give every step an id of at most ${limits.stepId.max} letters, digits, "_" or "-".`,
+  function readSteps(list: unknown, place: string, level: number): DraftStep[] {
+    const items = readList(list, () =>
+      refuse(place, 'Send the steps as a list.'),
     )
-  }
-  if (seen.has(id)) {
-    throw new Refusal(
-      400,
-      'repeated_step_id',
-      `Two steps have the id ${id}. Give every step its own.`,
-      { step_id: id },
-    )
-  }
-  seen.add(id)
-  switch (type) {
-    case 'wait': {
-      const seconds = raw.seconds ?? null
-      if (seconds !== null && typeof seconds !== 'number') {
-        throw refuse('send the wait as a number of seconds.', id)
-      }
-      return { id, type, seconds }
+    // More levels than a flow may have steps cannot come to anything, and this reads itself.
+    if (items.length > 0 && level > limits.stepsPerFlow) {
+      refuse(place, 'The steps are nested too deep.')
+      return []
     }
-    case 'message':
-      return {
-        id,
-        type,
-        channel_id:
-          readText(raw.channel_id, () =>
-            refuse('send the channel as its id.', id),
-          ) || null,
-        message: readMessage(raw.message, id),
-      }
-    case 'condition':
-      return {
-        id,
-        type,
-        all: readConditions(raw.all, id),
-        yes: readSteps(raw.yes, seen, level + 1),
-        no: readSteps(raw.no, seen, level + 1),
-      }
-    case 'end':
-      return { id, type }
-    default:
-      throw refuse('the type is wait, message, condition or end.', id)
+    return items.map((item, index) =>
+      readStep(item, `${place}.${index}`, level),
+    )
   }
+
+  function readStep(item: unknown, place: string, level: number): DraftStep {
+    if (!isObject(item)) {
+      refuse(place, 'Send each step as a JSON object.')
+      return { id: place, type: 'end' }
+    }
+    const { type } = item
+    const known =
+      typeof item.id === 'string' &&
+      item.id.length <= limits.stepId.max &&
+      stepIdPattern.test(item.id)
+    const id = known ? (item.id as string) : place
+    if (!known) {
+      refuse(
+        `${place}.id`,
+        `Give every step an id of at most ${limits.stepId.max} letters, digits, "_" or "-".`,
+      )
+    } else if (seen.has(id)) {
+      problems.push({
+        code: 'repeated_step_id',
+        step_id: id,
+        field: 'id',
+        message: `Two steps have the id ${id}. Give every step its own.`,
+      })
+    }
+    seen.add(id)
+    const note: Note = (field, message) => {
+      problems.push({
+        code: 'invalid_draft',
+        step_id: known ? id : null,
+        field: known ? field : `${place}.${field}`,
+        message: `Step ${id}: ${message}`,
+      })
+    }
+    switch (type) {
+      case 'wait': {
+        const seconds = item.seconds ?? null
+        if (seconds === null || typeof seconds === 'number') {
+          return { id, type, seconds }
+        }
+        note('seconds', 'send the wait as a number of seconds.')
+        return { id, type, seconds: null }
+      }
+      case 'message':
+        return {
+          id,
+          type,
+          channel_id:
+            readText(item.channel_id, () =>
+              note('channel_id', 'send the channel as its id.'),
+            ) || null,
+          message: readMessage(item.message, note),
+        }
+      case 'condition':
+        return {
+          id,
+          type,
+          all: readConditions(item.all, 'all', note),
+          yes: readSteps(item.yes, `${place}.yes`, level + 1),
+          no: readSteps(item.no, `${place}.no`, level + 1),
+        }
+      case 'end':
+        return { id, type }
+      default:
+        note('type', 'the type is wait, message, condition or end.')
+        return { id, type: 'end' }
+    }
+  }
+
+  const draft: FlowDraft = {
+    trigger: { event: '', conditions: [] },
+    entry: 'once_at_a_time',
+    exit_events: [],
+    steps: [],
+  }
+  if (!isObject(raw)) {
+    refuse('', 'Send the draft as a JSON object.')
+    return { draft, problems }
+  }
+  const trigger = raw.trigger ?? {}
+  if (!isObject(trigger)) {
+    refuse('trigger', 'Send the trigger as { event, conditions }.')
+  }
+  const entry = raw.entry ?? 'once_at_a_time'
+  if ((flowEntries as readonly unknown[]).includes(entry)) {
+    draft.entry = entry as FlowEntry
+  } else refuse('entry', `The entry is ${flowEntries.join(' or ')}.`)
+  const eventText = (value: unknown, field: string) =>
+    readText(value, () => refuse(field, 'Send each event as its name.'))
+  if (isObject(trigger)) {
+    draft.trigger = {
+      event: eventText(trigger.event, 'trigger.event'),
+      conditions: readConditions(
+        trigger.conditions,
+        'trigger.conditions',
+        refuse,
+      ),
+    }
+  }
+  draft.exit_events = readList(raw.exit_events, () =>
+    refuse('exit_events', 'Send the exit events as a list of names.'),
+  ).map((name, index) => eventText(name, `exit_events.${index}`))
+  draft.steps = readSteps(raw.steps, 'steps', 1)
+  const size = new TextEncoder().encode(JSON.stringify(draft)).length
+  if (size > limits.flowDraftBytes) {
+    refuse(
+      'size',
+      `A flow is at most ${limits.flowDraftBytes / 1024} KB. Shorten its messages.`,
+    )
+  }
+  return { draft, problems }
 }
 
 /**
@@ -218,33 +324,13 @@ function readStep(raw: unknown, seen: Set<string>, level: number): DraftStep {
  * have are left out; a value of the wrong type or a repeated step id is refused.
  */
 export function readDraft(raw: unknown): FlowDraft {
-  if (!isObject(raw)) throw refuse('Send the draft as a JSON object.')
-  const trigger = raw.trigger ?? {}
-  if (!isObject(trigger)) {
-    throw refuse('Send the trigger as { event, conditions }.')
-  }
-  const entry = raw.entry ?? 'once_at_a_time'
-  if (!(flowEntries as readonly unknown[]).includes(entry)) {
-    throw refuse(`The entry is ${flowEntries.join(' or ')}.`)
-  }
-  const eventText = (value: unknown) =>
-    readText(value, () => refuse('Send each event as its name.'))
-  const draft: FlowDraft = {
-    trigger: {
-      event: eventText(trigger.event),
-      conditions: readConditions(trigger.conditions),
-    },
-    entry: entry as FlowEntry,
-    exit_events: readList(raw.exit_events, () =>
-      refuse('Send the exit events as a list of names.'),
-    ).map(eventText),
-    steps: readSteps(raw.steps, new Set(), 1),
-  }
-  const size = new TextEncoder().encode(JSON.stringify(draft)).length
-  if (size > limits.flowDraftBytes) {
-    throw refuse(
-      `A flow is at most ${limits.flowDraftBytes / 1024} KB. Shorten its messages.`,
-    )
-  }
-  return draft
+  const { draft, problems } = readShape(raw)
+  const [first] = problems
+  if (!first) return draft
+  throw new Refusal(
+    400,
+    first.code,
+    first.message,
+    first.step_id === null ? undefined : { step_id: first.step_id },
+  )
 }

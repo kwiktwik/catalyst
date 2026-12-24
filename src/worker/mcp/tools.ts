@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import type { Bindings } from '../env'
 import {
   deliveryFix,
   deliverySentence,
@@ -9,7 +10,7 @@ import {
   wholeEventSentence,
 } from '../explain'
 import { isoTime } from '../http'
-import { limits } from '../limits'
+import { previewOn } from '../preview'
 import {
   channelCallback,
   channelSummary,
@@ -25,6 +26,7 @@ import {
   listEvents,
   readEvent,
 } from '../services/events'
+import { flowsOfPerson } from '../services/flow-people'
 import {
   type DeliveryJson,
   listMessages,
@@ -33,7 +35,7 @@ import {
   sourceExists,
 } from '../services/messages'
 import { readPerson, readTimeline } from '../services/people'
-import { invalidBefore, notFound, Refusal } from '../services/refusal'
+import { invalid, notFound, Refusal } from '../services/refusal'
 import { requireRule } from '../services/rule-writes'
 import {
   listRules,
@@ -44,12 +46,16 @@ import {
 import { listWriteKeys } from '../services/write-keys'
 import { productStatus, stepIds } from '../status'
 import { approvalTools, buildTools } from './build-tools'
-import { guideFor } from './guide'
+import { flowReadTools, flowTools } from './flow-tools'
+import { flowGuide, guideFor } from './guide'
 import { dataKey, maskAnyAddress } from './redact'
 import {
+  before,
+  brief,
   channelIds,
   fixJson,
   id,
+  pageOf,
   personHelp,
   requirePerson,
   ruleIds,
@@ -60,42 +66,6 @@ import {
 import { dataNote, type Tool, type ToolContext, tool } from './tool'
 
 /** The tools of `/mcp` that only read, by job (docs/MCP.md). `build-tools.ts` has the others. */
-
-const before = z
-  .string()
-  .optional()
-  .describe(
-    'The "next_before" of the page before this one. Leave it out for the first page.',
-  )
-
-/** A page of a list that is read whole. The cursor is the key of the last row given. */
-function pageOf<T>(
-  rows: T[],
-  keyOf: (row: T) => string,
-  cursor: string | undefined,
-): { rows: T[]; next_before: string | null } {
-  let start = 0
-  if (cursor !== undefined) {
-    start = rows.findIndex((row) => keyOf(row) === cursor) + 1
-    if (start === 0) throw invalidBefore()
-  }
-  const page = rows.slice(start, start + limits.mcpRowsPerPage)
-  const last = page.at(-1)
-  const more = start + page.length < rows.length
-  return { rows: page, next_before: more && last ? keyOf(last) : null }
-}
-
-/** One value of a list row: a long one is left out, so a page fits in an agent's context. */
-function brief(
-  value: Record<string, unknown> | null,
-  fullWith: string,
-): unknown {
-  if (value === null) return null
-  const { length } = JSON.stringify(value)
-  return length <= limits.mcpListValueChars
-    ? value
-    : `Left out: ${length} characters. Call ${fullWith} for all of it.`
-}
 
 const iso = (time: string) => time
 
@@ -190,6 +160,9 @@ function eventJson(
   }
 }
 
+/** The steps of the setup, and one more subject that is not a step. */
+const guideIds = [...stepIds, 'flows'] as const
+
 const setupTools: Tool[] = [
   tool({
     name: 'check_setup',
@@ -253,14 +226,27 @@ const setupTools: Tool[] = [
     name: 'get_guide',
     title: 'Get the guide for a step',
     description:
-      'How to finish one step of the setup, written for an agent, with this product’s ids and names and how to check that it is done. Without "step" it is the next step that is not done.',
+      'How to finish one step of the setup, written for an agent, with this product’s ids and names and how to check that it is done. Without "step" it is the next step that is not done. "flows" is the format of a flow, with a full example.',
     input: z.strictObject({
       step: z
-        .enum(stepIds, { error: `Use one of: ${stepIds.join(', ')}.` })
+        .enum(guideIds, { error: `Use one of: ${guideIds.join(', ')}.` })
         .optional()
         .describe('The step to do. Default: the next one that is not done.'),
     }),
     async run(context, input) {
+      if (input.step === 'flows') {
+        if (!previewOn(context.env, 'flows')) {
+          throw invalid('step', `Use one of: ${stepIds.join(', ')}.`)
+        }
+        return {
+          result: {
+            step: 'flows',
+            title: 'Build a flow',
+            ...(await flowGuide(context)),
+            url: screen(context, 'flows'),
+          },
+        }
+      }
       const { steps } = await productStatus(
         context.env,
         context.productId,
@@ -669,7 +655,7 @@ const peopleTools: Tool[] = [
     name: 'get_person',
     title: 'Get a person',
     description:
-      'One person by the user id the app sends: traits, what they unsubscribed from, and their events, messages, steps in flows and unsubscribes together, newest first, 50 a page.',
+      'One person by the user id the app sends: traits, what they unsubscribed from, the flows they are in now, and their events, messages, steps in flows and unsubscribes together, newest first, 50 a page.',
     input: z.strictObject({
       user_id: userId,
       before,
@@ -678,9 +664,10 @@ const peopleTools: Tool[] = [
     async run(context, input) {
       const { env, productId } = context
       const { user_id: userId } = input
-      const [person, timeline] = await Promise.all([
+      const [person, timeline, inside] = await Promise.all([
         readPerson(env, productId, userId),
         readTimeline(env, productId, userId, input.before),
+        previewOn(env, 'flows') ? flowsOfPerson(env, productId, userId) : null,
       ])
       if (!person.profile && timeline.items.length === 0) {
         await requirePerson(context, userId)
@@ -693,6 +680,15 @@ const peopleTools: Tool[] = [
           updated_at: person.profile?.updated_at ?? null,
           can_unsubscribe_from: person.mediums,
           unsubscribed: person.unsubscribed,
+          /** Those they are in now, each with the steps they wait at. */
+          ...(inside
+            ? {
+                in_flows: inside.flows.map(({ id, ...flow }) => ({
+                  flow_id: id,
+                  ...flow,
+                })),
+              }
+            : {}),
           url: screen(context, `people/${encodeURIComponent(userId)}`),
           [dataKey]: { traits: person.profile?.traits ?? null },
           timeline: timeline.items.map((item) =>
@@ -727,12 +723,19 @@ const peopleTools: Tool[] = [
   }),
 ]
 
-export const tools: Tool[] = [
+const tools: Tool[] = [
   ...setupTools,
   ...channelTools,
   ...ruleTools,
+  ...flowReadTools,
   ...whyTools,
   ...peopleTools,
   ...approvalTools,
   ...buildTools,
+  ...flowTools,
 ]
+
+/** Those of parts that are switched off are not there at all. */
+export function toolsOn(env: Pick<Bindings, 'PREVIEW_FEATURES'>): Tool[] {
+  return tools.filter(({ preview }) => !preview || previewOn(env, preview))
+}

@@ -34,7 +34,7 @@ function conditionsOrRefuse(row: RuleRow): Condition[] {
 }
 
 /** What the rule does, as a flow: it takes every event, as a rule does. */
-function draftOf(row: RuleRow): FlowDraft {
+function draftFrom(row: RuleRow): FlowDraft {
   return {
     trigger: { event: row.eventName, conditions: conditionsOrRefuse(row) },
     entry: 'every_time',
@@ -70,9 +70,11 @@ export async function convertRule(
   }
   const before = await existing()
   if (before) return before
-  const body = { name: row.name, draft: draftOf(row) }
+  const body = { name: row.name, draft: draftFrom(row) }
   try {
-    const flow = await createFlow(env, productId, actor, body, ruleId)
+    const flow = await createFlow(env, productId, actor, body, {
+      sourceRuleId: ruleId,
+    })
     return { flow, made: true }
   } catch (error) {
     // Two clicks at once: the other one made it.

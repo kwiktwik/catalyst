@@ -2,6 +2,14 @@ import { env } from 'cloudflare:test'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { call } from './api'
 import { secret as channelSecret } from './channels'
+import {
+  createFlowOk,
+  type FlowJson,
+  message as flowMessage,
+  flowOf,
+  liveFlow,
+  wait,
+} from './flows'
 import { connectMcp, createAgentKeyOk, type Mcp } from './mcp'
 import { receiverUrl } from './receiver'
 import { productRows } from './retention'
@@ -31,6 +39,8 @@ type World = {
   secrets: string[]
   off: RuleJson
   on: RuleJson
+  draftFlow: FlowJson
+  liveFlow: FlowJson
   writeKeyId: string
 }
 
@@ -57,6 +67,9 @@ async function newWorld(): Promise<World> {
     event_id: 'cart:1',
   })
   await drainAll(setup)
+  const steps = [wait('s1'), flowMessage('s2', setup.channelId)]
+  const draftFlow = await createFlowOk(setup, flowOf(steps))
+  const live = await liveFlow(setup, flowOf(steps))
   const read = await createAgentKeyOk(setup)
   const build = await createAgentKeyOk(setup, 'build')
   const mcp = await connectMcp(build.secret)
@@ -69,6 +82,8 @@ async function newWorld(): Promise<World> {
     secrets: [read.secret, build.secret],
     off,
     on,
+    draftFlow,
+    liveFlow: live,
     writeKeyId: key?.write_key_id ?? '',
   }
 }
@@ -87,7 +102,10 @@ type Call = [
 ]
 
 /** A good call of every tool that needs Build access. Those that delete come last. */
-function goodCalls({ setup, off, on, writeKeyId }: World): Call[] {
+function goodCalls(world: World): Call[] {
+  const { setup, off, on, writeKeyId } = world
+  const draft = { flow_id: world.draftFlow.id }
+  const live = { flow_id: world.liveFlow.id }
   const channel = { channel_id: setup.channelId }
   const person = { user_id: 'u_1' }
   return [
@@ -119,6 +137,22 @@ function goodCalls({ setup, off, on, writeKeyId }: World): Call[] {
     ['turn_on_rule', { rule_id: off.id, revision: 2 }, 'needs_approval'],
     ['delete_rule', { rule_id: off.id, revision: 2 }, 'needs_approval'],
     ['turn_off_rule', { rule_id: on.id }, 'done'],
+    [
+      'create_flow',
+      {
+        request_id: 'cart-1',
+        name: 'Cart',
+        definition: flowOf([flowMessage('s1', setup.channelId)]),
+      },
+      'done',
+    ],
+    ['update_flow', { ...draft, revision: 1, name: 'Cart' }, 'done'],
+    ['test_flow', draft, 'done'],
+    ['convert_rule', { rule_id: off.id }, 'done'],
+    ['publish_flow', { ...draft, revision: 2 }, 'needs_approval'],
+    ['delete_flow', { ...draft, revision: 2 }, 'needs_approval'],
+    ['turn_off_flow', { ...live, people: 'stop' }, 'done'],
+    ['remove_person_from_flow', { ...live, ...person }, 'done'],
     ['unsubscribe_person', { ...person, medium: 'email' }, 'done'],
     ['resubscribe_person', { ...person, medium: 'email' }, 'needs_approval'],
     ['delete_person', person, 'needs_approval'],
@@ -210,6 +244,13 @@ it('7.1: another product’s ids are not found by any of them', async () => {
       continue
     }
     const { json, text } = await a.build.tool(name, own)
+    if (name === 'create_flow') {
+      // A draft may have gaps, so it is saved, and says that there is no such channel here.
+      expect(json, text).toMatchObject({
+        problems: [{ step_id: 's1', field: 'channel_id' }],
+      })
+      continue
+    }
     const code =
       name === 'create_rule'
         ? expect.stringMatching(/not_found|invalid_channel_id/)
@@ -236,7 +277,7 @@ it('no result of any tool holds a write key, an agent key or a channel’s secre
   }
   for (const [name, input] of Object.entries({
     check_setup: {},
-    get_guide: { step: 'connect_app' },
+    get_guide: { step: 'flows' },
     list_channel_kinds: {},
     list_channels: {},
     list_templates: { channel_id },
@@ -244,6 +285,9 @@ it('no result of any tool holds a write key, an agent key or a channel’s secre
     list_rules: {},
     get_rule: { rule_id: a.on.id },
     preview_message: { event_name: 'cart_abandoned', channel_id, message },
+    list_flows: {},
+    get_flow: { flow_id: a.liveFlow.id },
+    list_flow_people: { flow_id: a.liveFlow.id },
     list_events: {},
     list_event_names: {},
     list_messages: {},

@@ -159,7 +159,9 @@ app.all('/v1/*', notFound)
 app.route('/mcp', mcpRoutes)
 // Clients look here after a `401`: they must not get the web page.
 app.all('/.well-known/*', notFound)
-app.get('/llms.txt', (c) => c.text(llmsText(appOrigin(c.env, c.req.url))))
+app.get('/llms.txt', (c) =>
+  c.text(llmsText(c.env, appOrigin(c.env, c.req.url))),
+)
 app.route('/u', unsubscribeRoutes)
 app.all('/u', notFound)
 app.all('/u/*', notFound)
