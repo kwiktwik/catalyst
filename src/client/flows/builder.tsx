@@ -19,10 +19,12 @@ import {
   PageHeader,
   RowMenu,
   StatusBadge,
+  Tabs,
 } from '../ui'
 import { UnsavedGuard } from '../unsaved'
 import { type Autosave, useAutosave } from './autosave'
-import { useLive } from './live'
+import { useCopyFlow } from './copy'
+import { ruleWaits, useLive } from './live'
 import { MessagePanel } from './message-panel'
 import {
   agentTaskOf,
@@ -33,6 +35,7 @@ import {
   newStep,
   type Problem,
   people,
+  ruleMessages,
   stateOf,
   useWide,
 } from './model'
@@ -43,6 +46,7 @@ import {
   StartPanel,
   WaitPanel,
 } from './panels'
+import { FlowPeople } from './people'
 import { exitPart, type Open, Steps, startPart, testPart } from './steps'
 import {
   allSteps,
@@ -181,7 +185,7 @@ export function FlowBuilder({
   const auto = useAutosave(productId, flow)
   const { name, draft } = auto
   // A link may name the part to open: the step of a message, or Test.
-  const [params] = useSearchParams()
+  const [params, setParams] = useSearchParams()
   const [open, setOpen] = useState<Open>(() => {
     const asked = params.get('step')
     const known =
@@ -349,6 +353,20 @@ export function FlowBuilder({
     },
   })
 
+  const copying = useCopyFlow({
+    productId,
+    flowId: flow.id,
+    name: name.trim() || 'this flow',
+    auto,
+  })
+  // Who is where, which only a flow that was turned on can say.
+  const view =
+    params.get('view') === 'people' && flow.live_version !== null
+      ? 'people'
+      : 'steps'
+  const setView = (next: 'people' | 'steps') =>
+    setParams(next === 'people' ? { view: next } : {}, { replace: true })
+
   async function test(eventId: string) {
     if (!(await auto.flush())) {
       throw new ApiError(
@@ -490,107 +508,14 @@ export function FlowBuilder({
   const isOn = flow.status === 'on'
   const canPublish = !isOn || flow.unpublished_changes || auto.dirty
   const count = flow.people_inside
+  const { replaces } = flow
+  const ruleWaiting = ruleMessages(flow)
   const problem = (
     <SaveProblem productId={productId} flowId={flow.id} auto={auto} />
   )
 
-  return (
-    <section className="space-y-4">
-      <UnsavedGuard dirty={auto.dirty && !gone} save={auto.flush} />
-      {live.dialog}
-      {paths.length > 0 ? (
-        <datalist id="rule-condition-paths">
-          {paths.map((path) => (
-            <option key={path} value={path} />
-          ))}
-        </datalist>
-      ) : null}
-      <PageHeader
-        title={name.trim() || 'Flow without a name'}
-        actions={
-          <>
-            <Button variant="quiet" onClick={() => show(testPart)}>
-              Test
-            </Button>
-            <Button
-              variant="quiet"
-              onClick={() =>
-                copyBlock(
-                  agentTaskOf(productId, { name, draft }, channels, kinds),
-                )
-              }
-            >
-              Copy for agent
-            </Button>
-            {isOn ? (
-              <Button
-                variant="quiet"
-                disabled={live.busy}
-                onClick={live.turnOff}
-              >
-                Turn off
-              </Button>
-            ) : null}
-            {canPublish ? (
-              <Button disabled={live.busy} onClick={live.publish}>
-                {isOn ? 'Publish changes' : 'Turn on'}
-              </Button>
-            ) : null}
-            <RowMenu
-              of={name.trim() || 'this flow'}
-              items={[
-                {
-                  label: 'Delete',
-                  disabled: live.busy,
-                  onSelect: live.remove,
-                },
-              ]}
-            />
-          </>
-        }
-      >
-        <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <StatusBadge tone={state.tone}>{state.label}</StatusBadge>
-          {shown.length > 0 ? (
-            <StatusBadge tone="bad">Has a problem</StatusBadge>
-          ) : null}
-          {flow.live_version === null ? null : (
-            <span>{people(count)} inside</span>
-          )}
-          <SaveState auto={auto} />
-        </span>
-      </PageHeader>
-      <p aria-live="polite" className="sr-only">
-        {said}
-      </p>
-      {problem}
-      <ErrorLine message={live.error ? sentenceOf(live.error) : undefined} />
-      {live.warnings.map((warning) => (
-        <Callout key={warning} tone="warn" role="status">
-          {warning}
-        </Callout>
-      ))}
-      {flow.status === 'finishing' ? (
-        <Callout
-          tone="warn"
-          action={
-            count > 0 ? (
-              <Button
-                variant="quiet"
-                disabled={live.busy}
-                onClick={live.stopAll}
-              >
-                Stop everyone now
-              </Button>
-            ) : null
-          }
-        >
-          Nobody new enters.{' '}
-          {count > 0
-            ? `${people(count)} inside ${count === 1 ? 'is' : 'are'} still on the way through. The flow is off after that.`
-            : 'The last messages are still being sent. The flow is off after that.'}
-        </Callout>
-      ) : null}
+  const editor = (
+    <div className="space-y-4">
       {now ? (
         <Callout
           tone="idle"
@@ -638,6 +563,153 @@ export function FlowBuilder({
           {body}
         </Drawer>
       ) : null}
+    </div>
+  )
+
+  return (
+    <section className="space-y-4">
+      <UnsavedGuard dirty={auto.dirty && !gone} save={auto.flush} />
+      {live.dialog}
+      {copying.dialog}
+      {paths.length > 0 ? (
+        <datalist id="rule-condition-paths">
+          {paths.map((path) => (
+            <option key={path} value={path} />
+          ))}
+        </datalist>
+      ) : null}
+      <PageHeader
+        title={name.trim() || 'Flow without a name'}
+        actions={
+          <>
+            <Button
+              variant="quiet"
+              onClick={() => {
+                if (view === 'people') setView('steps')
+                show(testPart)
+              }}
+            >
+              Test
+            </Button>
+            <Button
+              variant="quiet"
+              onClick={() =>
+                copyBlock(
+                  agentTaskOf(productId, { name, draft }, channels, kinds),
+                )
+              }
+            >
+              Copy for agent
+            </Button>
+            {isOn ? (
+              <Button
+                variant="quiet"
+                disabled={live.busy}
+                onClick={live.turnOff}
+              >
+                Turn off
+              </Button>
+            ) : null}
+            {canPublish ? (
+              <Button disabled={live.busy} onClick={live.publish}>
+                {isOn ? 'Publish changes' : 'Turn on'}
+              </Button>
+            ) : null}
+            <RowMenu
+              of={name.trim() || 'this flow'}
+              items={[
+                copying.item,
+                {
+                  label: 'Delete',
+                  disabled: live.busy,
+                  onSelect: live.remove,
+                },
+              ]}
+            />
+          </>
+        }
+      >
+        <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <StatusBadge tone={state.tone}>{state.label}</StatusBadge>
+          {shown.length > 0 ? (
+            <StatusBadge tone="bad">Has a problem</StatusBadge>
+          ) : null}
+          {flow.live_version === null ? null : (
+            <span>{people(count)} inside</span>
+          )}
+          <SaveState auto={auto} />
+        </span>
+      </PageHeader>
+      <p aria-live="polite" className="sr-only">
+        {said}
+      </p>
+      {problem}
+      <ErrorLine message={live.error ? sentenceOf(live.error) : undefined} />
+      <ErrorLine
+        message={copying.error ? sentenceOf(copying.error) : undefined}
+      />
+      {live.warnings.map((warning) => (
+        <Callout key={warning} tone="warn" role="status">
+          {warning}
+        </Callout>
+      ))}
+      {flow.status === 'finishing' ? (
+        <Callout
+          tone="warn"
+          action={
+            count + ruleWaiting > 0 ? (
+              <Button
+                variant="quiet"
+                disabled={live.busy}
+                onClick={live.stopAll}
+              >
+                Stop everyone now
+              </Button>
+            ) : null
+          }
+        >
+          Nobody new enters.{' '}
+          {count > 0
+            ? `${people(count)} inside ${count === 1 ? 'is' : 'are'} still on the way through. The flow is off after that.`
+            : 'The last messages are still being sent. The flow is off after that.'}
+        </Callout>
+      ) : null}
+      {replaces && !replaces.retired ? (
+        <Callout tone="idle">
+          Made from the rule "{replaces.name}", which goes on as it is. When you
+          turn this flow on, it takes over from the rule.
+        </Callout>
+      ) : null}
+      {replaces && ruleWaiting > 0 ? (
+        <Callout tone="idle">
+          This flow took over from the rule "{replaces.name}".{' '}
+          {ruleWaits(ruleWaiting, replaces.name)}
+        </Callout>
+      ) : null}
+      {flow.live_version === null ? (
+        editor
+      ) : (
+        <Tabs
+          label="What to see of the flow"
+          tabs={[
+            { id: 'steps', label: 'Steps' },
+            { id: 'people', label: 'People' },
+          ]}
+          selected={view}
+          onSelect={setView}
+        >
+          {view === 'people' ? (
+            <FlowPeople
+              productId={productId}
+              flowId={flow.id}
+              channels={channels}
+              kinds={kinds}
+            />
+          ) : (
+            editor
+          )}
+        </Tabs>
+      )}
     </section>
   )
 }

@@ -8,10 +8,11 @@ import {
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { type FlowMoment, flowMomentSentence } from '../../worker/explain'
+import { durationLabel } from '../../worker/flows/words'
 import { personTask } from '../agent-block'
 import { AskAgent } from '../agent-key'
-import { api, unwrap } from '../api'
-import { flowPath } from '../flows/model'
+import { api, live, unwrap } from '../api'
+import { flowPath, flowPeoplePath } from '../flows/model'
 import { type Delivery, MessageDrawer, MessageStatus } from '../message-drawer'
 import {
   Button,
@@ -139,6 +140,111 @@ function Subscriptions({
           />
         ))}
       </ul>
+    </section>
+  )
+}
+
+type FlowOf = {
+  id: string
+  name: string
+  at: {
+    step_id: string | null
+    wait_seconds: number | null
+    times: number
+    wait_ends_at: string
+  }[]
+}
+
+/** The flows the person is in now, where, and the way out. */
+function InFlows({ productId, userId }: { productId: string; userId: string }) {
+  const queryClient = useQueryClient()
+  const confirm = useConfirm()
+  const toast = useToast()
+  const param = { id: productId, userId: encodeURIComponent(userId) }
+  const list = useQuery({
+    // Under the person's own key, as the timeline.
+    queryKey: ['user', productId, userId, 'flows'],
+    queryFn: () =>
+      unwrap(api.products[':id'].users[':userId'].flows.$get({ param })),
+    ...live,
+  })
+  const remove = useMutation({
+    mutationFn: (flow: FlowOf) =>
+      unwrap(
+        api.products[':id'].users[':userId'].flows[':flowId'].$delete({
+          param: { ...param, flowId: flow.id },
+        }),
+      ),
+    onSuccess: ({ removed }) =>
+      toast(removed ? 'Removed from the flow' : 'They had left the flow'),
+    onSettled: () =>
+      queryClient.invalidateQueries({ queryKey: ['user', productId, userId] }),
+  })
+  const ask = async (flow: FlowOf) => {
+    const yes = await confirm({
+      title: `Remove "${userId}" from "${flow.name}"?`,
+      body: 'They get nothing more from it now. The next event that starts the flow takes them in again.',
+      confirm: 'Remove from flow',
+    })
+    if (yes) remove.mutate(flow)
+  }
+  const flows: FlowOf[] = list.data?.flows ?? []
+  return (
+    <section>
+      <h2 className="text-base font-semibold">In flows</h2>
+      <div className="mt-3">
+        {list.isPending ? <SkeletonRows rows={1} /> : null}
+        {list.isError ? (
+          <ErrorState
+            message={list.error.message}
+            onRetry={() => list.refetch()}
+          />
+        ) : null}
+        {list.data && flows.length === 0 ? (
+          <p className="text-muted">In no flow now.</p>
+        ) : null}
+        {flows.length > 0 ? (
+          <ul
+            aria-label="In flows"
+            className={`${cardLook} divide-y divide-line`}
+          >
+            {flows.map((flow) => (
+              <li
+                key={flow.id}
+                className="flex flex-wrap items-start justify-between gap-3 px-4 py-3"
+              >
+                <div className="min-w-0 flex-1 basis-40">
+                  <Link
+                    to={flowPeoplePath(productId, flow.id)}
+                    className={`${linkLook} font-medium [overflow-wrap:anywhere]`}
+                  >
+                    {flow.name}
+                  </Link>
+                  {flow.at.map((at) => (
+                    <p
+                      key={`${at.step_id} ${at.wait_ends_at}`}
+                      className="text-muted"
+                    >
+                      {at.step_id === null
+                        ? 'Just came in'
+                        : `Wait${at.wait_seconds === null ? '' : ` ${durationLabel(at.wait_seconds)}`}, until ${formatTime(at.wait_ends_at)}`}
+                      {at.times > 1 ? `, and ${at.times - 1} more there` : null}
+                    </p>
+                  ))}
+                </div>
+                <Button
+                  variant="quiet"
+                  disabled={remove.isPending}
+                  onClick={() => ask(flow)}
+                >
+                  Remove from flow
+                </Button>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        <ErrorLine message={remove.error?.message} />
+      </div>
     </section>
   )
 }
@@ -359,6 +465,7 @@ function Timeline({
 export function PersonPage() {
   const productId = useProductId()
   const userId = useParams().userId ?? ''
+  const flowsOn = useFlowsOn()
   const user = useQuery({
     queryKey: ['user', productId, userId],
     queryFn: () =>
@@ -443,6 +550,9 @@ export function PersonPage() {
                   )}
                 </div>
               </section>
+              {flowsOn ? (
+                <InFlows productId={productId} userId={userId} />
+              ) : null}
               {subscriptions}
               <AskAgent
                 productId={productId}

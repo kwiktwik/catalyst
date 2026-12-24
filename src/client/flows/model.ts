@@ -20,6 +20,14 @@ export type Flow = {
   live_version: number | null
   unpublished_changes: boolean
   people_inside: number
+  /** The rule it was made from. */
+  replaces: {
+    id: string
+    name: string
+    /** The flow took over, and the rule starts nothing any more. */
+    retired: boolean
+    messages_waiting: number
+  } | null
   draft: FlowDraft
   /** Sent back with an edit, so an edit made meanwhile is not lost. */
   revision: number
@@ -31,6 +39,16 @@ export type Problem = { step_id: string | null; field: string; message: string }
 export function flowPath(productId: string, flowId?: string): string {
   const list = `/products/${productId}/flows`
   return flowId ? `${list}/${encodeURIComponent(flowId)}` : list
+}
+
+/** The builder of a flow, on who is at which step. */
+export function flowPeoplePath(productId: string, flowId: string): string {
+  return `${flowPath(productId, flowId)}?view=people`
+}
+
+/** What the rule before this flow still has to send; it stops and finishes with the people inside. */
+export function ruleMessages({ replaces }: Pick<Flow, 'replaces'>): number {
+  return replaces?.retired ? replaces.messages_waiting : 0
 }
 
 /** The builder of a flow, with that step open. */

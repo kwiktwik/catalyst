@@ -31,6 +31,7 @@ import { invalid, notFound, Refusal } from './refusal'
 import {
   conditionsOf,
   findRule,
+  flowFrom,
   type RuleRow,
   ruleJson,
   withChannel,
@@ -323,6 +324,7 @@ async function checkChannelAndMessage(
 
 const noRule = 'There is no rule with this id.'
 
+/** A rule that can still be changed, tested or turned on: not one a flow took over. */
 export async function requireRule(
   env: Bindings,
   productId: string,
@@ -330,6 +332,17 @@ export async function requireRule(
 ): Promise<RuleRow> {
   const row = await findRule(env, productId, ruleId)
   if (!row) throw notFound(noRule)
+  if (row.retiredAt !== null) {
+    const flow = await flowFrom(env, productId, ruleId)
+    throw new Refusal(
+      409,
+      'rule_converted',
+      flow
+        ? `This rule is now the flow "${flow.name}". Change the flow instead.`
+        : 'This rule is now a flow. Change the flow instead.',
+      flow ? { flow_id: flow.id } : undefined,
+    )
+  }
   return row
 }
 
@@ -388,6 +401,7 @@ export async function createRule(
     deletedAt: null,
     revision: 1,
     requestId,
+    retiredAt: null,
   }
   // One statement, so two saves at once cannot pass the limit together.
   // Every column, in the order of the schema.
@@ -397,10 +411,10 @@ export async function createRule(
       SELECT ${row.id}, ${productId}, ${row.name}, ${row.eventName}, ${row.conditions},
         ${row.waitSeconds}, ${row.unlessEvent}, ${row.channelId}, ${row.message},
         ${row.enabled ? 1 : 0}, NULL, ${now}, ${now}, NULL, ${row.revision},
-        ${requestId}
+        ${requestId}, NULL
       WHERE (
         SELECT count(*) FROM rules
-        WHERE product_id = ${productId} AND deleted_at IS NULL
+        WHERE product_id = ${productId} AND deleted_at IS NULL AND retired_at IS NULL
       ) < ${limits.rulesPerProduct}
       AND NOT EXISTS (
         SELECT 1 FROM rules
@@ -539,6 +553,7 @@ export async function updateRule(
       and(
         eq(rules.id, row.id),
         isNull(rules.deletedAt),
+        isNull(rules.retiredAt),
         revision === undefined ? undefined : eq(rules.revision, revision),
       ),
     )
@@ -601,6 +616,7 @@ export async function deleteRule(
         and(
           eq(rules.id, row.id),
           isNull(rules.deletedAt),
+          isNull(rules.retiredAt),
           revision === undefined ? undefined : eq(rules.revision, revision),
         ),
       )
@@ -667,6 +683,7 @@ export async function testRule(
         eq(rules.id, row.id),
         eq(rules.updatedAt, row.updatedAt),
         isNull(rules.deletedAt),
+        isNull(rules.retiredAt),
       ),
     )
   return {

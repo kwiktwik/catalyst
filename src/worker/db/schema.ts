@@ -277,6 +277,12 @@ export const rules = sqliteTable(
     revision: integer('revision', { mode: 'number' }).notNull().default(1),
     /** An agent's own id for the call that made the rule: the same one again makes no second rule. */
     requestId: text('request_id'),
+    /**
+     * When a flow took the rule over (docs/FLOWS.md, "A rule becomes a flow").
+     * It then starts nothing, and is in no list. `enabled` stays true while its
+     * waiting messages may still go out.
+     */
+    retiredAt: integer('retired_at', { mode: 'number' }),
   },
   (table) => [
     index('rules_product_event').on(table.productId, table.eventName),
@@ -316,8 +322,20 @@ export const flows = sqliteTable(
     createdAt: integer('created_at', { mode: 'number' }).notNull(),
     updatedAt: integer('updated_at', { mode: 'number' }).notNull(),
     deletedAt: integer('deleted_at', { mode: 'number' }),
+    /**
+     * The live version of a flow that took over from a rule; `live_version_id`
+     * is then `null`. A Worker from before this column starts the rule again
+     * after a rollback, and finds here no version it could start as well.
+     */
+    convertedVersionId: text('converted_version_id'),
   },
-  (table) => [index('flows_product_id').on(table.productId)],
+  (table) => [
+    index('flows_product_id').on(table.productId),
+    // One flow at a time takes over from a rule.
+    uniqueIndex('flows_source_rule')
+      .on(table.sourceRuleId)
+      .where(sql`source_rule_id IS NOT NULL AND deleted_at IS NULL`),
+  ],
 )
 
 /** One row per publish. Never changed afterwards: people inside finish on the version they entered. */
@@ -386,6 +404,11 @@ export const flowRuns = sqliteTable(
     index('flow_runs_flow_active')
       .on(table.flowId)
       .where(sql`status = 'active'`),
+    // Who passed which step lately (`services/flow-people.ts`). Partial, or D1
+    // reads it for the people inside, too, and with them everyone who ever was.
+    index('flow_runs_flow_over')
+      .on(table.flowId, table.updatedAt)
+      .where(sql`status IN ('finished', 'ended')`),
     // The nightly prune (`pipeline/prune.ts`).
     index('flow_runs_over_updated')
       .on(table.updatedAt)
@@ -422,6 +445,8 @@ export const changeActions = [
   'revoked',
   'unsubscribed',
   'resubscribed',
+  /** A person, from a flow. */
+  'removed',
 ] as const
 
 export const changeTargets = [
@@ -607,7 +632,11 @@ export const deliveries = sqliteTable(
     readAt: integer('read_at', { mode: 'number' }),
     createdAt: integer('created_at', { mode: 'number' }).notNull(),
     updatedAt: integer('updated_at', { mode: 'number' }).notNull(),
-    /** Both set on a flow's message, whose `rule_id` is then the flow's id. `null` on a rule's. */
+    /**
+     * Both set on a flow's message, whose `rule_id` is then the flow's id.
+     * `null` on a rule's. The row that says a flow used the event instead of the
+     * rule it replaced (`convertedReason`) is the rule's, and has only the run.
+     */
     flowRunId: text('flow_run_id'),
     flowStepId: text('flow_step_id'),
   },
@@ -638,5 +667,11 @@ export const deliveries = sqliteTable(
     index('deliveries_flow_status')
       .on(table.ruleId, table.status, table.flowRunId)
       .where(sql`flow_run_id IS NOT NULL`),
+    // The messages a rule still has to send, once a flow replaced it (`pipeline/converted.ts`).
+    index('deliveries_rule_waiting')
+      .on(table.ruleId)
+      .where(
+        sql`flow_run_id IS NULL AND status IN ('scheduled', 'queued', 'sending')`,
+      ),
   ],
 )

@@ -1,0 +1,347 @@
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
+import { type ReactNode, useState } from 'react'
+import { Link } from 'react-router'
+import type { DraftStep, FlowDraft } from '../../worker/flows/definition'
+import { conditionText, durationLabel } from '../../worker/flows/words'
+import { api, live, unwrap } from '../api'
+import { personPath } from '../paths'
+import type { Channel, Kind } from '../rules/model'
+import {
+  Button,
+  type Column,
+  cardLook,
+  Drawer,
+  ErrorState,
+  formatTime,
+  linkLook,
+  SkeletonRows,
+  Table,
+} from '../ui'
+import { people, stepWords, useWide } from './model'
+import { Card, startPart } from './steps'
+import { allSteps } from './tree'
+
+/**
+ * The People view of a flow (docs/FLOWS.md, "People in a flow"): the steps as
+ * they are live, how many people wait at each and passed it, and who they are.
+ */
+
+type At = {
+  user_id: string
+  run_id: string
+  entered_at: string
+  wait_ends_at: string
+  version: number | null
+}
+
+const count = (number: number) => number.toLocaleString()
+
+function StepPeople({
+  productId,
+  flowId,
+  stepId,
+  waits,
+  liveVersion,
+}: {
+  productId: string
+  flowId: string
+  stepId: string
+  /** Only a wait keeps people. */
+  waits: boolean
+  /** Of the others, the version is said. */
+  liveVersion: number
+}) {
+  const list = useInfiniteQuery({
+    queryKey: ['flow-people', productId, flowId, stepId],
+    initialPageParam: '',
+    queryFn: ({ pageParam }) =>
+      unwrap(
+        api.products[':id'].flows[':flowId'].people[':stepId'].$get({
+          param: { id: productId, flowId, stepId },
+          query: pageParam ? { after: pageParam } : {},
+        }),
+      ),
+    getNextPageParam: (last) => last.next_after ?? undefined,
+    ...live,
+  })
+  const rows: At[] = list.data?.pages.flatMap((page) => page.people) ?? []
+  const columns: Column<At>[] = [
+    {
+      label: 'Person',
+      cell: (at) => (
+        <>
+          <Link
+            to={personPath(productId, at.user_id)}
+            className={`${linkLook} font-mono [overflow-wrap:anywhere]`}
+          >
+            {at.user_id}
+          </Link>
+          <p className="text-xs text-muted">
+            Came in {formatTime(at.entered_at)}
+            {at.version === null || at.version === liveVersion
+              ? null
+              : `, on version ${at.version}`}
+          </p>
+        </>
+      ),
+    },
+    {
+      label: 'Wait ends',
+      width: 'w-32',
+      cell: (at) => formatTime(at.wait_ends_at),
+    },
+  ]
+  return (
+    <div className="space-y-3">
+      {list.isPending ? <SkeletonRows /> : null}
+      {list.isError ? (
+        <ErrorState
+          message={list.error.message}
+          onRetry={() => list.refetch()}
+        />
+      ) : null}
+      {list.data && rows.length === 0 ? (
+        <p className="text-muted">
+          {waits
+            ? 'Nobody waits here now.'
+            : 'Nobody waits here: people pass this step at once. They wait at the steps called Wait.'}
+        </p>
+      ) : null}
+      {rows.length > 0 ? (
+        <Table
+          label="People at this step"
+          columns={columns}
+          rows={rows}
+          rowKey={(at) => at.run_id}
+        />
+      ) : null}
+      {list.hasNextPage ? (
+        <Button
+          variant="quiet"
+          disabled={list.isFetchingNextPage}
+          onClick={() => list.fetchNextPage()}
+        >
+          {list.isFetchingNextPage ? 'Loading…' : 'More'}
+        </Button>
+      ) : null}
+    </div>
+  )
+}
+
+type Counted = { waiting: number; passed: number }
+
+/** The steps to look at only, with the counts on each. */
+function PlainSteps({
+  steps,
+  countsOf,
+  ...shown
+}: {
+  steps: DraftStep[]
+  countsOf: (stepId: string) => Counted
+  channels: Channel[]
+  kinds: Kind[]
+  open: string | null
+  onOpen: (stepId: string) => void
+}) {
+  return (
+    <ol className="space-y-2">
+      {steps.map((step) => {
+        const { title, detail } = stepWords(step, shown.channels, shown.kinds)
+        const { waiting, passed } = countsOf(step.id)
+        return (
+          <li key={step.id} className="space-y-2">
+            <Card
+              part={step.id}
+              icon={step.type}
+              title={title}
+              detail={detail}
+              open={shown.open === step.id}
+              problems={[]}
+              mark={
+                <p className="mt-1">
+                  <span className={waiting > 0 ? 'font-medium' : 'text-muted'}>
+                    waiting here {count(waiting)}
+                  </span>
+                  <span className="text-muted"> · passed {count(passed)}</span>
+                </p>
+              }
+              onOpen={shown.onOpen}
+            />
+            {step.type === 'condition'
+              ? (['yes', 'no'] as const).map((side) => (
+                  <div
+                    key={side}
+                    className="ml-3 border-l-2 border-line-strong pl-3 sm:ml-5"
+                  >
+                    <p className="pb-1 text-xs font-medium text-muted">
+                      {side === 'yes' ? 'Yes' : 'No'}
+                      {step[side].length === 0 ? ': goes on below' : null}
+                    </p>
+                    <PlainSteps
+                      {...shown}
+                      steps={step[side]}
+                      countsOf={countsOf}
+                    />
+                  </div>
+                ))
+              : null}
+          </li>
+        )
+      })}
+    </ol>
+  )
+}
+
+export function FlowPeople({
+  productId,
+  flowId,
+  channels,
+  kinds,
+}: {
+  productId: string
+  flowId: string
+  channels: Channel[]
+  kinds: Kind[]
+}) {
+  const wide = useWide()
+  const [chosen, setChosen] = useState<string | null>(null)
+  const view = useQuery({
+    queryKey: ['flow-people', productId, flowId],
+    queryFn: () =>
+      unwrap(
+        api.products[':id'].flows[':flowId'].people.$get({
+          param: { id: productId, flowId },
+        }),
+      ),
+    ...live,
+  })
+  if (view.isPending) return <SkeletonRows />
+  if (!view.data) {
+    return (
+      <ErrorState message={view.error.message} onRetry={() => view.refetch()} />
+    )
+  }
+  const { version, days, entered, steps: counted, earlier } = view.data
+  if (!version) {
+    return (
+      <p className="text-muted">
+        Nobody has been in this flow: it was never turned on.
+      </p>
+    )
+  }
+  // Stored without gaps, so it is a draft too.
+  const definition = version.definition as unknown as FlowDraft
+  const steps = allSteps(definition.steps)
+  const counts = new Map(counted.map((one) => [one.step_id, one]))
+  // On a wide screen someone is always listed: at the first step where people are.
+  const first =
+    counted.find((one) => one.waiting > 0)?.step_id ??
+    earlier[0]?.step_id ??
+    steps.find((step) => step.type === 'wait')?.id ??
+    null
+  const known = (id: string | null) =>
+    steps.some((step) => step.id === id) ||
+    earlier.some((one) => one.step_id === id)
+  const open = known(chosen) ? chosen : wide ? first : null
+  const step = steps.find((one) => one.id === open)
+  const before = earlier.find((one) => one.step_id === open)
+  const waitWords = (seconds: number | null) =>
+    seconds === null ? 'Wait' : `Wait ${durationLabel(seconds)}`
+  const title = step
+    ? stepWords(step, channels, kinds).title
+    : waitWords(before?.wait_seconds ?? null)
+  const { trigger } = definition
+
+  const body: ReactNode =
+    open === null ? null : (
+      <StepPeople
+        key={open}
+        productId={productId}
+        flowId={flowId}
+        stepId={open}
+        waits={step === undefined || step.type === 'wait'}
+        liveVersion={version.number}
+      />
+    )
+  return (
+    <div className="space-y-4">
+      <p className="text-muted">
+        The steps of version {version.number}, which new people get. "Passed"
+        counts the last {days} days. Choose a step to see who is there.
+      </p>
+      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(20rem,26rem)]">
+        <div className="min-w-0 space-y-2">
+          <div
+            data-part={startPart}
+            className="rounded-md border border-line-strong bg-card p-3"
+          >
+            <p className="font-medium [overflow-wrap:anywhere]">
+              When {trigger.event} arrives
+            </p>
+            {trigger.conditions.length > 0 ? (
+              <p className="text-muted [overflow-wrap:anywhere]">
+                and {trigger.conditions.map(conditionText).join(' and ')}
+              </p>
+            ) : null}
+            <p className="mt-1 text-muted">came in {count(entered)}</p>
+          </div>
+          <PlainSteps
+            steps={definition.steps}
+            countsOf={(id) => counts.get(id) ?? { waiting: 0, passed: 0 }}
+            channels={channels}
+            kinds={kinds}
+            open={open}
+            onOpen={setChosen}
+          />
+          {earlier.length > 0 ? (
+            <section className="space-y-2 pt-4">
+              <h2 className="text-base font-semibold">
+                Only in an earlier version
+              </h2>
+              <p className="text-muted">
+                {people(earlier.reduce((sum, one) => sum + one.waiting, 0))} at
+                a step that the flow no longer has.
+              </p>
+              <ul className="space-y-2">
+                {earlier.map((one) => (
+                  <li key={one.step_id}>
+                    <Card
+                      part={one.step_id}
+                      icon="wait"
+                      title={waitWords(one.wait_seconds)}
+                      detail={null}
+                      open={open === one.step_id}
+                      problems={[]}
+                      mark={
+                        <p className="mt-1 font-medium">
+                          waiting here {count(one.waiting)}
+                        </p>
+                      }
+                      onOpen={setChosen}
+                    />
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
+        </div>
+        {wide ? (
+          <section
+            aria-label="People at the step"
+            className={`${cardLook} sticky top-18 max-h-[calc(100dvh-6rem)] min-w-0 space-y-4 overflow-y-auto p-5`}
+          >
+            <h2 className="text-base font-semibold [overflow-wrap:anywhere]">
+              {open === null ? 'People' : title}
+            </h2>
+            {body ?? <p className="text-muted">Choose a step.</p>}
+          </section>
+        ) : null}
+      </div>
+      {!wide && body ? (
+        <Drawer title={title} onClose={() => setChosen(null)}>
+          {body}
+        </Drawer>
+      ) : null}
+    </div>
+  )
+}

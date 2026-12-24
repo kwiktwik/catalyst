@@ -11,6 +11,7 @@ import {
 import type { Bindings } from '../env'
 import { isoTime } from '../http'
 import { limits } from '../limits'
+import { isMessage } from '../pipeline/converted'
 import { parseObject, ruleReach } from '../rule-check'
 import type { Actor } from './changes'
 import { channelTestBody, removeChannel, testChannel } from './channel-writes'
@@ -531,7 +532,7 @@ async function channelDetails(env: Bindings, productId: string, row: Stored) {
   const channel = await findChannel(env, productId, row.target_id ?? '')
   const used = await env.DB.prepare(
     `SELECT name FROM rules
-     WHERE product_id = ?1 AND channel_id = ?2 AND enabled = 1 AND deleted_at IS NULL
+     WHERE product_id = ?1 AND channel_id = ?2 AND enabled = 1 AND deleted_at IS NULL AND retired_at IS NULL
      ORDER BY created_at`,
   )
     .bind(productId, row.target_id)
@@ -549,7 +550,7 @@ async function personDetails(env: Bindings, productId: string, userId: string) {
     env.DB.prepare(
       `SELECT
          (SELECT count(*) FROM events WHERE product_id = ?1 AND user_id = ?2) AS events,
-         (SELECT count(*) FROM deliveries WHERE product_id = ?1 AND user_id = ?2) AS messages`,
+         (SELECT count(*) FROM deliveries WHERE product_id = ?1 AND user_id = ?2 AND ${isMessage}) AS messages`,
     )
       .bind(productId, userId)
       .first<{ events: number; messages: number }>(),

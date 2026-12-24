@@ -86,6 +86,7 @@ it('T6: a deleted product leaves the list, its /api routes answer 404 and its ke
     deliveryId: delivery.id,
     approvalId: await askToDelete(setup),
     flowId: (await createFlowOk(setup)).id,
+    stepId: 'wait',
   }
   const routes = [
     ...new Set(

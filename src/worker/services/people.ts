@@ -15,6 +15,7 @@ import type { Flow } from '../flows/definition'
 import { findStep } from '../flows/walk'
 import { isoTime } from '../http'
 import { limits } from '../limits'
+import { isMessage } from '../pipeline/converted'
 import { listSuppressions, suppress, unsuppress } from '../suppressions'
 import { deleteUser } from '../user-data'
 import { type Actor, recordChange } from './changes'
@@ -327,7 +328,7 @@ export async function readTimeline(
          FROM events WHERE product_id = ?1 AND user_id = ?2
        UNION ALL
        SELECT 'message', created_at, id, NULL
-         FROM deliveries WHERE product_id = ?1 AND user_id = ?2
+         FROM deliveries WHERE product_id = ?1 AND user_id = ?2 AND ${isMessage}
        UNION ALL
        -- Once for its start and once for its end. D1 takes at most five of these parts.
        SELECT t.value, CASE t.value WHEN 'flow_in' THEN r.created_at ELSE r.updated_at END, r.id, NULL
