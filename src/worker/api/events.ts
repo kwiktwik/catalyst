@@ -66,7 +66,7 @@ function unknownMedium(c: Context<AppEnv>) {
 
 /** `/api/products/:id/…`: what the events consumer stored, and each user's unsubscribes. */
 export const eventRoutes = new Hono<AppEnv>()
-  /** Newest first by `received_at`, 50 a page; `next_before` fetches the next page. `event_id` finds one event (the Activity screen links to it). */
+  /** Newest first by `received_at`, 50 a page; `next_before` fetches the next page. `event_id` finds one event (the Messages screen links to it). */
   .get(
     '/events',
     ownProduct,

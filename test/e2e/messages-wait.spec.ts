@@ -10,7 +10,7 @@ import {
 } from './rules-setup'
 
 /**
- * Activity for a waiting and a retrying delivery (KWIK-1728 T2 and T5). Both
+ * Messages for a waiting and a retrying delivery (KWIK-1728 T2 and T5). Both
  * go through the real local queues; the dev server runs no cron, so each row
  * stays as the first attempt left it.
  */
@@ -62,7 +62,7 @@ async function settled(
   return delivery
 }
 
-/** A time as the Activity screen writes it, in this browser's locale and zone. */
+/** A time as the Messages screen writes it, in this browser's locale and zone. */
 function shownTime(page: Page, iso: string): Promise<string> {
   return page.evaluate(
     (value) =>
@@ -78,12 +78,15 @@ function shownTime(page: Page, iso: string): Promise<string> {
 }
 
 function rowOf(page: Page, user: string): Locator {
-  return page.locator('table tbody tr[aria-expanded]').filter({ hasText: user })
+  return page.locator('table tbody tr').filter({ hasText: user })
 }
 
-/** The sentence line under a data row. */
+/** A row's status label and, under it, the sentence for why. */
+function statusOf(row: Locator): Locator {
+  return row.locator('td:nth-child(4) > span')
+}
 function sentenceOf(row: Locator): Locator {
-  return row.locator('xpath=following-sibling::tr[1]')
+  return row.locator('td:nth-child(4) > p')
 }
 
 function detail(page: Page, label: string): Locator {
@@ -100,7 +103,7 @@ async function trackOne(page: Page, key: string, event: string, user: string) {
   expect(tracked.status()).toBe(202)
 }
 
-test('T2: a delivery waiting on a 1 hour rule reads "Scheduled for <time>" on Activity', async ({
+test('T2: a delivery waiting on a 1 hour rule reads "Scheduled for <time>" on Messages', async ({
   page,
 }) => {
   receiver.answer = 200
@@ -120,17 +123,17 @@ test('T2: a delivery waiting on a 1 hour rule reads "Scheduled for <time>" on Ac
   expect(delivery.due_at).not.toBeNull()
   const at = await shownTime(page, delivery.due_at as string)
 
-  await page.getByRole('link', { name: 'Activity', exact: true }).click()
-  await expect(page).toHaveURL(new RegExp(`/products/${productId}/activity$`))
+  await page.getByRole('link', { name: 'Messages', exact: true }).click()
+  await expect(page).toHaveURL(new RegExp(`/products/${productId}/messages$`))
   const row = rowOf(page, 'u_wait')
-  await expect(row.locator('td:nth-child(5)')).toHaveText('Scheduled')
+  await expect(statusOf(row)).toHaveText('Scheduled')
   await expect(sentenceOf(row)).toHaveText(`Scheduled for ${at}.`)
   await row.locator('td:nth-child(1)').click()
   await expect(detail(page, 'Due')).toHaveText(at)
   expect(receiver.arrived.length).toBe(before)
 })
 
-test('T5: a retrying delivery shows the next time, "attempt 2 of 6" and the error on Activity', async ({
+test('T5: a retrying delivery shows the next time, "attempt 2 of 6" and the error on Messages', async ({
   page,
 }) => {
   receiver.answer = 200
@@ -150,9 +153,9 @@ test('T5: a retrying delivery shows the next time, "attempt 2 of 6" and the erro
   expect(delivery.last_error).toContain('503')
   const at = await shownTime(page, delivery.due_at as string)
 
-  await page.getByRole('link', { name: 'Activity', exact: true }).click()
+  await page.getByRole('link', { name: 'Messages', exact: true }).click()
   const row = rowOf(page, 'u_retry')
-  await expect(row.locator('td:nth-child(5)')).toHaveText('Scheduled')
+  await expect(statusOf(row)).toHaveText('Scheduled')
   const sentence = sentenceOf(row)
   await expect(sentence).toHaveText(
     `Retrying at ${at}, attempt 2 of 6. Last error: ${delivery.last_error}`,

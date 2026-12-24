@@ -12,7 +12,7 @@ import {
 } from './rules-setup'
 
 /**
- * The Activity screen (KWIK-1726 T9). One delivery goes through the real
+ * The Messages screen (KWIK-1726 T9). One delivery goes through the real
  * local queues to the spec's receiver; the rest, one for each status and
  * reason, are written straight into D1, as stage 9 cannot make all of them.
  */
@@ -194,19 +194,26 @@ type DeliveryJson = {
 }
 
 function dataRows(page: Page): Locator {
-  return page.locator('table tbody tr[aria-expanded]')
+  return page.locator('table tbody tr')
 }
 
 function rowOf(page: Page, user: string): Locator {
   return dataRows(page).filter({ hasText: user })
 }
 
-/** The sentence line under a data row. */
+/** A row's status label and, under it, the sentence for why. */
+function statusOf(row: Locator): Locator {
+  return row.locator('td:nth-child(4) > span')
+}
 function sentenceOf(row: Locator): Locator {
-  return row.locator('xpath=following-sibling::tr[1]')
+  return row.locator('td:nth-child(4) > p')
 }
 
-/** The value next to a label in an opened row. */
+async function closeDrawer(page: Page) {
+  await page.getByRole('button', { name: 'Close' }).click()
+}
+
+/** The value next to a label in the drawer. */
 function detail(page: Page, label: string): Locator {
   return page
     .locator('dl dt', { hasText: new RegExp(`^${label}$`) })
@@ -220,7 +227,7 @@ async function filter(page: Page, status: string, rule: string) {
   await page.getByRole('button', { name: 'Filter' }).click()
 }
 
-test('T9: Activity lists deliveries newest first with a sentence for each status and reason, filters them, and opens a row', async ({
+test('T9: Messages lists deliveries newest first with a sentence for each status and reason, filters them, and opens a row', async ({
   page,
 }) => {
   test.setTimeout(90_000)
@@ -239,8 +246,8 @@ test('T9: Activity lists deliveries newest first with a sentence for each status
   })
 
   // An empty product says what will appear.
-  await page.getByRole('link', { name: 'Activity', exact: true }).click()
-  await expect(page).toHaveURL(new RegExp(`/products/${productId}/activity$`))
+  await page.getByRole('link', { name: 'Messages', exact: true }).click()
+  await expect(page).toHaveURL(new RegExp(`/products/${productId}/messages$`))
   await expect(
     page.getByRole('heading', { name: 'No messages yet' }),
   ).toBeVisible()
@@ -307,14 +314,14 @@ test('T9: Activity lists deliveries newest first with a sentence for each status
   // Newest first: the real one, then the seeds from the last written.
   const expectedOrder = ['u_real', ...seeds.map((s) => s.user).reverse()]
   await expect(dataRows(page)).toHaveCount(expectedOrder.length)
-  await expect(dataRows(page).locator('td:nth-child(3)')).toHaveText(
+  await expect(dataRows(page).locator('td:nth-child(1)')).toHaveText(
     expectedOrder,
   )
 
   // A status label and the sentence for every status and reason.
   for (const seed of seeds) {
     const row = rowOf(page, seed.user)
-    await expect(row.locator('td:nth-child(5)')).toHaveText(seed.label)
+    await expect(statusOf(row)).toHaveText(seed.label)
     await expect(row.locator('td:nth-child(2)')).toHaveText(
       seed.rule === 'welcome' ? 'Welcome' : 'Cart',
     )
@@ -328,7 +335,7 @@ test('T9: Activity lists deliveries newest first with a sentence for each status
   await filter(page, 'Failed', 'All rules')
   await expect(page).toHaveURL(/[?&]status=failed(&|$)/)
   const failed = seeds.filter((s) => s.status === 'failed').map((s) => s.user)
-  await expect(dataRows(page).locator('td:nth-child(3)')).toHaveText(
+  await expect(dataRows(page).locator('td:nth-child(1)')).toHaveText(
     failed.reverse(),
   )
 
@@ -336,7 +343,7 @@ test('T9: Activity lists deliveries newest first with a sentence for each status
   await filter(page, 'All statuses', 'Cart')
   await expect(page).toHaveURL(new RegExp(`[?&]rule_id=${cart.id}(&|$)`))
   const cartUsers = seeds.filter((s) => s.rule === 'cart').map((s) => s.user)
-  await expect(dataRows(page).locator('td:nth-child(3)')).toHaveText(
+  await expect(dataRows(page).locator('td:nth-child(1)')).toHaveText(
     cartUsers.reverse(),
   )
 
@@ -345,7 +352,7 @@ test('T9: Activity lists deliveries newest first with a sentence for each status
   const both = seeds
     .filter((s) => s.rule === 'welcome' && s.status === 'skipped')
     .map((s) => s.user)
-  await expect(dataRows(page).locator('td:nth-child(3)')).toHaveText(
+  await expect(dataRows(page).locator('td:nth-child(1)')).toHaveText(
     both.reverse(),
   )
   await page.getByRole('button', { name: 'Clear' }).click()
@@ -359,6 +366,7 @@ test('T9: Activity lists deliveries newest first with a sentence for each status
   await expect(detail(page, 'Error')).toHaveText('receiver says 400')
   await expect(detail(page, 'Attempts')).toHaveText('3')
   await expect(detail(page, 'Event')).toHaveText(eventId)
+  await closeDrawer(page)
 
   // An opened sent row: the provider's id.
   await rowOf(page, 'u_s04').locator('td:nth-child(1)').click()
@@ -367,6 +375,7 @@ test('T9: Activity lists deliveries newest first with a sentence for each status
   await expect(detail(page, "Provider's id")).toHaveText('pm_seed_4')
   await expect(detail(page, 'Error')).toHaveText('None')
   await expect(detail(page, 'Attempts')).toHaveText('1')
+  await closeDrawer(page)
 
   // The real one: its rendered message, and the link to its event.
   await rowOf(page, 'u_real').locator('td:nth-child(1)').click()

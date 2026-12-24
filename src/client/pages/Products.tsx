@@ -6,10 +6,13 @@ import {
   Button,
   EmptyState,
   ErrorLine,
+  ErrorState,
   errorFor,
   Field,
   formatDate,
   formValue,
+  PageHeader,
+  SkeletonRows,
 } from '../ui'
 
 export const productsKey = ['products'] as const
@@ -22,13 +25,13 @@ function CreateProductForm({ onCancel }: { onCancel: () => void }) {
       unwrap(api.products.$post({ json: { name } })),
     onSuccess: async ({ product }) => {
       await queryClient.invalidateQueries({ queryKey: productsKey })
-      navigate(`/products/${product.id}/setup`)
+      navigate(`/products/${product.id}/home`)
     },
   })
   return (
     <form
       noValidate
-      className="space-y-4 rounded-lg border border-[#ddd4c5] bg-white/60 p-6 text-left"
+      className="max-w-xl space-y-4 rounded-lg border border-line bg-card p-6"
       onSubmit={(event) => {
         event.preventDefault()
         create.mutate(formValue(event.currentTarget, 'name'))
@@ -58,64 +61,59 @@ export function ProductsPage() {
     queryKey: productsKey,
     queryFn: () => unwrap(api.products.$get()),
   })
+  const products = list.data?.products ?? []
 
   return (
-    <main className="mx-auto max-w-[1440px] px-6 py-8 lg:px-10">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h1 className="font-serif text-4xl font-normal">Products</h1>
-          <p className="mt-1 text-sm text-[#6d6458]">
-            Each product has its own write keys, events, channels, rules, and
-            delivery log.
-          </p>
-        </div>
-        {list.data && list.data.products.length > 0 && !creating ? (
-          <Button onClick={() => setCreating(true)}>Create product</Button>
-        ) : null}
-      </div>
-      <div className="mt-8">
-        {list.isError ? <ErrorLine message={list.error.message} /> : null}
-        {creating ? (
-          <div className="max-w-xl">
-            <CreateProductForm onCancel={() => setCreating(false)} />
-          </div>
-        ) : list.data && list.data.products.length === 0 ? (
-          <EmptyState
-            title="No products yet"
-            action={
-              <Button onClick={() => setCreating(true)}>Create product</Button>
-            }
-          >
-            A product is one app or site of yours. Its write keys, events,
-            channels and rules belong to it.
-          </EmptyState>
-        ) : null}
-        {list.data && list.data.products.length > 0 ? (
-          <ul className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-            {list.data.products.map((product) => (
-              <li key={product.id}>
-                <Link
-                  to={`/products/${product.id}/setup`}
-                  className="flex h-full flex-col justify-between rounded-xl border border-[#ddd4c5] bg-white/70 p-5 transition-colors hover:border-[#1c1915] hover:bg-white"
-                >
-                  <div>
-                    <p className="font-serif text-xl font-normal text-[#1c1915]">
-                      {product.name}
-                    </p>
-                    <p className="mt-1 truncate font-mono text-xs text-[#6d6458]">
-                      {product.id}
-                    </p>
-                  </div>
-                  <div className="mt-5 flex items-center justify-between text-xs text-[#6d6458]">
-                    <span>Created {formatDate(product.created_at)}</span>
-                    <span className="font-medium text-[#1c1915]">Open →</span>
-                  </div>
-                </Link>
-              </li>
-            ))}
-          </ul>
-        ) : null}
-      </div>
+    <main className="mx-auto max-w-content space-y-6 px-4 py-6 sm:px-6">
+      <PageHeader
+        title="Products"
+        actions={
+          products.length > 0 && !creating ? (
+            <Button onClick={() => setCreating(true)}>Create product</Button>
+          ) : null
+        }
+      >
+        Each product has its own events, channels, rules, messages and write
+        keys.
+      </PageHeader>
+      {creating ? (
+        <CreateProductForm onCancel={() => setCreating(false)} />
+      ) : null}
+      {list.isPending ? <SkeletonRows /> : null}
+      {list.isError ? (
+        <ErrorState
+          message={list.error.message}
+          onRetry={() => list.refetch()}
+        />
+      ) : null}
+      {list.data && products.length === 0 && !creating ? (
+        <EmptyState
+          title="No products yet"
+          action={
+            <Button onClick={() => setCreating(true)}>Create product</Button>
+          }
+        >
+          A product is one app or site of yours. Its write keys, events,
+          channels and rules belong to it.
+        </EmptyState>
+      ) : null}
+      {products.length > 0 ? (
+        <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {products.map((product) => (
+            <li key={product.id}>
+              <Link
+                to={`/products/${product.id}/home`}
+                className="block h-full rounded-lg border border-line bg-card p-4 hover:border-accent"
+              >
+                <p className="text-base font-semibold">{product.name}</p>
+                <p className="mt-1 text-xs text-muted">
+                  Created {formatDate(product.created_at)}
+                </p>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      ) : null}
     </main>
   )
 }

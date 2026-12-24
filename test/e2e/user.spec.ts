@@ -29,7 +29,7 @@ test('R7: clicking a user id opens that user with traits and events', async ({
   await expect(eventRows(page)).toHaveCount(3)
   await page.getByRole('link', { name: 'u_42' }).first().click()
 
-  await expect(page).toHaveURL(`/products/${productId}/users/u_42`)
+  await expect(page).toHaveURL(`/products/${productId}/people/u_42`)
   await expect(page.getByRole('heading', { name: 'u_42' })).toBeVisible()
   await expect(page.getByText('"email": "asha@example.com"')).toBeVisible()
   await expect(page.getByText('"first_name": "Asha"')).toBeVisible()
@@ -42,7 +42,7 @@ test('R7: an unknown user id shows the empty state, not an error', async ({
 }) => {
   await logIn(page)
   const productId = await createProduct(page, 'Shop')
-  await page.goto(`/products/${productId}/users/nobody_here`)
+  await page.goto(`/products/${productId}/people/nobody_here`)
   await expect(
     page.getByRole('heading', { name: 'No such user yet' }),
   ).toBeVisible()

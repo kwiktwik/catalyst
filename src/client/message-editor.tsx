@@ -1,6 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
 import { type ReactNode, useState } from 'react'
-import { Link } from 'react-router'
 import {
   filledPart,
   inputField,
@@ -17,8 +16,18 @@ import type {
   TemplateListProblem,
 } from '../worker/channels/types'
 import { api, unwrap } from './api'
-import { FieldInputs, inputLook, readFields } from './fields'
-import { Button, ErrorLine } from './ui'
+import { FieldInputs, readFields } from './fields'
+import {
+  Button,
+  ButtonLink,
+  buttonLook,
+  ErrorLine,
+  inputLook,
+  labelLook,
+  linkLook,
+  type MenuItem,
+  StatusBadge,
+} from './ui'
 
 /**
  * The message of a rule or a test: the kind's plain fields, or for a kind that
@@ -107,24 +116,14 @@ export function messageProblem(
   )
 }
 
-const tones = {
-  good: 'bg-[#dcebdc] text-[#2f6b3a]',
-  waiting: 'bg-[#f3e8c8] text-[#7a5a12]',
-  bad: 'bg-[#f6dcd5] text-[#a8321f]',
-}
+const tones = { good: 'good', waiting: 'warn', bad: 'bad' } as const
 
 export function TemplateStatus({
   status,
 }: {
   status: ChannelTemplate['status']
 }) {
-  return (
-    <span
-      className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-medium ${tones[status.tone]}`}
-    >
-      {status.label}
-    </span>
-  )
+  return <StatusBadge tone={tones[status.tone]}>{status.label}</StatusBadge>
 }
 
 /** What is wrong, what to do next, and the button that does it. */
@@ -145,11 +144,9 @@ export function Nudge({
   return (
     <div
       role={tone === 'problem' ? 'alert' : 'status'}
-      className={`space-y-2 rounded-md px-4 py-3 text-sm text-[#3f3830] ${tone === 'problem' ? 'bg-[#f6dcd5]/60' : 'bg-[#f3e8c8]'}`}
+      className={`space-y-2 rounded-md px-4 py-3 text-sm text-ink ${tone === 'problem' ? 'bg-bad-soft' : 'bg-warn-soft'}`}
     >
-      <p
-        className={`font-medium ${tone === 'problem' ? 'text-[#a8321f]' : ''}`}
-      >
+      <p className={`font-medium ${tone === 'problem' ? 'text-bad' : ''}`}>
         {title}
       </p>
       {next && next.length > 1 ? (
@@ -162,9 +159,7 @@ export function Nudge({
         next?.map((step) => <p key={step}>{step}</p>)
       )}
       {detail ? (
-        <p className="text-xs break-words text-[#6d6458]">
-          The provider said: {detail}
-        </p>
+        <p className="text-xs text-muted">The provider said: {detail}</p>
       ) : null}
       {children ? (
         <div className="flex flex-wrap items-center gap-3 pt-1">{children}</div>
@@ -173,12 +168,21 @@ export function Nudge({
   )
 }
 
-export const nudgeLink =
-  'rounded-md bg-[#1c1915] px-4 py-2 text-sm font-medium text-[#f3efe6] hover:bg-[#3f3830]'
-
-/** Opens the channel's form (`Channels.tsx` reads `edit`). */
+/** The channel's form. */
 export function editChannelPath(productId: string, channelId: string): string {
-  return `/products/${productId}/channels?edit=${encodeURIComponent(channelId)}`
+  return `/products/${productId}/channels/${encodeURIComponent(channelId)}/edit`
+}
+
+/** Stands in for Copy for agent while a channel's kind is unknown, so no prompt is built without it. */
+export function missingKindItem(loading: boolean): MenuItem {
+  return {
+    label: 'Copy for agent',
+    note: loading
+      ? 'Loading channel kinds…'
+      : "This channel's kind did not load. Reload the page.",
+    disabled: true,
+    onSelect: () => {},
+  }
 }
 
 /** The template list's problem. Opens the channel in a new tab, so a half-written rule stays. */
@@ -207,13 +211,12 @@ export function TemplateNudge({
       detail={problem.detail}
     >
       {problem.action === 'edit_channel' ? (
-        <Link
+        <ButtonLink
           to={editChannelPath(productId, channelId)}
-          target={sameTab ? undefined : '_blank'}
-          className={nudgeLink}
+          newTab={!sameTab}
         >
           Edit the channel
-        </Link>
+        </ButtonLink>
       ) : null}
       <Button variant="quiet" disabled={loading} onClick={onRetry}>
         {loading ? 'Checking…' : 'Try again'}
@@ -247,7 +250,7 @@ export function NoTemplatesNudge({ list }: { list: Templates }) {
           href={list.manage_url}
           target="_blank"
           rel="noreferrer"
-          className={nudgeLink}
+          className={buttonLook('quiet')}
         >
           {none ? 'Create a template' : 'Open templates at the provider'}
         </a>
@@ -259,8 +262,8 @@ export function NoTemplatesNudge({ list }: { list: Templates }) {
 const partLooks = {
   header: 'font-medium',
   body: '',
-  footer: 'text-xs text-[#6d6458]',
-  button: 'border-t border-[#ddd4c5] pt-2 text-center text-[#2b5c8a]',
+  footer: 'text-xs text-muted',
+  button: 'border-t border-line pt-2 text-center text-accent',
 }
 
 /** The message as the person will see it. */
@@ -272,12 +275,12 @@ export function TemplatePreview({
   textFor?: (input: TemplateInput) => string
 }) {
   return (
-    <div className="max-w-sm space-y-2 rounded-lg border border-[#ddd4c5] bg-white px-4 py-3 text-sm">
+    <div className="max-w-sm space-y-2 rounded-lg border border-line bg-card px-4 py-3 text-sm">
       {template.parts.map((part, index) => (
         <p
           // biome-ignore lint/suspicious/noArrayIndexKey: a template's parts keep their order
           key={index}
-          className={`break-words whitespace-pre-wrap ${partLooks[part.role]}`}
+          className={`whitespace-pre-wrap ${partLooks[part.role]}`}
         >
           {filledPart(template, index, textFor ?? (() => ''))}
         </p>
@@ -303,10 +306,10 @@ function InputRow({
     .join(' ')
   return (
     <div>
-      <label htmlFor={id} className="block text-sm font-medium text-[#3f3830]">
+      <label htmlFor={id} className={labelLook}>
         {input.label}
         {input.required ? null : (
-          <span className="font-normal text-[#6d6458]"> (optional)</span>
+          <span className="font-normal text-muted"> (optional)</span>
         )}
       </label>
       <input
@@ -317,9 +320,7 @@ function InputRow({
         aria-invalid={error ? true : undefined}
         className={inputLook}
       />
-      {help ? (
-        <p className="mt-1 text-xs break-words text-[#6d6458]">{help}</p>
-      ) : null}
+      {help ? <p className="mt-1 text-xs text-muted">{help}</p> : null}
       <ErrorLine message={error} />
     </div>
   )
@@ -356,10 +357,7 @@ function Picker({
   return (
     <>
       <div>
-        <label
-          htmlFor="field-template"
-          className="block text-sm font-medium text-[#3f3830]"
-        >
+        <label htmlFor="field-template" className={labelLook}>
           Template
         </label>
         <select
@@ -394,21 +392,21 @@ function Picker({
           ) : null}
         </select>
         {!template && typeof named === 'string' && named ? (
-          <p className="mt-1 text-sm text-[#a8321f]">
+          <p className="mt-1 text-sm text-bad">
             "{named}" is not on this channel's account in this language. Choose
             another template, or create it at the provider and refresh.
           </p>
         ) : null}
         {template?.problem && !error ? (
-          <p className="mt-1 text-sm text-[#a8321f]">{template.problem}</p>
+          <p className="mt-1 text-sm text-bad">{template.problem}</p>
         ) : null}
         <ErrorLine message={error} />
-        <div className="mt-2 flex flex-wrap items-center gap-4 text-sm text-[#6d6458]">
+        <div className="mt-2 flex flex-wrap items-center gap-4 text-sm text-muted">
           <button
             type="button"
             disabled={loading}
             onClick={onRefresh}
-            className="underline underline-offset-2 disabled:opacity-50"
+            className={`${linkLook} disabled:opacity-50`}
           >
             {loading ? 'Refreshing…' : 'Refresh the list'}
           </button>
@@ -417,7 +415,7 @@ function Picker({
               href={list.manage_url}
               target="_blank"
               rel="noreferrer"
-              className="underline underline-offset-2"
+              className={linkLook}
             >
               Create or edit templates at the provider
             </a>
@@ -474,7 +472,7 @@ export function MessageEditor({
   )
   if (!hasTemplates) return plain
   if (list.isPending) {
-    return <p className="text-sm text-[#6d6458]">Loading templates…</p>
+    return <p className="text-sm text-muted">Loading templates…</p>
   }
   if (list.data && !list.data.problem && !byHand) {
     return (
@@ -489,7 +487,7 @@ export function MessageEditor({
           onChange={onChange}
         />
         {list.data.truncated ? (
-          <div className="space-y-2 text-sm text-[#6d6458]">
+          <div className="space-y-2 text-sm text-muted">
             <p>
               This account has more templates than Catalyst lists. If yours is
               not here, type its name.
@@ -529,7 +527,7 @@ export function MessageEditor({
         </Nudge>
       ) : null}
       {byHand ? null : (
-        <p className="text-sm text-[#6d6458]">
+        <p className="text-sm text-muted">
           Until then you can type an approved template's name yourself. Catalyst
           cannot check it before it sends.
         </p>

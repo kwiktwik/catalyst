@@ -31,7 +31,7 @@ export async function isSuppressed(
   return row !== undefined
 }
 
-/** Repeating it keeps the first row, so the User page shows when the person first unsubscribed and how. */
+/** Repeating it keeps the first row, so the person's page shows when the person first unsubscribed and how. */
 export async function suppress(
   env: Bindings,
   recipient: Recipient,

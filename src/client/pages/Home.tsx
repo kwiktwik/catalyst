@@ -2,15 +2,24 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link } from 'react-router'
 import { limits } from '../../worker/limits'
-import { buildSetupPrompt, buildTrackCurl } from '../agent-prompt'
+import {
+  buildSetupPrompt,
+  buildTrackCurl,
+  nextAgentKeyName,
+} from '../agent-prompt'
 import { api, unwrap } from '../api'
 import {
   Button,
+  ButtonLink,
+  CodeBlock,
   CopyButton,
+  cardLook,
   copyToClipboard,
   ErrorLine,
   errorFor,
-  nextAgentKeyName,
+  linkLook,
+  PageHeader,
+  StatusBadge,
 } from '../ui'
 import { productKey, useProductId } from './Product'
 
@@ -28,28 +37,29 @@ function StatusRow({
   action: string
 }) {
   return (
-    <li className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
+    <li className="flex items-center justify-between gap-4 px-4 py-3">
       <div className="flex min-w-0 items-center gap-3">
         <span
           aria-hidden="true"
-          className={`inline-block h-2.5 w-2.5 shrink-0 rounded-full ${done ? 'bg-[#2f6b3a]' : 'bg-[#cfc6b8]'}`}
+          className={`h-2.5 w-2.5 shrink-0 rounded-full ${done ? 'bg-good' : 'bg-line-strong'}`}
         />
         <div className="min-w-0">
-          <p className="font-medium">{label}</p>
-          <p className="text-sm text-[#6d6458]">{detail}</p>
+          <p className="font-medium">
+            {label}
+            <span className="sr-only">{done ? ' (done)' : ' (to do)'}</span>
+          </p>
+          <p className="text-muted">{detail}</p>
         </div>
       </div>
-      <Link
-        to={to}
-        className="shrink-0 text-sm font-medium underline decoration-[#cfc6b8] underline-offset-2 hover:decoration-[#1c1915]"
-      >
+      <Link to={to} className={`shrink-0 ${linkLook}`}>
         {action}
       </Link>
     </li>
   )
 }
 
-export function SetupPage() {
+/** Today's setup screen; the checklist and the daily view replace it. */
+export function HomePage() {
   const productId = useProductId()
   const queryClient = useQueryClient()
   const [freshKey, setFreshKey] = useState<string | null>(null)
@@ -146,54 +156,53 @@ export function SetupPage() {
 
   return (
     <section className="space-y-6">
-      <div>
-        <h2 className="font-serif text-2xl">Set up with your agent</h2>
-        <p className="mt-1 max-w-3xl text-sm text-[#3f3830]">
-          Copy one prompt into your coding agent. It includes your host, product
-          id, write key, and what your channels and rules expect — so your agent
-          can wire everything up for you.
-        </p>
-      </div>
+      <PageHeader title="Home">
+        Copy one prompt into your coding agent. It includes your host, product
+        id, write key, and what your channels and rules expect, so your agent
+        can wire everything up for you.
+      </PageHeader>
 
-      <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_24rem] xl:items-start">
-        <div className="space-y-5 rounded-xl border border-[#1c1915] bg-white p-6">
-          {freshKey ? (
-            <>
-              <div className="flex flex-wrap items-start justify-between gap-4">
-                <div>
-                  <h3 className="font-medium">
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_22rem] xl:items-start">
+        <section className={`${cardLook} min-w-0 space-y-4 p-4 sm:p-6`}>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0">
+              <h2 className="text-base font-semibold">
+                Set up with your agent
+              </h2>
+              <p className="mt-1 text-muted">
+                {freshKey ? (
+                  <>
                     {autoCopied
                       ? 'Prompt copied with your new write key'
                       : 'Your setup prompt is ready'}
-                  </h3>
-                  <p className="mt-1 text-sm text-[#3f3830]">
-                    Key{' '}
+                    . Key{' '}
                     <code className="font-mono">ck_…{freshKey.slice(-4)}</code>{' '}
-                    is embedded in the prompt below. It is shown only once —
-                    after you leave or reload, only the last 4 characters
-                    remain.
-                  </p>
-                </div>
-                <span className="shrink-0 rounded-full bg-[#dcebdc] px-2.5 py-0.5 text-xs font-medium text-[#2f6b3a]">
-                  Key embedded
-                </span>
-              </div>
-              <pre className="max-h-[34rem] overflow-auto whitespace-pre-wrap rounded-md bg-[#1c1915] px-4 py-3 font-mono text-xs leading-relaxed text-[#f3efe6]">
-                {prompt}
-              </pre>
-              <div className="flex flex-wrap gap-3">
+                    is in the prompt below. It is shown only once: after you
+                    leave or reload, only the last 4 characters remain.
+                  </>
+                ) : atKeyLimit ? (
+                  `This product already has ${limits.activeWriteKeysPerProduct} active keys. Revoke one under Settings → Write keys to create another here, or copy the prompt below.`
+                ) : (
+                  'Creates a write key and puts it straight inside the prompt, with no separate key setup.'
+                )}
+              </p>
+            </div>
+            {freshKey ? (
+              <StatusBadge tone="good">Key embedded</StatusBadge>
+            ) : null}
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {freshKey ? (
+              <>
                 <CopyButton text={prompt} label="Copy prompt" />
                 <CopyButton
                   text={freshKey}
                   label="Copy key only"
                   variant="quiet"
                 />
-                <Link
-                  to={`/products/${productId}/events`}
-                  className="rounded-md border border-[#cfc6b8] px-4 py-2 text-sm font-medium hover:bg-[#e8e1d4]"
-                >
+                <ButtonLink to={`/products/${productId}/events`}>
                   Open Events
-                </Link>
+                </ButtonLink>
                 <Button
                   variant="quiet"
                   onClick={() => {
@@ -203,58 +212,40 @@ export function SetupPage() {
                 >
                   Done
                 </Button>
-              </div>
-            </>
-          ) : (
-            <>
-              <div className="flex flex-wrap items-center justify-between gap-4">
-                <div className="min-w-0 flex-1">
-                  <h3 className="font-medium">
-                    Ready to paste into your agent
-                  </h3>
-                  <p className="mt-1 text-sm text-[#3f3830]">
-                    {atKeyLimit
-                      ? `This product already has ${limits.activeWriteKeysPerProduct} active keys. Revoke one on Keys to mint a new key here, or copy the prompt below.`
-                      : 'Creates a write key and puts it straight inside the prompt — no separate key setup needed.'}
-                  </p>
-                </div>
-                <div className="flex shrink-0 flex-wrap gap-3">
-                  <Button
-                    disabled={atKeyLimit || createAndCopy.isPending}
-                    onClick={() => createAndCopy.mutate()}
-                  >
-                    {createAndCopy.isPending
-                      ? 'Creating…'
-                      : 'Create key & copy prompt'}
-                  </Button>
-                  <CopyButton
-                    text={prompt}
-                    label="Copy prompt"
-                    variant="quiet"
-                  />
-                </div>
-              </div>
-              <ErrorLine message={errorFor(createAndCopy.error, null)} />
-              <pre className="max-h-[34rem] overflow-auto whitespace-pre-wrap rounded-md bg-[#1c1915] px-4 py-3 font-mono text-xs leading-relaxed text-[#f3efe6]">
-                {prompt}
-              </pre>
-            </>
-          )}
-        </div>
+              </>
+            ) : (
+              <>
+                <Button
+                  disabled={atKeyLimit || createAndCopy.isPending}
+                  onClick={() => createAndCopy.mutate()}
+                >
+                  {createAndCopy.isPending
+                    ? 'Creating…'
+                    : 'Create key & copy prompt'}
+                </Button>
+                <CopyButton text={prompt} label="Copy prompt" variant="quiet" />
+              </>
+            )}
+          </div>
+          <ErrorLine message={errorFor(createAndCopy.error, null)} />
+          <CodeBlock label="Prompt for your agent" tall>
+            {prompt}
+          </CodeBlock>
+        </section>
 
-        <div className="space-y-6 xl:sticky xl:top-20">
-          <div>
-            <h3 className="font-medium">Product status</h3>
-            <ul className="mt-3 divide-y divide-[#ddd4c5] rounded-xl border border-[#ddd4c5] bg-white/70">
+        <div className="min-w-0 space-y-6">
+          <section>
+            <h2 className="text-base font-semibold">Product status</h2>
+            <ul className={`${cardLook} mt-3 divide-y divide-line`}>
               <StatusRow
                 label="Write key"
                 detail={
                   activeKeys.length > 0
                     ? `${activeKeys.length} active (${activeKeys.length} of ${limits.activeWriteKeysPerProduct})`
-                    : 'No active key yet — click Create key & copy prompt'
+                    : 'No active key yet'
                 }
                 done={activeKeys.length > 0}
-                to={`/products/${productId}/keys`}
+                to={`/products/${productId}/settings/keys`}
                 action="Manage keys"
               />
               <StatusRow
@@ -291,22 +282,22 @@ export function SetupPage() {
                 action="Open Rules"
               />
             </ul>
-          </div>
+          </section>
 
-          <div className="space-y-3 rounded-xl border border-[#ddd4c5] bg-white/70 p-5">
+          <section className={`${cardLook} space-y-3 p-4`}>
             <div>
-              <h3 className="text-sm font-medium text-[#1c1915]">
+              <h2 className="text-base font-semibold">
                 Or send a test event yourself
-              </h3>
-              <p className="mt-1 text-xs text-[#6d6458]">
-                Run this from any shell to verify ingest in seconds.
+              </h2>
+              <p className="mt-1 text-muted">
+                Run this from any shell to check that events arrive.
               </p>
             </div>
-            <pre className="overflow-x-auto rounded-md bg-[#1c1915] px-3 py-3 font-mono text-xs leading-relaxed text-[#f3efe6]">
+            <CodeBlock label="Command to send an event">
               {curlCommand}
-            </pre>
+            </CodeBlock>
             <CopyButton text={curlCommand} label="Copy call" variant="quiet" />
-          </div>
+          </section>
         </div>
       </div>
     </section>

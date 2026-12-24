@@ -21,7 +21,7 @@ import { cappedJson, renderMessage } from './message'
  * it is due.
  */
 
-/** The skip reasons this stage writes. The Activity screen has a sentence for each (docs/RULES.md). */
+/** The skip reasons this stage writes. The Messages screen has a sentence for each (docs/RULES.md). */
 export type SkipReason =
   | 'rule_off'
   | 'channel_removed'

@@ -5,7 +5,7 @@ test('R4: the new key is embedded in the agent prompt once; after a reload only 
 }) => {
   await logIn(page)
   const productId = await createProduct(page, 'Shop')
-  await page.goto(`/products/${productId}/keys`)
+  await page.goto(`/products/${productId}/settings/keys`)
   await expect(
     page.getByRole('heading', { name: 'No write keys yet' }),
   ).toBeVisible()

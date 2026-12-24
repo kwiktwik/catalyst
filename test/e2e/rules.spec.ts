@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test'
-import { expect, test } from './helpers'
+import { chooseMore, expect, test } from './helpers'
 import { waitForStored } from './ingest'
 import {
   api,
@@ -91,16 +91,19 @@ test('T1: the empty Rules screen says what a rule is; a rule is created, edited,
   })
 
   // Off and on.
-  await edited.getByRole('button', { name: 'Turn off' }).click()
+  await chooseMore(page, 'Welcome pro', 'Turn off')
   await expect(edited.getByText('Off', { exact: true })).toBeVisible()
   expect((await listRules(page, productId))[0]?.enabled).toBe(false)
-  await edited.getByRole('button', { name: 'Turn on' }).click()
+  await chooseMore(page, 'Welcome pro', 'Turn on')
   await expect(edited.getByText('On', { exact: true })).toBeVisible()
   expect((await listRules(page, productId))[0]?.enabled).toBe(true)
 
   // Delete.
-  page.once('dialog', (dialog) => dialog.accept())
-  await edited.getByRole('button', { name: 'Delete' }).click()
+  await chooseMore(page, 'Welcome pro', 'Delete')
+  await page
+    .getByRole('alertdialog')
+    .getByRole('button', { name: 'Delete' })
+    .click()
   await expect(
     page.getByRole('heading', { name: 'No rules yet' }),
   ).toBeVisible()

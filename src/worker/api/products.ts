@@ -109,16 +109,16 @@ export const productRoutes = new Hono<AppEnv>()
       .where(and(eq(products.id, c.var.productId), isNull(products.deletedAt)))
     return c.json({ ok: true as const })
   })
-  /** What the Settings screen shows besides the name. The retention and the prune are the whole deployment's. */
+  /**
+   * What the Settings screen shows besides the name. The prune's counts cover
+   * every product of the deployment, so only its time leaves the Worker.
+   */
   .get('/:id/settings', ownProduct, async (c) => {
     const { eventDays, deliveryDays } = retention(c.env)
     const last = await readLastPrune(c.env)
     return c.json({
       retention: { event_days: eventDays, delivery_days: deliveryDays },
-      last_prune: last && {
-        ran_at: isoTime(last.ranAt),
-        removed: last.removed,
-      },
+      last_prune: last && { ran_at: isoTime(last.ranAt) },
     })
   })
   .get('/:id/keys', ownProduct, async (c) => {

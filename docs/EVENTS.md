@@ -4,15 +4,15 @@ A customer's server sends an event with one HTTP call. Catalyst puts it on the `
 
 ## Where the code is
 
-| Part                                                           | File                                                                                     |
-| -------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| Tables `events`, `event_names`, `profiles`                     | `src/worker/db/schema.ts`, `migrations/0003_events_profiles.sql`                         |
-| `POST /v1/track`, `POST /v1/identify`, `INGEST_LIMITER`, 32 KB | `src/worker/ingest/index.ts`                                                             |
-| The queue message and the `occurred_at` rule                   | `src/worker/pipeline/event-message.ts`                                                   |
-| Trait merge (one SQL statement)                                | `src/worker/pipeline/profiles.ts`                                                        |
-| The events consumer (store, then match rules: docs/RULES.md)   | `src/worker/pipeline/process-event.ts`, called from `src/worker/queue.ts`                |
-| `GET /api/products/:id/events`, `event-names`, `users/:userId` | `src/worker/api/events.ts`                                                               |
-| Screens                                                        | `src/client/pages/Events.tsx`, `src/client/pages/User.tsx`, `src/client/pages/Setup.tsx` |
+| Part                                                           | File                                                                      |
+| -------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| Tables `events`, `event_names`, `profiles`                     | `src/worker/db/schema.ts`, `migrations/0003_events_profiles.sql`          |
+| `POST /v1/track`, `POST /v1/identify`, `INGEST_LIMITER`, 32 KB | `src/worker/ingest/index.ts`                                              |
+| The queue message and the `occurred_at` rule                   | `src/worker/pipeline/event-message.ts`                                    |
+| Trait merge (one SQL statement)                                | `src/worker/pipeline/profiles.ts`                                         |
+| The events consumer (store, then match rules: docs/RULES.md)   | `src/worker/pipeline/process-event.ts`, called from `src/worker/queue.ts` |
+| `GET /api/products/:id/events`, `event-names`, `users/:userId` | `src/worker/api/events.ts`                                                |
+| Screens                                                        | `src/client/pages/`: `Events.tsx`, `Person.tsx`, `Home.tsx`               |
 
 ## `POST /v1/track`
 
@@ -38,7 +38,7 @@ In order:
 
 ## `POST /v1/identify`
 
-`{ "user_id": "u_42", "traits": { "email": "asha@example.com", "plan": null } }` answers `200 { "ok": true, "user_id" }` after the profile is written. It does not use the queue, so a `track` sent after it finds the address, and the User page shows it at once.
+`{ "user_id": "u_42", "traits": { "email": "asha@example.com", "plan": null } }` answers `200 { "ok": true, "user_id" }` after the profile is written. It does not use the queue, so a `track` sent after it finds the address, and the person's page shows it at once.
 
 ## `POST /v1/unsubscribe` and `POST /v1/resubscribe`
 
@@ -76,11 +76,13 @@ All need the session and a product of the session's account (`404` otherwise).
 
 ## Screens
 
-**Setup** (default product screen): one-click **Create key & copy prompt** creates a write key and embeds it once inside a complete agent setup prompt (host, product id, key, `/v1/ping`, `/v1/track`, `/v1/identify`, required traits from connected channels, and events/properties/traits from active rules). It also shows live setup status for keys, events, channels, and rules, plus a collapsible manual `curl`.
+How every screen is built: docs/SCREENS.md.
 
-**Events** (product menu): received time, event name and user id; a row opens to show `event_id`, both times and the properties. Filter by event name and user id (kept in the URL), **Older** loads the next 50, **Refresh** loads the newest. With no events it offers the same one-click **Create key & copy prompt** flow and ready `curl` for this host.
+**Home** (default product screen): one-click **Create key & copy prompt** creates a write key and embeds it once inside a complete agent setup prompt (host, product id, key, `/v1/ping`, `/v1/track`, `/v1/identify`, required traits from connected channels, and events/properties/traits from active rules). It also shows live setup status for keys, events, channels, and rules, plus a collapsible manual `curl`.
 
-**User**: reached by clicking a user id. Traits, a switch per medium that shows whether, when and how the person unsubscribed, then that user's latest 50 events, and **Delete this user**. An unknown user id says so instead of an error.
+**Events** (product menu): received time, event name and user id; a row opens a drawer with `event_id`, both times and the properties. Filter by event name and user id (kept in the URL), **Older** loads the next 50, **Refresh** loads the newest. With no events it offers the same one-click **Create key & copy prompt** flow and ready `curl` for this host.
+
+**A person** (`/people/<user id>`): reached by clicking a user id. Traits, a switch per medium (on means this person gets messages there; off says when and how they unsubscribed), then that user's latest 50 events, and **Delete this user**. An unknown user id says so instead of an error.
 
 ## When it breaks
 

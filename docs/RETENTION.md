@@ -11,7 +11,7 @@ Catalyst keeps its own database bounded, and a customer can remove one user or a
 | Delete a user                                      | `src/worker/user-data.ts`, called from `ingest/index.ts` (`/v1`) and `api/events.ts` |
 | Delete a product, `GET /api/products/:id/settings` | `src/worker/api/products.ts`                                                         |
 | Indexes for both                                   | `migrations/0008_deletion.sql`                                                       |
-| Screens                                            | `src/client/pages/Settings.tsx`, `src/client/pages/User.tsx`                         |
+| Screens                                            | `src/client/pages/Settings.tsx`, `src/client/pages/Person.tsx`                       |
 
 ## The nightly prune: `prune(env, now, limits)`
 
@@ -24,7 +24,7 @@ The cron `0 3 * * *` (03:00 UTC) removes, in this order:
 
 It deletes 1000 rows at a time and at most 100,000 rows per table a run. What is left goes the next night. Profiles, event names and unsubscribes of a live product are never pruned.
 
-At the end it writes `prune_last_run_at` and `prune_last_counts` (JSON, rows per table) to `meta`, and logs `cron_prune`. `/health` `prune_age_seconds` is the age of the last finished run, `null` before the first.
+At the end it writes `prune_last_run_at` and `prune_last_counts` (JSON, rows per table) to `meta`, and logs `cron_prune`. `/health` `prune_age_seconds` is the age of the last finished run, `null` before the first. The counts are for the whole deployment, so no account sees them: `GET /api/products/:id/settings` answers only when the last run finished (`last_prune.ran_at`).
 
 A new table with a `product_id` must be added to `productTables` in `prune.ts`, or a deleted product keeps its rows there and is never removed.
 
@@ -43,7 +43,7 @@ URL-encode the id. It removes the user's profile, events and deliveries in this 
 
 `suppressions` rows stay: a person who unsubscribed is still not messaged if you send them again.
 
-The User page's **Delete this user** does the same through `DELETE /api/products/:id/users/:userId`. An event accepted a moment before the call may still be on the queue; when it is stored, the user exists again with that event only.
+**Delete this user** on a person's page does the same through `DELETE /api/products/:id/users/:userId`. An event accepted a moment before the call may still be on the queue; when it is stored, the user exists again with that event only.
 
 ## Delete a product
 

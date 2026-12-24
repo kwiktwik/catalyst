@@ -1,0 +1,389 @@
+/// <reference lib="dom" />
+import AxeBuilder from '@axe-core/playwright'
+import type { Page } from '@playwright/test'
+import { accountId, phoneNumberId } from '../fixtures/whatsapp-templates'
+import { createProduct, expect, logIn, test } from './helpers'
+import { sendEvents, waitForStored } from './ingest'
+import {
+  api,
+  createRule,
+  type LocalReceiver,
+  startLocalReceiver,
+  writeKey,
+} from './rules-setup'
+
+/**
+ * KWIK-2167: every screen at a laptop's and a phone's width. On each one an
+ * accessibility check finds nothing serious, the page does not scroll
+ * sideways, and every link, button and input is inside the screen.
+ */
+
+let receiver: LocalReceiver
+
+test.beforeAll(async () => {
+  receiver = await startLocalReceiver()
+})
+
+test.afterAll(async () => {
+  await receiver.close()
+})
+
+const sizes = [
+  { name: 'laptop', width: 1280, height: 800 },
+  { name: 'phone', width: 390, height: 844 },
+]
+
+/** Names and ids as long as a customer may make them. */
+const longName = `Reminder for ${'a_very_long_name_without_a_break_'.repeat(2)}`
+const longUser = `user_${'0123456789abcdef'.repeat(4)}`
+
+async function check(page: Page, screen: string, size: string) {
+  await expect(page.locator('.animate-pulse')).toHaveCount(0)
+  await page.screenshot({
+    path: `test-results/screens/${size}-${screen.replaceAll(' ', '-')}.png`,
+    // A full-page picture resizes the page, which closes an open menu.
+    fullPage: (await page.getByRole('menu').count()) === 0,
+  })
+  const found = await page.evaluate(() => {
+    const root = document.documentElement
+    const modal = document.querySelector('dialog[open]')
+    const wide = [root, ...(modal ? [modal] : [])]
+      .filter((element) => element.scrollWidth > element.clientWidth)
+      .map((element) => `${element.tagName} scrolls sideways`)
+    if (wide.length > 0) {
+      const last = [...document.querySelectorAll('body *')]
+        .filter((el) => el.getBoundingClientRect().right > root.clientWidth + 1)
+        .at(-1)
+      wide.push(`because of: ${last?.outerHTML.slice(0, 300)}`)
+    }
+    const outside = [
+      ...(modal ?? document).querySelectorAll(
+        'a, button, input, select, textarea',
+      ),
+    ]
+      .filter((element) => element.checkVisibility())
+      .filter((element) => {
+        const box = element.getBoundingClientRect()
+        return box.left < 0 || box.right > root.clientWidth + 0.5
+      })
+      .map((element) => `outside the screen: ${element.outerHTML}`)
+    return [...wide, ...outside]
+  })
+  expect(found, screen).toEqual([])
+
+  const { violations } = await new AxeBuilder({ page }).analyze()
+  expect(
+    violations
+      .filter(({ impact }) => impact === 'serious' || impact === 'critical')
+      .map(({ id, nodes }) => `${id}: ${nodes.map((n) => n.html).join('\n')}`),
+    screen,
+  ).toEqual([])
+}
+
+async function connect(page: Page, productId: string, body: unknown) {
+  const made = await api<{ channel: { id: string } }>(
+    page,
+    'POST',
+    `/api/products/${productId}/channels`,
+    body,
+  )
+  expect(made.status).toBe(201)
+  return made.body.channel.id
+}
+
+/** A product with channels, rules, events and messages. */
+async function fullProduct(page: Page) {
+  const productId = await createProduct(page, `Shop ${longName}`)
+  const hook = await connect(page, productId, {
+    kind: 'webhook',
+    name: 'Orders hook',
+    config: { url: receiver.url, secret: 'whsec_e2e_0123456789abcdef' },
+  })
+  const whatsApp = await connect(page, productId, {
+    kind: 'whatsapp_cloud',
+    name: 'Shop WhatsApp',
+    config: {
+      phone_number_id: phoneNumberId,
+      access_token: 'EAAGtest',
+      business_account_id: accountId,
+    },
+  })
+  await createRule(page, productId, {
+    name: longName,
+    event_name: 'signed_up',
+    channel_id: hook,
+    message: { text: 'Hi {{ user.traits.first_name }}' },
+  })
+  await createRule(page, productId, {
+    name: 'Cart reminder',
+    event_name: 'cart_abandoned',
+    channel_id: hook,
+    wait_seconds: 3600,
+    unless_event: 'order_paid',
+    message: { text: 'Your cart' },
+  })
+  const key = await writeKey(page, productId)
+  await sendEvents(page.request, key, [
+    {
+      event: 'signed_up',
+      user_id: longUser,
+      event_id: `signed_up:${longUser}`,
+      traits: { email: `${longUser}@example.com` },
+      properties: { note: 'x'.repeat(200) },
+    },
+    { event: 'cart_abandoned', user_id: 'u_2' },
+  ])
+  await waitForStored(page.request, productId, 2)
+  await expect
+    .poll(
+      async () => {
+        const listed = await api<{ deliveries: Array<{ status: string }> }>(
+          page,
+          'GET',
+          `/api/products/${productId}/deliveries`,
+        )
+        return listed.body.deliveries.map((d) => d.status).sort()
+      },
+      { timeout: 30_000 },
+    )
+    .toEqual(['scheduled', 'skipped'])
+  return { productId, whatsApp }
+}
+
+for (const { name: size, width, height } of sizes) {
+  test.describe(size, () => {
+    test.use({ viewport: { width, height }, actionTimeout: 10_000 })
+    test.setTimeout(90_000)
+
+    test('screens with nothing in them yet', async ({ page }) => {
+      await page.goto('/login')
+      await expect(page.getByLabel('Email')).toBeVisible()
+      await check(page, 'login', size)
+
+      await logIn(page)
+      await expect(
+        page.getByRole('heading', { name: 'No products yet' }),
+      ).toBeVisible()
+      await check(page, 'products empty', size)
+
+      const productId = await createProduct(page, 'Shop')
+      for (const [path, heading] of [
+        ['home', 'Set up with your agent'],
+        ['rules', 'No rules yet'],
+        ['messages', 'No messages yet'],
+        ['events', 'No events yet'],
+        ['channels', 'No channels yet'],
+        ['settings/keys', 'No write keys yet'],
+        ['people/nobody', 'No such user yet'],
+      ] as const) {
+        await page.goto(`/products/${productId}/${path}`)
+        await expect(page.getByRole('heading', { name: heading })).toBeVisible()
+        await check(page, `${path.replace('/', ' ')} empty`, size)
+      }
+    })
+
+    test('screens with something in them', async ({ page }) => {
+      await logIn(page)
+      const { productId, whatsApp } = await fullProduct(page)
+      const open = async (path: string) => {
+        await page.goto(`/products/${productId}/${path}`)
+        await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+      }
+      const close = () => page.getByRole('button', { name: 'Close' }).click()
+      const more = (of: string) =>
+        page.getByRole('button', { name: `More for ${of}` }).click()
+
+      await page.goto('/products')
+      await expect(page.getByRole('link', { name: /^Shop/ })).toBeVisible()
+      await check(page, 'products', size)
+
+      await open('home')
+      await page
+        .getByRole('button', { name: 'Create key & copy prompt' })
+        .click()
+      await expect(page.getByText('Key embedded')).toBeVisible()
+      await check(page, 'home', size)
+      await page.getByRole('button', { name: /switch product$/ }).click()
+      await expect(
+        page.getByRole('menuitem', { name: 'All products' }),
+      ).toBeVisible()
+      await check(page, 'product switcher', size)
+
+      await open('rules')
+      await expect(page.getByText('Waiting for')).toHaveCount(0)
+      await check(page, 'rules', size)
+      await more('Cart reminder')
+      await check(page, 'rules menu', size)
+      await page.getByRole('menuitem', { name: 'Delete' }).click()
+      await expect(page.getByRole('alertdialog')).toBeVisible()
+      await check(page, 'rules delete', size)
+      await page.getByRole('button', { name: 'Cancel' }).click()
+      await page.getByRole('button', { name: 'Edit' }).first().click()
+      await page.getByRole('button', { name: 'Add condition' }).click()
+      await expect(page.getByText('Rendered with the latest')).toBeVisible()
+      await check(page, 'rules editor', size)
+
+      await open('messages')
+      await expect(page.locator('tbody tr')).toHaveCount(2)
+      await check(page, 'messages', size)
+      await page.getByRole('button', { name: longUser }).click()
+      await check(page, 'messages drawer', size)
+      await open('messages?status=failed')
+      await expect(
+        page.getByRole('button', { name: 'Clear filters' }),
+      ).toBeVisible()
+      await check(page, 'messages filtered to nothing', size)
+
+      await open('events')
+      await expect(page.locator('tbody tr')).toHaveCount(2)
+      await check(page, 'events', size)
+      await page.getByRole('button', { name: 'signed_up' }).click()
+      await check(page, 'events drawer', size)
+
+      await open(`people/${longUser}`)
+      await expect(page.locator('tbody tr')).toHaveCount(1)
+      await check(page, 'person', size)
+      // The headings of its narrow table used to print over each other.
+      const heads = await page.locator('thead th').evaluateAll((cells) =>
+        cells
+          .filter((cell) => cell.checkVisibility())
+          .map((cell) => {
+            const text = document.createRange()
+            text.selectNodeContents(cell)
+            const box = cell.getBoundingClientRect()
+            return {
+              left: box.left,
+              right: Math.min(box.right, text.getBoundingClientRect().right),
+            }
+          }),
+      )
+      expect(heads.length).toBeGreaterThan(1)
+      for (const [index, head] of heads.slice(1).entries()) {
+        expect(head.left).toBeGreaterThanOrEqual(heads[index]?.right ?? 0)
+      }
+
+      await open('channels')
+      await expect(page.getByText('Shop WhatsApp').first()).toBeVisible()
+      await check(page, 'channels', size)
+      await page.getByRole('button', { name: 'Send test' }).first().click()
+      await check(page, 'channels send test', size)
+      await close()
+      await more('Shop WhatsApp')
+      await page.getByRole('menuitem', { name: 'Templates' }).click()
+      await expect(page.getByText('order_shipped')).toBeVisible()
+      await check(page, 'channels templates', size)
+      await close()
+      await more('Shop WhatsApp')
+      await page.getByRole('menuitem', { name: 'Delivery updates' }).click()
+      await expect(
+        page.getByText('Verify token', { exact: true }),
+      ).toBeVisible()
+      await check(page, 'channels delivery updates', size)
+      await open('channels/new')
+      await expect(page.getByRole('link', { name: /^Webhook/ })).toBeVisible()
+      await check(page, 'channels new', size)
+      await open('channels/new/whatsapp_cloud')
+      await check(page, 'channels connect', size)
+      await open(`channels/${whatsApp}/edit`)
+      await check(page, 'channels edit', size)
+
+      await open('settings')
+      await expect(page.getByText('90 days')).toBeVisible()
+      await check(page, 'settings', size)
+      await open('settings/keys')
+      await expect(page.locator('tbody tr')).toHaveCount(2)
+      await check(page, 'keys', size)
+      await page
+        .getByRole('button', { name: 'Create key', exact: true })
+        .click()
+      await check(page, 'keys create', size)
+      await page.getByLabel('Key name').fill('Server two')
+      await page
+        .getByRole('button', { name: 'Create key', exact: true })
+        .click()
+      await expect(page.getByText('It will not be shown again')).toBeVisible()
+      await check(page, 'keys new key', size)
+    })
+
+    test('every old address goes to the new one and keeps its query', async ({
+      page,
+    }) => {
+      await logIn(page)
+      const productId = await createProduct(page, 'Shop')
+      const base = `/products/${productId}`
+      for (const [from, to] of [
+        ['', '/home'],
+        ['/setup?a=1', '/home?a=1'],
+        [
+          '/activity?status=failed&rule_id=r',
+          '/messages?status=failed&rule_id=r',
+        ],
+        ['/keys?a=1', '/settings/keys?a=1'],
+        ['/users/a%20b%3Fc%25?a=1', '/people/a%20b%3Fc%25?a=1'],
+      ] as const) {
+        await page.goto(`${base}${from}`)
+        await expect(page).toHaveURL(`${base}${to}`)
+        await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+      }
+      await page.goto(`${base}/users/a%20b%3Fc%25`)
+      await expect(page.getByRole('heading', { level: 1 })).toHaveText('a b?c%')
+    })
+
+    test('a drawer, a menu and a question work by keyboard, with a visible focus ring', async ({
+      page,
+    }) => {
+      await logIn(page)
+      const { productId } = await fullProduct(page)
+      const tabTo = async (name: string) => {
+        const target = page.getByRole('button', { name })
+        await expect(target).toBeVisible()
+        for (let i = 0; i < 40; i++) {
+          await page.keyboard.press('Tab')
+          if (await target.evaluate((el) => el === document.activeElement)) {
+            expect(
+              await target.evaluate((el) => {
+                const { outlineStyle, outlineWidth } = getComputedStyle(el)
+                return `${outlineStyle} ${outlineWidth}`
+              }),
+            ).toBe('solid 2px')
+            return target
+          }
+        }
+        throw new Error(`Tab never reached "${name}"`)
+      }
+
+      await page.goto(`/products/${productId}/messages`)
+      const row = await tabTo('u_2')
+      await page.keyboard.press('Enter')
+      const drawer = page.getByRole('dialog')
+      await expect(drawer).toContainText('Scheduled for')
+      await page.keyboard.press('Escape')
+      await expect(drawer).toHaveCount(0)
+      await expect(row).toBeFocused()
+
+      await page.goto(`/products/${productId}/rules`)
+      const more = await tabTo('More for Cart reminder')
+      await page.keyboard.press('Enter')
+      const items = page.getByRole('menuitem')
+      await expect(items.first()).toBeFocused()
+      await page.keyboard.press('Escape')
+      await expect(more).toBeFocused()
+      await expect(items).toHaveCount(0)
+      await page.keyboard.press('Enter')
+      await expect(items.first()).toBeFocused()
+      await page.keyboard.press('ArrowUp')
+      await expect(page.getByRole('menuitem', { name: 'Delete' })).toBeFocused()
+      await page.keyboard.press('Enter')
+      const question = page.getByRole('alertdialog')
+      await expect(
+        question.getByRole('button', { name: 'Cancel' }),
+      ).toBeFocused()
+      await page.keyboard.press('Escape')
+      await expect(question).toHaveCount(0)
+      await expect(more).toBeFocused()
+      await expect(
+        page.getByRole('heading', { name: 'Cart reminder' }),
+      ).toBeVisible()
+    })
+  })
+}

@@ -4,18 +4,18 @@ A person logs in through a login provider, creates products, and creates write k
 
 ## Where the code is
 
-| Part                                                                  | File                                                                                         |
-| --------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| Tables `accounts`, `identities`, `sessions`, `products`, `write_keys` | `src/worker/db/schema.ts`, `migrations/`                                                     |
-| `/api/auth` routes and `AUTH_LIMITER`                                 | `src/worker/auth/routes.ts`                                                                  |
-| Login providers                                                       | `src/worker/auth/providers/`                                                                 |
-| Session cookie and the session check                                  | `src/worker/auth/session.ts`                                                                 |
-| Write-key check of `/v1` and its cache                                | `src/worker/auth/write-keys.ts`                                                              |
-| `/api/products` and the key routes                                    | `src/worker/api/products.ts`, the ownership check `src/worker/api/own-product.ts`            |
-| Origin check, which routes need a session                             | `src/worker/app.ts`                                                                          |
-| `GET /v1/ping` (and `track`, `identify`: `docs/EVENTS.md`)            | `src/worker/ingest/index.ts`                                                                 |
-| Every number (30 days, 60 s, 5 keys)                                  | `src/worker/limits.ts`                                                                       |
-| Screens                                                               | `src/client/pages/` (`Login`, `Products`, `Product`, `Setup`, `Keys`), `src/client/auth.tsx` |
+| Part                                                                  | File                                                                                        |
+| --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| Tables `accounts`, `identities`, `sessions`, `products`, `write_keys` | `src/worker/db/schema.ts`, `migrations/`                                                    |
+| `/api/auth` routes and `AUTH_LIMITER`                                 | `src/worker/auth/routes.ts`                                                                 |
+| Login providers                                                       | `src/worker/auth/providers/`                                                                |
+| Session cookie and the session check                                  | `src/worker/auth/session.ts`                                                                |
+| Write-key check of `/v1` and its cache                                | `src/worker/auth/write-keys.ts`                                                             |
+| `/api/products` and the key routes                                    | `src/worker/api/products.ts`, the ownership check `src/worker/api/own-product.ts`           |
+| Origin check, which routes need a session                             | `src/worker/app.ts`                                                                         |
+| `GET /v1/ping` (and `track`, `identify`: `docs/EVENTS.md`)            | `src/worker/ingest/index.ts`                                                                |
+| Every number (30 days, 60 s, 5 keys)                                  | `src/worker/limits.ts`                                                                      |
+| Screens                                                               | `src/client/pages/` (`Login`, `Products`, `Product`, `Home`, `Keys`), `src/client/auth.tsx` |
 
 ## Login providers
 
@@ -63,13 +63,13 @@ Set the var `ALLOW_SIGNUP` in `wrangler.jsonc` to `"false"` (any value but `"tru
 
 ## Products
 
-`GET /api/products`, `POST /api/products` (`name`), `GET /api/products/:id`, `PATCH /api/products/:id` (rename). A product belongs to the account that created it. Every `/api/products/:id/…` route first checks that the product belongs to the session's account and has no `deleted_at`; anything else answers `404 not_found`, so another account cannot tell the product exists. `DELETE /api/products/:id` sets `deleted_at`, and `GET /api/products/:id/settings` is what the Settings screen shows: docs/RETENTION.md.
+`GET /api/products`, `POST /api/products` (`name`), `GET /api/products/:id`, `PATCH /api/products/:id` (rename). A product belongs to the account that created it. Every `/api/products/:id/…` route first checks that the product belongs to the session's account and has no `deleted_at`; anything else answers `404 not_found`, so another account cannot tell the product exists. `DELETE /api/products/:id` sets `deleted_at`, and `GET /api/products/:id/settings` is what the Settings screen shows: docs/RETENTION.md. The menu, the addresses and the shared parts of the screens: docs/SCREENS.md.
 
 ## Write keys
 
 `GET /api/products/:id/keys`, `POST /api/products/:id/keys` (`name`), `DELETE /api/products/:id/keys/:keyId` (revoke).
 
-- A key is `ck_` plus 32 random bytes in base64url (`ck_` and 43 characters). Only the create call returns it, in `secret`. D1 keeps its SHA-256 (`key_hash`) and its last 4 characters; the Setup, Keys and empty Events screens can create a key and embed it once straight into a copy-ready agent prompt (`src/client/agent-prompt.ts`) that lives only in screen state. The Keys screen also supports naming a key manually.
+- A key is `ck_` plus 32 random bytes in base64url (`ck_` and 43 characters). Only the create call returns it, in `secret`. D1 keeps its SHA-256 (`key_hash`) and its last 4 characters; the Home, Settings → Write keys and empty Events screens can create a key and embed it once straight into a copy-ready agent prompt (`src/client/agent-prompt.ts`) that lives only in screen state. The Write keys screen also supports naming a key manually.
 - A product has at most 5 active keys. The sixth create answers `409 key_limit`. The insert counts the active keys in the same statement, so two creates at once cannot both pass.
 - Revoke sets `revoked_at`. The row stays and is listed as revoked.
 

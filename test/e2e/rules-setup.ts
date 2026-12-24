@@ -5,7 +5,7 @@ import type { Page } from '@playwright/test'
 import { createProduct, expect, logIn } from './helpers'
 
 /**
- * Shared by `rules.spec.ts` and `activity.spec.ts`. Both run on the dev
+ * Shared by `rules.spec.ts` and `messages.spec.ts`. Both run on the dev
  * server of `channels-worker.ts` (port 5175), whose Worker routes
  * `https://r-<port>.catalyst.test/...` to a receiver the spec starts here.
  */

@@ -1,9 +1,9 @@
 import type { APIRequestContext, Page } from '@playwright/test'
 import { expect } from './helpers'
 
-/** Creates a write key on the Keys screen and returns it, as a person copies it. */
+/** Creates a write key under Settings → Write keys and returns it, as a person copies it. */
 export async function createWriteKey(page: Page, productId: string) {
-  await page.goto(`/products/${productId}/keys`)
+  await page.goto(`/products/${productId}/settings/keys`)
   await page.getByRole('button', { name: 'Create key', exact: true }).click()
   await page.getByLabel('Key name').fill('Server')
   await page.getByRole('button', { name: 'Create key', exact: true }).click()
@@ -67,7 +67,7 @@ export async function waitForStored(
     .toBe(count)
 }
 
-/** The data rows of the events table (an opened row adds a detail row). */
+/** The rows of the events table. */
 export function eventRows(page: Page) {
-  return page.locator('table tbody tr[aria-expanded]')
+  return page.locator('table tbody tr')
 }

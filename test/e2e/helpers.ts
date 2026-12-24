@@ -59,13 +59,23 @@ export async function logIn(page: Page, email = newEmail()): Promise<string> {
   return email
 }
 
+/** Opens the `⋯` menu of a row or card and chooses one of its actions. */
+export async function chooseMore(
+  page: Page,
+  of: string,
+  action: string,
+): Promise<void> {
+  await page.getByRole('button', { name: `More for ${of}` }).click()
+  await page.getByRole('menuitem', { name: action }).click()
+}
+
 /** Creates a product from the Products screen and returns its id from the URL. */
 export async function createProduct(page: Page, name: string): Promise<string> {
   await page.goto('/products')
   await page.getByRole('button', { name: 'Create product' }).click()
   await page.getByLabel('Product name').fill(name)
   await page.getByRole('button', { name: 'Create product' }).click()
-  await expect(page).toHaveURL(/\/products\/prod_[^/]+\/setup$/)
+  await expect(page).toHaveURL(/\/products\/prod_[^/]+\/home$/)
   const match = /\/products\/(prod_[^/]+)\//.exec(page.url())
   if (!match?.[1]) throw new Error(`No product id in ${page.url()}`)
   return match[1]

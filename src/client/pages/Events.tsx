@@ -4,20 +4,40 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
-import { Fragment, useState } from 'react'
+import { useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { limits } from '../../worker/limits'
-import { buildSetupPrompt, buildTrackCurl } from '../agent-prompt'
+import {
+  buildSetupPrompt,
+  buildTrackCurl,
+  nextAgentKeyName,
+} from '../agent-prompt'
 import { api, unwrap } from '../api'
 import {
   Button,
+  ButtonLink,
+  CodeBlock,
+  type Column,
   CopyButton,
   copyToClipboard,
+  Detail,
+  Details,
+  Drawer,
   EmptyState,
   ErrorLine,
+  ErrorState,
   errorFor,
+  formatTime,
   formValue,
-  nextAgentKeyName,
+  inputLook,
+  labelLook,
+  linkLook,
+  NoMatches,
+  PageHeader,
+  SkeletonRows,
+  StatusBadge,
+  Table,
+  ValueBlock,
 } from '../ui'
 import { productKey, useProductId } from './Product'
 
@@ -30,110 +50,86 @@ export type EventItem = {
   properties: Record<string, unknown>
 }
 
-export function formatTime(iso: string): string {
-  return new Date(iso).toLocaleString(undefined, {
-    day: 'numeric',
-    month: 'short',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  })
-}
-
-export function userPath(productId: string, userId: string): string {
-  return `/products/${productId}/users/${encodeURIComponent(userId)}`
+export function personPath(productId: string, userId: string): string {
+  return `/products/${productId}/people/${encodeURIComponent(userId)}`
 }
 
 export function JsonBlock({ value }: { value: unknown }) {
-  return (
-    <pre className="overflow-x-auto rounded-md border border-[#ddd4c5] bg-white px-3 py-2 font-mono text-xs leading-relaxed">
-      {JSON.stringify(value, null, 2)}
-    </pre>
-  )
+  return <ValueBlock>{JSON.stringify(value, null, 2)}</ValueBlock>
 }
 
-function EventDetail({ event }: { event: EventItem }) {
-  return (
-    <dl className="grid grid-cols-[8rem_1fr] gap-x-4 gap-y-2 text-sm">
-      <dt className="text-[#6d6458]">event_id</dt>
-      <dd className="font-mono break-all">{event.event_id}</dd>
-      <dt className="text-[#6d6458]">Occurred at</dt>
-      <dd className="font-mono">{event.occurred_at}</dd>
-      <dt className="text-[#6d6458]">Received at</dt>
-      <dd className="font-mono">{event.received_at}</dd>
-      <dt className="text-[#6d6458]">Properties</dt>
-      <dd className="min-w-0">
-        <JsonBlock value={event.properties} />
-      </dd>
-    </dl>
-  )
-}
-
-/** Time, event name, properties preview and user id; a row opens to show the rest. */
+/** Event name, user id, properties preview and time; a row opens a drawer with the rest. */
 export function EventsTable({
   productId,
   events,
+  onePerson,
 }: {
   productId: string
   events: EventItem[]
+  /** Every event is the same person's, on that person's page. */
+  onePerson?: boolean
 }) {
-  const [open, setOpen] = useState<string | null>(null)
+  const [openId, setOpenId] = useState<string | null>(null)
+  const open = events.find((event) => event.event_id === openId)
+  const personLink = (event: EventItem) => (
+    <Link
+      to={personPath(productId, event.user_id)}
+      className={`${linkLook} font-mono [overflow-wrap:anywhere]`}
+    >
+      {event.user_id}
+    </Link>
+  )
+  const columns: Column<EventItem>[] = [
+    {
+      label: 'Event',
+      cell: (event) => <span className="font-mono">{event.name}</span>,
+    },
+    ...(onePerson ? [] : [{ label: 'User id', cell: personLink }]),
+    {
+      label: 'Properties',
+      wideOnly: true,
+      cell: (event) => (
+        <p className="truncate font-mono text-xs text-muted">
+          {Object.keys(event.properties).length > 0
+            ? JSON.stringify(event.properties)
+            : 'None'}
+        </p>
+      ),
+    },
+    {
+      label: 'Received',
+      width: 'w-28 md:w-44',
+      cell: (event) => formatTime(event.received_at),
+    },
+  ]
   return (
-    <div className="overflow-x-auto rounded-xl border border-[#ddd4c5] bg-white/70">
-      <table className="w-full table-fixed border-collapse text-left text-sm">
-        <thead className="border-b border-[#ddd4c5] text-[#6d6458]">
-          <tr>
-            <th className="w-48 px-4 py-2.5 font-medium">Received</th>
-            <th className="w-56 px-4 py-2.5 font-medium">Event</th>
-            <th className="hidden px-4 py-2.5 font-medium xl:table-cell">
-              Properties
-            </th>
-            <th className="w-48 px-4 py-2.5 font-medium">User id</th>
-          </tr>
-        </thead>
-        <tbody>
-          {events.map((event) => {
-            const isOpen = open === event.event_id
-            const propsCount = Object.keys(event.properties).length
-            return (
-              <Fragment key={event.event_id}>
-                <tr
-                  aria-expanded={isOpen}
-                  onClick={() => setOpen(isOpen ? null : event.event_id)}
-                  className="cursor-pointer border-t border-[#ddd4c5] hover:bg-[#e8e1d4]"
-                >
-                  <td className="px-4 py-2.5 whitespace-nowrap">
-                    {formatTime(event.received_at)}
-                  </td>
-                  <td className="truncate px-4 py-2.5 font-mono">
-                    {event.name}
-                  </td>
-                  <td className="hidden truncate px-4 py-2.5 font-mono text-xs text-[#6d6458] xl:table-cell">
-                    {propsCount > 0 ? JSON.stringify(event.properties) : '—'}
-                  </td>
-                  <td className="truncate px-4 py-2.5 font-mono">
-                    <Link
-                      to={userPath(productId, event.user_id)}
-                      onClick={(click) => click.stopPropagation()}
-                      className="underline decoration-[#cfc6b8] underline-offset-2 hover:decoration-[#1c1915]"
-                    >
-                      {event.user_id}
-                    </Link>
-                  </td>
-                </tr>
-                {isOpen ? (
-                  <tr className="bg-white">
-                    <td colSpan={4} className="px-4 py-4">
-                      <EventDetail event={event} />
-                    </td>
-                  </tr>
-                ) : null}
-              </Fragment>
-            )
-          })}
-        </tbody>
-      </table>
-    </div>
+    <>
+      <Table
+        label="Events"
+        columns={columns}
+        rows={events}
+        rowKey={(event) => event.event_id}
+        onOpen={(event) => setOpenId(event.event_id)}
+      />
+      {open ? (
+        <Drawer
+          title={<span className="font-mono">{open.name}</span>}
+          onClose={() => setOpenId(null)}
+        >
+          <Details>
+            <Detail label="User id">{personLink(open)}</Detail>
+            <Detail label="event_id">
+              <span className="font-mono">{open.event_id}</span>
+            </Detail>
+            <Detail label="Occurred at">{open.occurred_at}</Detail>
+            <Detail label="Received at">{open.received_at}</Detail>
+            <Detail label="Properties">
+              <JsonBlock value={open.properties} />
+            </Detail>
+          </Details>
+        </Drawer>
+      ) : null}
+    </>
   )
 }
 
@@ -212,21 +208,21 @@ function FirstEvent({ productId }: { productId: string }) {
     <EmptyState
       title="No events yet"
       action={
-        <div className="grid gap-6 text-left xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)] xl:items-start">
-          <div>
+        <div className="grid grid-cols-1 gap-6 text-left xl:grid-cols-2">
+          <div className="min-w-0 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-sm font-medium">For your agent</p>
+              <h3 className="font-semibold">For your agent</h3>
               {freshKey ? (
-                <span className="rounded-full bg-[#dcebdc] px-2.5 py-0.5 text-xs font-medium text-[#2f6b3a]">
+                <StatusBadge tone="good">
                   {autoCopied ? 'Key embedded & copied' : 'Key embedded'}
-                </span>
+                </StatusBadge>
               ) : null}
             </div>
-            <pre className="mt-2 max-h-96 overflow-auto whitespace-pre-wrap rounded-md bg-[#1c1915] px-4 py-3 font-mono text-xs leading-relaxed text-[#f3efe6]">
+            <CodeBlock label="Prompt for your agent" tall>
               {guide}
-            </pre>
+            </CodeBlock>
             <ErrorLine message={errorFor(createAndCopy.error, null)} />
-            <div className="mt-4 flex flex-wrap gap-3">
+            <div className="flex flex-wrap gap-2">
               {freshKey ? (
                 <CopyButton text={guide} label="Copy prompt" />
               ) : (
@@ -246,29 +242,22 @@ function FirstEvent({ productId }: { productId: string }) {
                   />
                 </>
               )}
-              <Link
-                to={`/products/${productId}/keys`}
-                className="rounded-md border border-[#cfc6b8] px-4 py-2 text-sm font-medium hover:bg-[#e8e1d4]"
-              >
+              <ButtonLink to={`/products/${productId}/settings/keys`}>
                 Manage keys
-              </Link>
+              </ButtonLink>
             </div>
           </div>
-          <div>
-            <p className="text-sm font-medium">Or send one yourself</p>
-            <pre className="mt-2 overflow-x-auto rounded-md bg-[#1c1915] px-4 py-3 font-mono text-xs leading-relaxed text-[#f3efe6]">
-              {command}
-            </pre>
-            <p className="mt-3 text-sm text-[#3f3830]">
+          <div className="min-w-0 space-y-3">
+            <h3 className="font-semibold">Or send one yourself</h3>
+            <CodeBlock label="Command to send an event">{command}</CodeBlock>
+            <p className="text-muted">
               Build <code className="font-mono">event_id</code> from the fact
               itself, like{' '}
               <code className="font-mono">order_paid:&lt;order id&gt;</code>:
               the same <code className="font-mono">event_id</code> sent twice
               counts once, so a retry is safe.
             </p>
-            <div className="mt-4">
-              <CopyButton text={command} label="Copy call" variant="quiet" />
-            </div>
+            <CopyButton text={command} label="Copy call" variant="quiet" />
           </div>
         </div>
       }
@@ -305,13 +294,9 @@ function Filters({ productId }: { productId: string }) {
         setParams(next)
       }}
     >
-      <label className="text-sm">
-        <span className="block font-medium text-[#3f3830]">Event</span>
-        <select
-          name="name"
-          defaultValue={name}
-          className="mt-1 rounded-md border border-[#cfc6b8] bg-white px-3 py-2"
-        >
+      <label className="w-full sm:w-52">
+        <span className={labelLook}>Event</span>
+        <select name="name" defaultValue={name} className={inputLook}>
           <option value="">All events</option>
           {name && !names.data?.event_names.some((n) => n.name === name) ? (
             <option value={name}>{name}</option>
@@ -323,15 +308,17 @@ function Filters({ productId }: { productId: string }) {
           ))}
         </select>
       </label>
-      <label className="text-sm">
-        <span className="block font-medium text-[#3f3830]">User id</span>
+      <label className="w-full sm:w-52">
+        <span className={labelLook}>User id</span>
         <input
           name="user_id"
           defaultValue={userId}
-          className="mt-1 rounded-md border border-[#cfc6b8] bg-white px-3 py-2 font-mono"
+          className={`${inputLook} font-mono`}
         />
       </label>
-      <Button type="submit">Filter</Button>
+      <Button type="submit" variant="quiet">
+        Filter
+      </Button>
       {name || userId ? (
         <Button
           variant="quiet"
@@ -347,10 +334,10 @@ function Filters({ productId }: { productId: string }) {
 export function EventsPage() {
   const productId = useProductId()
   const queryClient = useQueryClient()
-  const [params] = useSearchParams()
+  const [params, setParams] = useSearchParams()
   const name = params.get('name') ?? ''
   const userId = params.get('user_id') ?? ''
-  // Set by the Activity screen's link to the event behind a message.
+  // Set by the Messages screen's link to the event behind a message.
   const eventId = params.get('event_id') ?? ''
   const filtered = name !== '' || userId !== '' || eventId !== ''
   const list = useInfiniteQuery({
@@ -375,56 +362,64 @@ export function EventsPage() {
   const empty = list.data != null && events.length === 0
 
   return (
-    <section>
-      <div className="flex items-center justify-between">
-        <h2 className="font-serif text-2xl">Events</h2>
-        <Button
-          variant="quiet"
-          disabled={list.isFetching}
-          onClick={() => {
-            void list.refetch()
-            void queryClient.invalidateQueries({
-              queryKey: ['event-names', productId],
-            })
-          }}
-        >
-          {list.isFetching && !list.isFetchingNextPage
-            ? 'Refreshing…'
-            : 'Refresh'}
-        </Button>
-      </div>
-      <div className="mt-6 space-y-6">
-        {eventId ? (
-          <p className="text-sm text-[#3f3830]">
-            Showing event <span className="font-mono">{eventId}</span>.{' '}
-            <Link
-              to={`/products/${productId}/events`}
-              className="underline underline-offset-2"
-            >
-              Show all events
-            </Link>
-          </p>
-        ) : !empty || filtered ? (
-          <Filters productId={productId} />
-        ) : null}
-        {list.isError ? <ErrorLine message={list.error.message} /> : null}
-        {empty && !filtered ? <FirstEvent productId={productId} /> : null}
-        {empty && filtered ? (
-          <p className="text-[#3f3830]">No events match these filters.</p>
-        ) : null}
-        {events.length > 0 ? (
-          <EventsTable productId={productId} events={events} />
-        ) : null}
-        {list.hasNextPage ? (
+    <section className="space-y-6">
+      <PageHeader
+        title="Events"
+        actions={
           <Button
             variant="quiet"
-            disabled={list.isFetchingNextPage}
-            onClick={() => list.fetchNextPage()}
+            disabled={list.isFetching}
+            onClick={() => {
+              void list.refetch()
+              void queryClient.invalidateQueries({
+                queryKey: ['event-names', productId],
+              })
+            }}
           >
-            {list.isFetchingNextPage ? 'Loading…' : 'Older'}
+            {list.isFetching && !list.isFetchingNextPage
+              ? 'Refreshing…'
+              : 'Refresh'}
           </Button>
-        ) : null}
-      </div>
+        }
+      >
+        What your app told Catalyst, newest first.
+      </PageHeader>
+      {eventId ? (
+        <p>
+          Showing event{' '}
+          <span className="font-mono [overflow-wrap:anywhere]">{eventId}</span>.{' '}
+          <Link to={`/products/${productId}/events`} className={linkLook}>
+            Show all events
+          </Link>
+        </p>
+      ) : filtered || events.length > 0 ? (
+        <Filters productId={productId} />
+      ) : null}
+      {list.isPending ? <SkeletonRows rows={5} /> : null}
+      {list.isError ? (
+        <ErrorState
+          message={list.error.message}
+          onRetry={() => list.refetch()}
+        />
+      ) : null}
+      {empty && !filtered ? <FirstEvent productId={productId} /> : null}
+      {empty && filtered ? (
+        <NoMatches onClear={() => setParams(new URLSearchParams())}>
+          No events match these filters.
+        </NoMatches>
+      ) : null}
+      {events.length > 0 ? (
+        <EventsTable productId={productId} events={events} />
+      ) : null}
+      {list.hasNextPage ? (
+        <Button
+          variant="quiet"
+          disabled={list.isFetchingNextPage}
+          onClick={() => list.fetchNextPage()}
+        >
+          {list.isFetchingNextPage ? 'Loading…' : 'Older'}
+        </Button>
+      ) : null}
     </section>
   )
 }

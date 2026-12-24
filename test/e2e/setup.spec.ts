@@ -1,6 +1,6 @@
 import { createProduct, expect, logIn, test } from './helpers'
 
-test('Setup: one click creates a write key, embeds it in the agent prompt, and hides it after reload', async ({
+test('Home: one click creates a write key, embeds it in the agent prompt, and hides it after reload', async ({
   page,
 }) => {
   await logIn(page)

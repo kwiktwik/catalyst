@@ -1,16 +1,32 @@
-import { Navigate, type RouteObject } from 'react-router'
+import {
+  Navigate,
+  type RouteObject,
+  useLocation,
+  useParams,
+} from 'react-router'
 import { GuestOnly, RequireAuth } from './auth'
-import { ActivityPage } from './pages/Activity'
-import { ChannelsPage } from './pages/Channels'
+import { ChannelEditPage, ChannelsPage, ConnectPage } from './pages/Channels'
 import { EventsPage } from './pages/Events'
+import { HomePage } from './pages/Home'
 import { KeysPage } from './pages/Keys'
 import { LoginPage, LoginReturnPage } from './pages/Login'
+import { MessagesPage } from './pages/Messages'
+import { PersonPage } from './pages/Person'
 import { ProductLayout } from './pages/Product'
 import { ProductsPage } from './pages/Products'
 import { RulesPage } from './pages/Rules'
-import { SettingsPage } from './pages/Settings'
-import { SetupPage } from './pages/Setup'
-import { UserPage } from './pages/User'
+import { SettingsLayout, SettingsPage } from './pages/Settings'
+
+/** An address that moved: goes to the new one and keeps the query. */
+function Moved({ to }: { to: string }) {
+  const { search, hash } = useLocation()
+  return <Navigate to={{ pathname: to, search, hash }} replace />
+}
+
+function MovedPerson() {
+  const { userId = '' } = useParams()
+  return <Moved to={`../people/${encodeURIComponent(userId)}`} />
+}
 
 export const routes: RouteObject[] = [
   {
@@ -30,15 +46,29 @@ export const routes: RouteObject[] = [
         path: '/products/:productId',
         element: <ProductLayout />,
         children: [
-          { index: true, element: <Navigate to="setup" replace /> },
-          { path: 'setup', element: <SetupPage /> },
-          { path: 'keys', element: <KeysPage /> },
+          { index: true, element: <Navigate to="home" replace /> },
+          { path: 'home', element: <HomePage /> },
+          { path: 'rules', element: <RulesPage /> },
+          { path: 'messages', element: <MessagesPage /> },
+          { path: 'people/:userId', element: <PersonPage /> },
           { path: 'events', element: <EventsPage /> },
           { path: 'channels', element: <ChannelsPage /> },
-          { path: 'rules', element: <RulesPage /> },
-          { path: 'activity', element: <ActivityPage /> },
-          { path: 'settings', element: <SettingsPage /> },
-          { path: 'users/:userId', element: <UserPage /> },
+          { path: 'channels/new', element: <ConnectPage /> },
+          { path: 'channels/new/:kind', element: <ConnectPage /> },
+          { path: 'channels/:channelId/edit', element: <ChannelEditPage /> },
+          {
+            path: 'settings',
+            element: <SettingsLayout />,
+            children: [
+              { index: true, element: <SettingsPage /> },
+              { path: 'keys', element: <KeysPage /> },
+            ],
+          },
+          // Where these screens were before the redesign.
+          { path: 'setup', element: <Moved to="../home" /> },
+          { path: 'activity', element: <Moved to="../messages" /> },
+          { path: 'keys', element: <Moved to="../settings/keys" /> },
+          { path: 'users/:userId', element: <MovedPerson /> },
         ],
       },
     ],

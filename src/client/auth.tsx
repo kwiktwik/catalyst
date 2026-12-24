@@ -6,7 +6,7 @@ import {
 } from '@tanstack/react-query'
 import { Link, Navigate, Outlet, useNavigate } from 'react-router'
 import { ApiError, api, unwrap } from './api'
-import { Button } from './ui'
+import { Button, ErrorState } from './ui'
 
 export type Account = { id: string; email: string }
 
@@ -62,17 +62,17 @@ function Header({ account }: { account: Account }) {
     },
   })
   return (
-    <header className="sticky top-0 z-20 flex h-14 items-center justify-between border-b border-[#ddd4c5] bg-[#f3efe6]/95 px-6 backdrop-blur-sm lg:px-8">
-      <div className="flex items-center gap-3">
-        <Link
-          to="/products"
-          className="text-xs font-medium tracking-[0.22em] text-[#1c1915] uppercase hover:opacity-75"
-        >
-          Catalyst
-        </Link>
-      </div>
-      <div className="flex items-center gap-4 text-sm">
-        <span className="hidden text-[#3f3830] sm:inline">{account.email}</span>
+    <header className="sticky top-0 z-20 flex h-14 items-center justify-between gap-4 border-b border-line bg-card px-4 sm:px-6">
+      <Link
+        to="/products"
+        className="rounded-sm text-base font-semibold hover:text-accent"
+      >
+        Catalyst
+      </Link>
+      <div className="flex min-w-0 items-center gap-4">
+        <span className="hidden truncate text-muted sm:inline">
+          {account.email}
+        </span>
         <Button
           variant="quiet"
           disabled={logout.isPending}
@@ -92,7 +92,9 @@ export function RequireAuth() {
   if (me.isError) {
     return (
       <Page>
-        <p className="p-8 text-[#a8321f]">{me.error.message}</p>
+        <main className="p-4 sm:p-6">
+          <ErrorState message={me.error.message} onRetry={() => me.refetch()} />
+        </main>
       </Page>
     )
   }
@@ -118,7 +120,5 @@ export function GuestOnly() {
 }
 
 function Page({ children }: { children?: React.ReactNode }) {
-  return (
-    <div className="min-h-screen bg-[#f3efe6] text-[#1c1915]">{children}</div>
-  )
+  return <div className="min-h-dvh">{children}</div>
 }
