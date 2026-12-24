@@ -1,0 +1,86 @@
+import type { ApprovalAction } from './db/schema'
+
+/**
+ * What an agent asks a person to approve, in words: for the approval page, the
+ * Agents screen and the tool's answer. It names no channel kind.
+ */
+
+export type ApprovalSubject = {
+  action: ApprovalAction
+  /** The name of the rule, channel or write key. `null` for a person. */
+  target_name: string | null
+  /** `null` for anything but a person, and once that person was deleted. */
+  user_id: string | null
+  /** Of a resubscribe. */
+  medium?: string | null
+}
+
+const words: Record<
+  ApprovalAction,
+  {
+    /** Follows "Claude asks to". */
+    ask: (name: string) => string
+    /** The button. */
+    button: string
+    done: string
+  }
+> = {
+  revoke_write_key: {
+    ask: (name) => `revoke the write key ${name}`,
+    button: 'Revoke key',
+    done: 'The key is revoked. Servers that use it stop working within a minute.',
+  },
+  send_test_message: {
+    ask: (name) => `send one test message with the channel ${name}`,
+    button: 'Send test',
+    done: 'The test message was sent.',
+  },
+  remove_channel: {
+    ask: (name) => `remove the channel ${name}`,
+    button: 'Remove channel',
+    done: 'The channel is removed.',
+  },
+  turn_on_rule: {
+    ask: (name) => `turn on ${name}`,
+    button: 'Turn on',
+    done: 'The rule is on.',
+  },
+  update_rule: {
+    ask: (name) => `change the rule ${name}, which is on`,
+    button: 'Apply changes',
+    done: 'The changes are live.',
+  },
+  delete_rule: {
+    ask: (name) => `delete the rule ${name}`,
+    button: 'Delete rule',
+    done: 'The rule is deleted.',
+  },
+  resubscribe_person: {
+    ask: (name) => `resubscribe ${name}`,
+    button: 'Resubscribe',
+    done: 'The person gets these messages again.',
+  },
+  delete_person: {
+    ask: (name) => `delete ${name}`,
+    button: 'Delete person',
+    done: 'The person is deleted.',
+  },
+}
+
+/** `turn on "Cart reminder"`: what follows "Claude asks to". */
+export function approvalAsk(subject: ApprovalSubject): string {
+  const { action, target_name, user_id, medium } = subject
+  if (action === 'delete_person' || action === 'resubscribe_person') {
+    const person = user_id === null ? 'a person' : `the person ${user_id}`
+    return `${words[action].ask(person)}${medium ? ` to ${medium}` : ''}`
+  }
+  return words[action].ask(`"${target_name ?? ''}"`)
+}
+
+export function approvalButton(action: ApprovalAction): string {
+  return words[action].button
+}
+
+export function approvalDone(action: ApprovalAction): string {
+  return words[action].done
+}

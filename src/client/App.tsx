@@ -6,10 +6,11 @@ import {
 } from 'react-router'
 import { GuestOnly, RequireAuth } from './auth'
 import { AgentsPage } from './pages/Agents'
+import { ApprovalPage } from './pages/Approval'
 import { ChannelEditPage, ChannelsPage, ConnectPage } from './pages/Channels'
 import { EventsPage } from './pages/Events'
 import { HomePage } from './pages/Home'
-import { KeysPage } from './pages/Keys'
+import { KeysPage, NewKeyPage } from './pages/Keys'
 import { LoginPage, LoginReturnPage } from './pages/Login'
 import { MessagesPage } from './pages/Messages'
 import { PeoplePage } from './pages/People'
@@ -66,12 +67,14 @@ export const routes: RouteObject[] = [
           { path: 'channels/new/:kind', element: <ConnectPage /> },
           { path: 'channels/:channelId/edit', element: <ChannelEditPage /> },
           { path: 'agents', element: <AgentsPage /> },
+          { path: 'approvals/:approvalId', element: <ApprovalPage /> },
           {
             path: 'settings',
             element: <SettingsLayout />,
             children: [
               { index: true, element: <SettingsPage /> },
               { path: 'keys', element: <KeysPage /> },
+              { path: 'keys/new', element: <NewKeyPage /> },
             ],
           },
           // Where these screens were before the redesign.

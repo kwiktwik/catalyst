@@ -4,6 +4,7 @@ import type {
   StandardSchemaWithJSON,
 } from '@modelcontextprotocol/server'
 import { z } from 'zod'
+import type { AgentAccess } from '../db/schema'
 import type { Bindings } from '../env'
 import { Refusal } from '../services/refusal'
 import { addressesOf, redact } from './redact'
@@ -13,6 +14,9 @@ export type ToolContext = {
   env: Bindings
   /** From the agent key. No tool takes a product id. */
   productId: string
+  /** The key of this call, and what it may do. */
+  agentKeyId: string
+  access: AgentAccess
   /** The address of this app, without a slash at the end. */
   origin: string
 }
@@ -28,6 +32,10 @@ export type Tool = {
   title: string
   description: string
   input: z.ZodObject
+  /** Default `read`. A `build` one is refused for a key that only reads. */
+  access?: AgentAccess
+  /** It may answer `needs_approval`: a person has to say yes first. */
+  asks?: true
   /** The filters of a list answer `invalid_query`, like `/api`; other input `invalid_<field>`. */
   list?: true
   /** What to do when something is not found: the tool that gives the ids. */
@@ -88,7 +96,10 @@ function failure(
     content: [
       {
         type: 'text',
-        text: json({ error: { code, message }, next_step: nextStep }),
+        // No address is known here, but a link in it still goes.
+        text: json(
+          redact({ error: { code, message }, next_step: nextStep }, []),
+        ),
       },
     ],
   }
@@ -119,6 +130,16 @@ function nextStepOf(definition: Tool, refusal: Refusal): string {
       return `Call ${definition.name} again without "before" to start from the first page.`
     case 'kind_unavailable':
       return 'Tell the person: the channel has to be removed and another one connected on the Channels screen.'
+    case 'changed':
+      return 'Read it again for the current "revision", look at what changed, and send your change with that revision if it still makes sense.'
+    case 'request_used':
+      return `Call ${definition.name} again with a new request_id if another one is wanted.`
+    case 'rule_limit':
+    case 'approval_limit':
+    case 'config_unreadable':
+      return 'Tell the person. No tool can do this for them.'
+    case 'unsubscribed':
+      return 'Do not try to get around it. Ask the person for another address, one of their own.'
     case 'public_url_invalid':
       return 'Tell the person who runs this Catalyst. No tool can change it.'
     default:
@@ -131,6 +152,13 @@ async function call(
   context: ToolContext,
   parsed: Parsed,
 ): Promise<CallToolResult> {
+  if (definition.access === 'build' && context.access !== 'build') {
+    return failure(
+      'needs_build_access',
+      `This agent key can only read, and ${definition.name} changes something.`,
+      `Ask the person for a key with Build access. They create one at ${context.origin}/products/${encodeURIComponent(context.productId)}/agents, and it takes the place of this one.`,
+    )
+  }
   if (!parsed.success) return invalidInput(definition, parsed.error)
   try {
     const { result, people } = await definition.run(
@@ -164,23 +192,35 @@ async function call(
   }
 }
 
-/** Puts a tool on the server. Every tool here only reads. */
+/** What a client shows, with what the key needs and whether a person has to say yes. */
+export function toolText({ description, access, asks }: Tool): string {
+  return [
+    description,
+    ...(access === 'build' ? ['Needs a key with Build access.'] : []),
+    ...(asks
+      ? ['May answer "needs_approval" with a link for the person.']
+      : []),
+  ].join(' ')
+}
+
+/** Puts a tool on the server. */
 export function register(
   server: McpServer,
   definition: Tool,
   context: ToolContext,
 ): void {
+  const reads = definition.access !== 'build'
   server.registerTool(
     definition.name,
     {
       title: definition.title,
-      description: definition.description,
+      description: toolText(definition),
       inputSchema: lenient(definition.input),
       annotations: {
         title: definition.title,
-        readOnlyHint: true,
-        destructiveHint: false,
-        idempotentHint: true,
+        readOnlyHint: reads,
+        destructiveHint: definition.asks === true,
+        idempotentHint: reads,
         openWorldHint: false,
       },
     },

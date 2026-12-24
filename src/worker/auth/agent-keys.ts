@@ -20,6 +20,7 @@ async function findLiveKey(env: Bindings, key: string) {
     .select({
       keyId: agentKeys.id,
       productId: agentKeys.productId,
+      access: agentKeys.access,
       lastUsedAt: agentKeys.lastUsedAt,
     })
     .from(agentKeys)
@@ -59,7 +60,8 @@ async function markUsed(
 
 /**
  * The check of `/mcp`: `Authorization: Bearer ca_…`, and nothing else. A
- * session cookie or a write key gets `401`. Sets `productId` and `agentKeyId`.
+ * session cookie or a write key gets `401`. Sets `productId`, `agentKeyId` and
+ * `agentAccess`.
  */
 export const requireAgentKey = createMiddleware<AppEnv>(async (c, next) => {
   const header = c.req.header('authorization') ?? ''
@@ -81,5 +83,6 @@ export const requireAgentKey = createMiddleware<AppEnv>(async (c, next) => {
   }
   c.set('productId', live.productId)
   c.set('agentKeyId', live.keyId)
+  c.set('agentAccess', live.access)
   return next()
 })

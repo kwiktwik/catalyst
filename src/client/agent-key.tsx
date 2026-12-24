@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { Link } from 'react-router'
 import { nextAgentKeyName } from '../worker/agent-prompt'
 import { limits } from '../worker/limits'
@@ -9,6 +9,7 @@ import {
   agentClients,
   buildAgentBlock,
   isAgentClient,
+  type TaskAccess,
 } from './agent-block'
 import { api, unwrap } from './api'
 import {
@@ -23,6 +24,7 @@ import {
   linkLook,
   StatusBadge,
   Tabs,
+  useToast,
 } from './ui'
 
 /** The keys of `/mcp` on the screens: which client a person uses, creating a key, and the block that holds it. */
@@ -75,26 +77,82 @@ export async function createAgentKey(
   productId: string,
   label: string,
   taken: { name: string }[],
+  access: TaskAccess,
 ): Promise<string> {
   const { secret } = await unwrap(
     api.products[':id']['agent-keys'].$post({
       param: { id: productId },
-      json: { name: nextAgentKeyName(taken, label), access: 'read' },
+      json: { name: nextAgentKeyName(taken, label), access },
     }),
   )
   return secret
 }
 
 /** Said wherever a key is made. */
-export function WhatAgentsRead() {
+export function WhatAgentsRead({ access }: { access: TaskAccess }) {
   return (
     <p className="text-muted">
-      The agent’s key only reads: rules, channels, events, messages and people
-      of this product. Email addresses, phone numbers and unsubscribe links are
-      hidden. User ids and any other personal data in events and traits are not,
-      so the agent can read those.
+      {access === 'build'
+        ? 'The agent’s key reads this product and sets it up: it writes rules that are off, and turns rules off. What sends real messages or deletes something waits until you approve it here. '
+        : 'The agent’s key only reads: rules, channels, events, messages and people of this product. '}
+      Email addresses, phone numbers and unsubscribe links are hidden. User ids
+      and any other personal data in events and traits are not, so the agent can
+      read those.
     </p>
   )
+}
+
+const accessLabels: { id: TaskAccess; label: string }[] = [
+  { id: 'read', label: 'Read: look and explain' },
+  { id: 'build', label: 'Build: also set things up' },
+]
+
+function AccessChoice({
+  access,
+  onChoose,
+}: {
+  access: TaskAccess
+  onChoose: (access: TaskAccess) => void
+}) {
+  const name = useId()
+  return (
+    <fieldset>
+      <legend className={labelLook}>What the agent may do</legend>
+      <div className="mt-1 flex flex-wrap gap-x-6 gap-y-1">
+        {accessLabels.map((option) => (
+          <label key={option.id} className="flex items-center gap-2">
+            <input
+              type="radio"
+              name={name}
+              checked={access === option.id}
+              onChange={() => onChoose(option.id)}
+            />
+            {option.label}
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  )
+}
+
+/** For a menu: copies the block of a task without a key, for the client the person uses. */
+export function useCopyBlock(productId: string) {
+  const toast = useToast()
+  return async (task: AgentTask) => {
+    const { origin } = window.location
+    const block = buildAgentBlock({
+      client: storedClient(),
+      origin,
+      agentsUrl: `${origin}${agentsPath(productId)}`,
+      agentKey: null,
+      ...task,
+    })
+    toast(
+      (await copyToClipboard(block))
+        ? 'Copied for your agent'
+        : 'Your browser did not allow the copy',
+    )
+  }
 }
 
 /** The block for one task, with a tab per client. A key is in it only after the person asked for one. */
@@ -106,7 +164,7 @@ export function AgentBlock({
 }: {
   productId: string
   task: AgentTask
-  /** Let the person name the key. */
+  /** Let the person name the key and choose what it may do. */
   named?: boolean
   /** Of the button that creates a key. */
   variant?: ButtonVariant
@@ -114,6 +172,7 @@ export function AgentBlock({
   const queryClient = useQueryClient()
   const { client, label, choose } = useAgentClient()
   const [name, setName] = useState('')
+  const [access, setAccess] = useState<TaskAccess>(task.access)
   const [fresh, setFresh] = useState<{
     secret: string
     copied: boolean
@@ -130,9 +189,11 @@ export function AgentBlock({
       agentsUrl: `${window.location.origin}${agentsPath(productId)}`,
       agentKey,
       ...task,
+      access,
     })
   const create = useMutation({
-    mutationFn: () => createAgentKey(productId, name.trim() || label, taken),
+    mutationFn: () =>
+      createAgentKey(productId, name.trim() || label, taken, access),
     onSuccess: async (secret) => {
       setFresh({ secret, copied: await copyToClipboard(blockWith(secret)) })
       setName('')
@@ -164,7 +225,10 @@ export function AgentBlock({
           </p>
         ) : (
           <>
-            <WhatAgentsRead />
+            {named ? (
+              <AccessChoice access={access} onChoose={setAccess} />
+            ) : null}
+            <WhatAgentsRead access={access} />
             {atLimit ? (
               <p className="text-muted">
                 This product has {limits.activeAgentKeysPerProduct} active agent

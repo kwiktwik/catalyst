@@ -2,7 +2,7 @@ import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { createMiddleware } from 'hono/factory'
 import { z } from 'zod'
-import { requireWriteKey } from '../auth/write-keys'
+import { requireFullKey, requireWriteKey } from '../auth/write-keys'
 import { listMediums } from '../channels'
 import { type AppEnv, apiError } from '../http'
 import { limits } from '../limits'
@@ -188,7 +188,7 @@ export const ingestRoutes = new Hono<AppEnv>()
     return c.json({ ok: true as const, user_id: input.user_id })
   })
   /** Removes the user's profile, events and deliveries. Unsubscribes are kept. Safe to repeat. */
-  .delete('/users/:user_id', async (c) => {
+  .delete('/users/:user_id', requireFullKey, async (c) => {
     const userId = c.req.param('user_id')
     const deleted = await deleteUser(c.env, c.var.productId, userId, null)
     return c.json({ ok: true as const, user_id: userId, deleted })
@@ -200,12 +200,18 @@ export const ingestRoutes = new Hono<AppEnv>()
     await suppress(c.env, recipient, 'api', Date.now())
     return c.json({ ok: true as const, user_id, medium })
   })
-  .post('/resubscribe', sizeLimit, body(mediumBody), async (c) => {
-    const { user_id, medium } = c.var.body
-    await unsuppress(c.env, {
-      productId: c.var.productId,
-      medium,
-      userId: user_id,
-    })
-    return c.json({ ok: true as const, user_id, medium })
-  })
+  .post(
+    '/resubscribe',
+    requireFullKey,
+    sizeLimit,
+    body(mediumBody),
+    async (c) => {
+      const { user_id, medium } = c.var.body
+      await unsuppress(c.env, {
+        productId: c.var.productId,
+        medium,
+        userId: user_id,
+      })
+      return c.json({ ok: true as const, user_id, medium })
+    },
+  )

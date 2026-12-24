@@ -3,6 +3,7 @@ import { Hono } from 'hono'
 import { createMiddleware } from 'hono/factory'
 import { HTTPException } from 'hono/http-exception'
 import { agentKeyRoutes } from './api/agent-keys'
+import { approvalRoutes } from './api/approvals'
 import { changeRoutes } from './api/changes'
 import { channelKindRoutes, channelRoutes } from './api/channels'
 import { deliveryRoutes } from './api/deliveries'
@@ -137,6 +138,7 @@ const api = new Hono<AppEnv>()
   .route('/products/:id', statusRoutes)
   .route('/products/:id', agentKeyRoutes)
   .route('/products/:id', changeRoutes)
+  .route('/products/:id', approvalRoutes)
   .route('/channel-kinds', channelKindRoutes)
 
 api.all('*', notFound)

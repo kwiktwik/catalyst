@@ -1,11 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
+import { useSearchParams } from 'react-router'
 import { buildSetupPrompt, nextAgentKeyName } from '../../worker/agent-prompt'
 import { limits } from '../../worker/limits'
 import { api, unwrap } from '../api'
 import {
   Button,
   ButtonLink,
+  Callout,
   CodeBlock,
   type Column,
   CopyButton,
@@ -18,6 +20,7 @@ import {
   Field,
   formatDate,
   formValue,
+  labelLook,
   SkeletonRows,
   StatusBadge,
   Table,
@@ -26,13 +29,18 @@ import {
 } from '../ui'
 import { productKey, useProductId } from './Product'
 
+type Scope = 'full' | 'ingest'
+
 type Key = {
   id: string
   name: string
   last4: string
+  scope: Scope
   created_at: string
   revoked_at: string | null
 }
+
+const keyWarning = 'Anything holding this key can start your live rules.'
 
 function keysKey(id: string) {
   return ['keys', id] as const
@@ -135,7 +143,7 @@ function CreateKeyForm({
       unwrap(
         api.products[':id'].keys.$post({
           param: { id: productId },
-          json: { name },
+          json: { name, scope: 'full' },
         }),
       ),
     onSuccess: async ({ secret }) => {
@@ -171,6 +179,116 @@ function CreateKeyForm({
         <Button variant="quiet" onClick={onCancel}>
           Cancel
         </Button>
+      </div>
+      <ErrorLine message={errorFor(create.error, null)} />
+    </form>
+  )
+}
+
+const scopeLabels: { id: Scope; label: string; help: string }[] = [
+  {
+    id: 'ingest',
+    label: 'Limited',
+    help: 'May only call ping, track, identify and unsubscribe. This is enough to send events.',
+  },
+  {
+    id: 'full',
+    label: 'Full access',
+    help: 'May also delete a person and subscribe them again.',
+  },
+]
+
+/**
+ * `/settings/keys/new`, where an agent sends a person who needs a write key
+ * (`request_write_key`). The link only fills in the name; the person decides,
+ * and is the only one who sees the key.
+ */
+export function NewKeyPage() {
+  const productId = useProductId()
+  const [params] = useSearchParams()
+  const queryClient = useQueryClient()
+  const [scope, setScope] = useState<Scope>('ingest')
+  const create = useMutation({
+    mutationFn: (name: string) =>
+      unwrap(
+        api.products[':id'].keys.$post({
+          param: { id: productId },
+          json: { name, scope },
+        }),
+      ),
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: keysKey(productId) }),
+  })
+  const list = `/products/${productId}/settings/keys`
+  if (create.data) {
+    const { secret, key } = create.data
+    return (
+      <section className={`${cardLook} max-w-xl space-y-4 p-4 sm:p-6`}>
+        <div>
+          <h2 className="text-base font-semibold">{key.name}</h2>
+          <p className="mt-1 text-muted">
+            Copy the key now. It will not be shown again. Put it in your
+            server’s environment as{' '}
+            <code className="font-mono">CATALYST_WRITE_KEY</code>, not in your
+            agent’s chat.
+          </p>
+        </div>
+        <code className="block rounded-md border border-line bg-page px-3 py-2 font-mono text-sm break-all">
+          {secret}
+        </code>
+        <p>{keyWarning}</p>
+        <div className="flex flex-wrap gap-2">
+          <CopyButton text={secret} label="Copy key" />
+          <ButtonLink to={list}>Done</ButtonLink>
+        </div>
+      </section>
+    )
+  }
+  return (
+    <form
+      noValidate
+      className={`${cardLook} max-w-xl space-y-4 p-4 sm:p-6`}
+      onSubmit={(event) => {
+        event.preventDefault()
+        create.mutate(formValue(event.currentTarget, 'name'))
+      }}
+    >
+      <div>
+        <h2 className="text-base font-semibold">New write key</h2>
+        <p className="mt-1 text-muted">
+          Your server sends it with each event. Only you see it, once.
+        </p>
+      </div>
+      <Callout tone="warn">{keyWarning}</Callout>
+      <Field
+        label="Key name"
+        name="name"
+        defaultValue={params.get('name') ?? ''}
+        error={errorFor(create.error, 'name')}
+      />
+      <fieldset className="space-y-2">
+        <legend className={labelLook}>What the key may do</legend>
+        {scopeLabels.map((option) => (
+          <label key={option.id} className="flex items-start gap-2">
+            <input
+              type="radio"
+              name="scope"
+              className="mt-1"
+              checked={scope === option.id}
+              onChange={() => setScope(option.id)}
+            />
+            <span>
+              {option.label}
+              <span className="block text-muted">{option.help}</span>
+            </span>
+          </label>
+        ))}
+      </fieldset>
+      <div className="flex gap-2">
+        <Button type="submit" disabled={create.isPending}>
+          {create.isPending ? 'Creating…' : 'Create key'}
+        </Button>
+        <ButtonLink to={list}>Cancel</ButtonLink>
       </div>
       <ErrorLine message={errorFor(create.error, null)} />
     </form>
@@ -214,7 +332,10 @@ export function KeysPage() {
       unwrap(
         api.products[':id'].keys.$post({
           param: { id: productId },
-          json: { name: nextAgentKeyName(list.data?.keys ?? []) },
+          json: {
+            name: nextAgentKeyName(list.data?.keys ?? []),
+            scope: 'full',
+          },
         }),
       ),
     onSuccess: async ({ secret: newSecret }) => {
@@ -284,6 +405,9 @@ export function KeysPage() {
         <>
           <p className="font-medium">{key.name}</p>
           <p className="font-mono text-xs text-muted">ck_…{key.last4}</p>
+          {key.scope === 'ingest' ? (
+            <p className="text-xs text-muted">Limited access</p>
+          ) : null}
         </>
       ),
     },

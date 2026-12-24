@@ -37,7 +37,7 @@ import {
 } from './rules'
 
 /**
- * Creating, editing, testing and deleting rules, for `/api` and later `/mcp`.
+ * Creating, editing, testing and deleting rules, for `/api` and `/mcp`.
  * A rule is checked whole on save: an event name, up to 10 conditions, a
  * channel of this product, and a message with the fields that channel's kind
  * declares and templates that parse, a wait of 0 to 30 days in seconds, and an
@@ -296,7 +296,7 @@ async function checkChannelAndMessage(
 
 const noRule = 'There is no rule with this id.'
 
-async function requireRule(
+export async function requireRule(
   env: Bindings,
   productId: string,
   ruleId: string,
@@ -306,12 +306,39 @@ async function requireRule(
   return row
 }
 
+/** The rule an earlier call with this `request_id` made, or `null`. */
+async function madeBefore(
+  env: Bindings,
+  productId: string,
+  requestId: string | null,
+) {
+  if (requestId === null) return null
+  const [row] = await getDb(env)
+    .select()
+    .from(rules)
+    .where(and(eq(rules.productId, productId), eq(rules.requestId, requestId)))
+    .limit(1)
+  if (!row) return null
+  if (row.deletedAt !== null) {
+    throw new Refusal(
+      409,
+      'request_used',
+      'This request_id made a rule that was deleted since. Send a new one to make another rule.',
+    )
+  }
+  return { rule: await withChannel(env, productId, row), warning: null }
+}
+
+/** `requestId` is an agent's own id for the call: the same one again answers with the rule it made first. */
 export async function createRule(
   env: Bindings,
   productId: string,
   actor: Actor,
   body: z.output<typeof newRuleBody>,
+  requestId: string | null = null,
 ) {
+  const first = await madeBefore(env, productId, requestId)
+  if (first) return first
   const basics = checkBasics(body)
   const { channel, message, warning } = await checkChannelAndMessage(
     env,
@@ -333,6 +360,7 @@ export async function createRule(
     updatedAt: now,
     deletedAt: null,
     revision: 1,
+    requestId,
   }
   // One statement, so two saves at once cannot pass the limit together.
   // Every column, in the order of the schema.
@@ -341,11 +369,16 @@ export async function createRule(
     .select(sql`
       SELECT ${row.id}, ${productId}, ${row.name}, ${row.eventName}, ${row.conditions},
         ${row.waitSeconds}, ${row.unlessEvent}, ${row.channelId}, ${row.message},
-        ${row.enabled ? 1 : 0}, NULL, ${now}, ${now}, NULL, ${row.revision}
+        ${row.enabled ? 1 : 0}, NULL, ${now}, ${now}, NULL, ${row.revision},
+        ${requestId}
       WHERE (
         SELECT count(*) FROM rules
         WHERE product_id = ${productId} AND deleted_at IS NULL
-      ) < ${limits.rulesPerProduct}`)
+      ) < ${limits.rulesPerProduct}
+      AND NOT EXISTS (
+        SELECT 1 FROM rules
+        WHERE product_id = ${productId} AND request_id = ${requestId}
+      )`)
   const [inserted] = await getDb(env).batch([
     insert,
     recordChange(env, {
@@ -359,6 +392,9 @@ export async function createRule(
     }),
   ])
   if (inserted.meta.changes === 0) {
+    // The same call twice at once.
+    const other = await madeBefore(env, productId, requestId)
+    if (other) return other
     throw new Refusal(
       409,
       'rule_limit',
@@ -383,14 +419,14 @@ const editable = {
 } as const satisfies Record<string, keyof RuleRow>
 
 /**
- * Any of the fields; the rule is checked again as a whole. A rename or
- * turning a rule off needs no channel, so a rule whose channel was removed
- * can still be turned off; turning it on, or a new channel or message, checks both.
+ * The rule as an edit would leave it, or the refusal of that edit. Any of the
+ * fields; the rule is checked again as a whole. A rename or turning a rule off
+ * needs no channel, so a rule whose channel was removed can still be turned
+ * off; turning it on, or a new channel or message, checks both. It writes nothing.
  */
-export async function updateRule(
+export async function planRuleEdit(
   env: Bindings,
   productId: string,
-  actor: Actor,
   ruleId: string,
   { revision, ...body }: z.output<typeof ruleEditBody>,
 ) {
@@ -409,13 +445,11 @@ export async function updateRule(
     channel_id: body.channel_id ?? row.channelId,
     message: body.message ?? parseObject(row.message),
   }
-  const now = Date.now()
   const next = {
     ...checkBasics(draft),
     channelId: row.channelId,
     message: row.message,
     enabled: body.enabled ?? row.enabled,
-    updatedAt: now,
   }
   let warning: string | null = null
   if (
@@ -443,6 +477,24 @@ export async function updateRule(
       : Object.entries(editable).flatMap(([field, key]) =>
           next[key] === row[key] ? [] : [field],
         )
+  return { row, next, fields, warning }
+}
+
+export async function updateRule(
+  env: Bindings,
+  productId: string,
+  actor: Actor,
+  ruleId: string,
+  body: z.output<typeof ruleEditBody>,
+) {
+  const { revision } = body
+  const { row, next, fields, warning } = await planRuleEdit(
+    env,
+    productId,
+    ruleId,
+    body,
+  )
+  const now = Date.now()
   const switched = next.enabled !== row.enabled
   const changed = fields.length > 0 || switched
   const db = getDb(env)
@@ -450,6 +502,7 @@ export async function updateRule(
     .update(rules)
     .set({
       ...next,
+      updatedAt: now,
       // Test was run on the rule as it was.
       ...(fields.length > 0 ? { testedAt: null } : {}),
       // A save that changes nothing is no reason to refuse someone else's.

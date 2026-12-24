@@ -2,11 +2,9 @@ import { z } from 'zod'
 import {
   deliveryFix,
   deliverySentence,
-  type Fix,
   isOver,
   notSentAgainSentence,
   outcomeSentence,
-  placePath,
   wholeEventSentence,
 } from '../explain'
 import { isoTime } from '../http'
@@ -41,12 +39,25 @@ import {
   readRule,
   ruleExists,
 } from '../services/rules'
+import { listWriteKeys } from '../services/write-keys'
 import { productStatus, stepIds } from '../status'
+import { approvalTools, buildTools } from './build-tools'
 import { guideFor } from './guide'
 import { dataKey, maskAnyAddress } from './redact'
+import {
+  channelIds,
+  fixJson,
+  id,
+  personHelp,
+  requirePerson,
+  ruleIds,
+  ruleOut,
+  screen,
+  userId,
+} from './shared'
 import { dataNote, type Tool, type ToolContext, tool } from './tool'
 
-/** The tools of `/mcp`, by job (docs/MCP.md). All of them only read. */
+/** The tools of `/mcp` that only read, by job (docs/MCP.md). `build-tools.ts` has the others. */
 
 const before = z
   .string()
@@ -54,16 +65,6 @@ const before = z
   .describe(
     'The "next_before" of the page before this one. Leave it out for the first page.',
   )
-
-const id = (what: string) =>
-  z
-    .string({ error: `Send ${what}.` })
-    .min(1, { error: `Send ${what}.` })
-    .max(limits.eventId.max, { error: `Send ${what}.` })
-
-function screen({ origin, productId }: ToolContext, path: string): string {
-  return `${origin}/products/${encodeURIComponent(productId)}/${path}`
-}
 
 /** A page of a list that is read whole. The cursor is the key of the last row given. */
 function pageOf<T>(
@@ -92,19 +93,6 @@ function brief(
   return length <= limits.mcpListValueChars
     ? value
     : `Left out: ${length} characters. Call ${fullWith} for all of it.`
-}
-
-function fixJson(
-  context: ToolContext,
-  fix: Fix | null,
-  ids: { rule_id: string; channel_id: string; user_id: string },
-) {
-  if (!fix) return null
-  return {
-    text: fix.text,
-    label: fix.link?.label ?? null,
-    url: fix.link ? screen(context, placePath(fix.link.place, ids)) : null,
-  }
 }
 
 const iso = (time: string) => time
@@ -184,9 +172,6 @@ function eventJson(
   }
 }
 
-const ruleIds = 'Call list_rules for the ids of this product’s rules.'
-const channelIds = 'Call list_channels for the ids of this product’s channels.'
-
 const setupTools: Tool[] = [
   tool({
     name: 'check_setup',
@@ -195,11 +180,10 @@ const setupTools: Tool[] = [
       'Where this product stands: the five steps to a first message with what is done and what to do next, what needs attention, and the last 7 days in numbers. Call it first, and again to check that a step is done.',
     input: z.strictObject({}),
     async run(context) {
-      const status = await productStatus(
-        context.env,
-        context.productId,
-        Date.now(),
-      )
+      const [status, writeKeys] = await Promise.all([
+        productStatus(context.env, context.productId, Date.now()),
+        listWriteKeys(context.env, context.productId),
+      ])
       const done = (step: string) =>
         status.steps.some((one) => one.id === step && one.done)
       return {
@@ -232,6 +216,15 @@ const setupTools: Tool[] = [
             url: screen(context, problem.action.path),
           })),
           last_7_days: status.totals,
+          /** The active keys of the app's servers. The keys themselves are stored nowhere. */
+          write_keys: writeKeys
+            .filter((key) => key.revoked_at === null)
+            .map(({ id, revoked_at: _, ...key }) => ({
+              write_key_id: id,
+              ...key,
+            })),
+          /** What the agent key of this call may do. */
+          access: context.access,
           note: dataNote,
         },
       }
@@ -326,6 +319,7 @@ const channelTools: Tool[] = [
               channel_id: id,
               ...rest,
               status_reason: status_reason && maskAnyAddress(status_reason),
+              revision: channel.revision,
               last_sent_at: isoTime(lastSentAt),
               url: screen(context, `channels/${encodeURIComponent(id)}/edit`),
             }
@@ -485,37 +479,6 @@ const ruleTools: Tool[] = [
     },
   }),
 ]
-
-function ruleOut(
-  context: ToolContext,
-  { id, ...rule }: Awaited<ReturnType<typeof readRule>>,
-) {
-  return {
-    rule_id: id,
-    ...rule,
-    url: screen(context, `rules/${encodeURIComponent(id)}`),
-  }
-}
-
-/** Before an empty page is answered for a person: whether there is such a person at all. */
-async function requirePerson(
-  { env, productId }: ToolContext,
-  userId: string,
-): Promise<void> {
-  const found = await env.DB.prepare(
-    `SELECT 1 FROM profiles WHERE product_id = ?1 AND user_id = ?2
-     UNION ALL SELECT 1 FROM events WHERE product_id = ?1 AND user_id = ?2
-     UNION ALL SELECT 1 FROM deliveries WHERE product_id = ?1 AND user_id = ?2
-     UNION ALL SELECT 1 FROM suppressions WHERE product_id = ?1 AND user_id = ?2
-     LIMIT 1`,
-  )
-    .bind(productId, userId)
-    .first()
-  if (!found) throw notFound('There is no person with this user id.')
-}
-
-const personHelp =
-  'Use the user id this app sends as "user_id". list_events shows the ids of recent events. This key sees one product only.'
 
 const whyTools: Tool[] = [
   tool({
@@ -678,10 +641,7 @@ const peopleTools: Tool[] = [
     description:
       'One person by the user id the app sends: traits, what they unsubscribed from, and their events, messages and unsubscribes together, newest first, 50 a page.',
     input: z.strictObject({
-      user_id: z
-        .string({ error: 'Send the user id.' })
-        .min(limits.userId.min, { error: 'Send the user id.' })
-        .max(limits.userId.max, { error: 'Send the user id.' }),
+      user_id: userId,
       before,
     }),
     ifNotFound: personHelp,
@@ -734,4 +694,6 @@ export const tools: Tool[] = [
   ...ruleTools,
   ...whyTools,
   ...peopleTools,
+  ...approvalTools,
+  ...buildTools,
 ]

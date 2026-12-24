@@ -4,7 +4,8 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
-import { Link, Navigate, Outlet } from 'react-router'
+import { useEffect, useState } from 'react'
+import { Link, Navigate, Outlet, useLocation } from 'react-router'
 import { ApiError, api, unwrap } from './api'
 import { Button, ErrorState, useConfirm } from './ui'
 import { hasUnsavedChanges, leaveQuestion } from './unsaved'
@@ -87,9 +88,50 @@ function Header({ account }: { account: Account }) {
   )
 }
 
+const returnKey = 'catalyst.return-to'
+
+/** The screen a link opened before there was a session, or Products. */
+export function returnPath(): string {
+  try {
+    const stored = sessionStorage.getItem(returnKey)
+    if (stored?.startsWith('/products/')) return stored
+  } catch {
+    // No storage in this browser.
+  }
+  return '/products'
+}
+
+/** Set once a session was seen here: after Log out nobody is brought back. */
+let hadSession = false
+
+/** Remembers the link a person opened, like an approval, for after Log in. */
+function ToLogin() {
+  const { pathname, search } = useLocation()
+  const [opened] = useState(`${pathname}${search}`)
+  useEffect(() => {
+    if (hadSession) return
+    try {
+      sessionStorage.setItem(returnKey, opened)
+    } catch {
+      // Then Log in ends on Products.
+    }
+  }, [opened])
+  return <Navigate to="/login" replace />
+}
+
 /** The logged-in part of the app. Without a session it shows Log in. */
 export function RequireAuth() {
   const me = useMe()
+  const loggedIn = Boolean(me.data)
+  useEffect(() => {
+    if (!loggedIn) return
+    hadSession = true
+    try {
+      sessionStorage.removeItem(returnKey)
+    } catch {
+      // Nothing was stored.
+    }
+  }, [loggedIn])
   if (me.isPending) return <Page />
   if (me.isError) {
     return (
@@ -100,7 +142,7 @@ export function RequireAuth() {
       </Page>
     )
   }
-  if (me.data === null) return <Navigate to="/login" replace />
+  if (me.data === null) return <ToLogin />
   return (
     <Page>
       <Header account={me.data} />
@@ -109,11 +151,11 @@ export function RequireAuth() {
   )
 }
 
-/** Log in and Sign up redirect to Products when a session exists. */
+/** Log in and Sign up lead on when a session exists. */
 export function GuestOnly() {
   const me = useMe()
   if (me.isPending) return <Page />
-  if (me.data) return <Navigate to="/products" replace />
+  if (me.data) return <Navigate to={returnPath()} replace />
   return (
     <Page>
       <Outlet />

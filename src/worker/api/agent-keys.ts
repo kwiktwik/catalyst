@@ -4,7 +4,7 @@ import { z } from 'zod'
 import { newAgentKey } from '../auth/agent-keys'
 import { sha256Hex } from '../crypto'
 import { getDb } from '../db/client'
-import { agentKeys } from '../db/schema'
+import { agentAccess, agentKeys } from '../db/schema'
 import { type AppEnv, apiError, isoTime, jsonBody } from '../http'
 import { limits } from '../limits'
 import { recordChange } from '../services/changes'
@@ -18,8 +18,9 @@ const keyBody = z.object({
     .max(limits.agentKeyName.max, {
       error: `Use a name of at most ${limits.agentKeyName.max} characters.`,
     }),
-  /** Build keys come with the tools that change things. Until then there is nothing they could do more. */
-  access: z.literal('read', { error: 'An agent key can only read for now.' }),
+  access: z.enum(agentAccess, {
+    error: 'Choose what the agent may do: read or build.',
+  }),
 })
 
 type AgentKeyRow = typeof agentKeys.$inferSelect

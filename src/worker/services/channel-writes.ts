@@ -35,8 +35,7 @@ import {
 import { invalid, notFound, Refusal } from './refusal'
 
 /**
- * Connecting, editing, testing and removing channels, for `/api` and later
- * `/mcp`. Every check and send goes through the adapter the registry holds;
+ * Connecting, editing, testing and removing channels, for `/api` and `/mcp`. Every check and send goes through the adapter the registry holds;
  * nothing here names a kind.
  */
 
@@ -193,7 +192,7 @@ export async function connectChannel(
   return channelJson(row, config)
 }
 
-async function requireChannel(
+export async function requireChannel(
   env: Bindings,
   productId: string,
   channelId: string,
@@ -339,13 +338,8 @@ function unexpectedResult(error: unknown): SendResult {
   }
 }
 
-/**
- * Calls the adapter's `send` once with a sample event and user, and records
- * no delivery. An address of a person who unsubscribed is refused.
- * `channelBroken` sets the channel to `error`; a success sets it to `ok`.
- * That is what the provider said, not an edit, so the revision stays.
- */
-export async function testChannel(
+/** What a test send needs, checked, or the refusal. An address of a person who unsubscribed is refused. It sends nothing. */
+export async function checkTestSend(
   env: Bindings,
   productId: string,
   channelId: string,
@@ -376,6 +370,26 @@ export async function testChannel(
       `Not sent: this ${adapter.recipientTrait} belongs to ${unsubscribed}, who unsubscribed from ${messagesName(adapter.medium)}. Use another one.`,
     )
   }
+  return { row, adapter, message, to }
+}
+
+/**
+ * Calls the adapter's `send` once with a sample event and user, and records
+ * no delivery. `channelBroken` sets the channel to `error`; a success sets it
+ * to `ok`. That is what the provider said, not an edit, so the revision stays.
+ */
+export async function testChannel(
+  env: Bindings,
+  productId: string,
+  channelId: string,
+  body: z.output<typeof channelTestBody>,
+) {
+  const { row, adapter, message, to } = await checkTestSend(
+    env,
+    productId,
+    channelId,
+    body,
+  )
   const db = getDb(env)
   const setStatus = async (
     status: Pick<ChannelRow, 'status' | 'statusReason'>,

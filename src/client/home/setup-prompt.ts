@@ -69,7 +69,10 @@ export function useSetupPrompt(productId: string) {
       const { secret } = await unwrap(
         api.products[':id'].keys.$post({
           param: { id: productId },
-          json: { name: nextAgentKeyName(keys.data?.keys ?? []) },
+          json: {
+            name: nextAgentKeyName(keys.data?.keys ?? []),
+            scope: 'full',
+          },
         }),
       )
       // Shown only once, so nothing after this may lose it.
@@ -79,6 +82,8 @@ export function useSetupPrompt(productId: string) {
         productId,
         agent.label,
         agentKeys.data?.keys ?? [],
+        // The next steps write a channel link, a rule and its test.
+        'build',
       ).catch(() => null)
       setFreshAgentKey(agentKey)
       return { secret, agentKey }

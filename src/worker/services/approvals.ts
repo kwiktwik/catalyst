@@ -1,0 +1,622 @@
+import { and, eq, gt, isNotNull, sql } from 'drizzle-orm'
+import { z } from 'zod'
+import { approvalAsk, approvalDone } from '../approval-words'
+import { getDb } from '../db/client'
+import {
+  type ApprovalAction,
+  type approvalStatuses,
+  approvals,
+  writeKeys,
+} from '../db/schema'
+import type { Bindings } from '../env'
+import { isoTime } from '../http'
+import { limits } from '../limits'
+import { parseObject, ruleReach } from '../rule-check'
+import type { Actor } from './changes'
+import { channelTestBody, removeChannel, testChannel } from './channel-writes'
+import { channelSummary, findChannel } from './channels'
+import { deletePerson, readPerson, setSubscription } from './people'
+import { notFound, Refusal } from './refusal'
+import {
+  deleteRule,
+  planRuleEdit,
+  ruleEditBody,
+  updateRule,
+} from './rule-writes'
+import {
+  findRule,
+  previewMessage,
+  type RuleRow,
+  readRule,
+  withChannel,
+} from './rules'
+import { revokeWriteKey } from './write-keys'
+
+/**
+ * What an agent may only ask for (docs/MCP.md, "Approvals"). A tool stores the
+ * exact action here; a person sees it on its page and approves or rejects it;
+ * Catalyst then runs the stored action once. Nothing here is called with an
+ * agent as the one who decides.
+ */
+
+type Json = Record<string, unknown>
+
+/** What a tool wants done, already checked by that tool. */
+export type Ask = {
+  action: ApprovalAction
+  /** The rule, channel or write key. */
+  target?: { id: string; name: string; revision?: number }
+  userId?: string
+  input?: Json
+}
+
+type Stored = {
+  id: string
+  product_id: string
+  action: ApprovalAction
+  target_id: string | null
+  target_name: string | null
+  target_revision: number | null
+  user_id: string | null
+  input: string | null
+  status: (typeof approvalStatuses)[number]
+  result: string | null
+  created_at: number
+  expires_at: number
+  decided_at: number | null
+  agent_name: string | null
+  decided_by_email: string | null
+  /** Of the rule or channel as it is now. `null` once it was deleted. */
+  revision_now: number | null
+  /** When the person of a resubscribe unsubscribed. `null`: they are not. */
+  unsubscribed_at: number | null
+}
+
+/** The row with everything its standing depends on, read at one moment. */
+const storedSelect = `SELECT a.*, k.name AS agent_name, p.email AS decided_by_email,
+    coalesce(r.revision, c.revision) AS revision_now, s.created_at AS unsubscribed_at
+  FROM approvals a
+  LEFT JOIN agent_keys k ON k.id = a.agent_key_id
+  LEFT JOIN accounts p ON p.id = a.decided_by
+  LEFT JOIN rules r ON r.id = a.target_id AND r.product_id = a.product_id AND r.deleted_at IS NULL
+  LEFT JOIN channels c ON c.id = a.target_id AND c.product_id = a.product_id AND c.deleted_at IS NULL
+  LEFT JOIN suppressions s ON a.action = 'resubscribe_person' AND s.product_id = a.product_id
+    AND s.user_id = a.user_id AND s.medium = json_extract(a.input, '$.medium')`
+
+async function requireStored(
+  env: Bindings,
+  productId: string,
+  approvalId: string,
+): Promise<Stored> {
+  const row = await env.DB.prepare(
+    `${storedSelect} WHERE a.product_id = ?1 AND a.id = ?2`,
+  )
+    .bind(productId, approvalId)
+    .first<Stored>()
+  if (!row) throw notFound('There is no approval with this id.')
+  return row
+}
+
+export type ApprovalStatus = Stored['status'] | 'expired' | 'changed'
+
+const askAgain = 'The agent has to ask again.'
+
+/** What it changes was edited or removed since the agent asked, as a sentence, or `null`. */
+function changedSince(row: Stored): string | null {
+  if (row.input === null) {
+    return 'The person this is about was deleted after the agent asked.'
+  }
+  if (row.target_revision !== null) {
+    const what = row.target_id?.startsWith('ch_') ? 'channel' : 'rule'
+    if (row.revision_now === null) {
+      return `This ${what} was removed after the agent asked.`
+    }
+    if (row.revision_now !== row.target_revision) {
+      return `This ${what} was changed after the agent asked, so this is no longer what the agent saw. ${askAgain}`
+    }
+  }
+  if (
+    row.unsubscribed_at !== null &&
+    row.unsubscribed_at > row.created_at &&
+    row.action === 'resubscribe_person'
+  ) {
+    return 'This person unsubscribed again after the agent asked.'
+  }
+  return null
+}
+
+/** Where a request stands now, and a sentence that says so. */
+function standingOf(
+  row: Stored,
+  now: number,
+): { status: ApprovalStatus; sentence: string } {
+  switch (row.status) {
+    case 'rejected':
+      return {
+        status: 'rejected',
+        sentence: 'A person rejected this. Nothing was changed.',
+      }
+    case 'running':
+      return {
+        status: 'running',
+        sentence:
+          'A person approved this and it is running. If this stays for more than a minute, "Recent changes" on the Agents screen shows whether it was done.',
+      }
+    case 'done':
+      return { status: 'done', sentence: approvalDone(row.action) }
+    case 'failed': {
+      const { message } = parseObject(row.result)
+      return {
+        status: 'failed',
+        sentence:
+          `A person approved this, but it did not work. ${typeof message === 'string' ? message : ''}`.trim(),
+      }
+    }
+  }
+  if (row.expires_at <= now) {
+    return {
+      status: 'expired',
+      sentence: `This request expired. ${askAgain}`,
+    }
+  }
+  const changed = changedSince(row)
+  return changed
+    ? { status: 'changed', sentence: changed }
+    : { status: 'pending', sentence: 'This waits for a person to approve it.' }
+}
+
+function approvalJson(row: Stored, now: number) {
+  const { status, sentence } = standingOf(row, now)
+  const { medium } = parseObject(row.input)
+  return {
+    id: row.id,
+    action: row.action,
+    /** What follows "Claude asks to". */
+    ask: approvalAsk({
+      ...row,
+      medium: typeof medium === 'string' ? medium : null,
+    }),
+    agent: row.agent_name ?? 'An agent',
+    status,
+    sentence,
+    target_id: row.target_id,
+    user_id: row.user_id,
+    result: row.result === null ? null : parseObject(row.result),
+    created_at: isoTime(row.created_at),
+    expires_at: isoTime(row.expires_at),
+    decided_at: isoTime(row.decided_at),
+    /** For the screens. No tool answers with it. */
+    decided_by: row.decided_by_email,
+  }
+}
+
+export type ApprovalJson = ReturnType<typeof approvalJson>
+
+/** Stores what the agent asks for. The same request again, while it waits, is the same approval. */
+export async function askApproval(
+  env: Bindings,
+  productId: string,
+  agentKeyId: string,
+  { action, target, userId, input = {} }: Ask,
+): Promise<ApprovalJson> {
+  const now = Date.now()
+  const db = getDb(env)
+  const stored = JSON.stringify(input)
+  const waiting = and(
+    eq(approvals.productId, productId),
+    eq(approvals.status, 'pending'),
+    gt(approvals.expiresAt, now),
+  )
+  const [same] = await db
+    .select({ id: approvals.id })
+    .from(approvals)
+    .where(
+      and(
+        waiting,
+        eq(approvals.agentKeyId, agentKeyId),
+        eq(approvals.action, action),
+        eq(approvals.input, stored),
+        sql`${approvals.targetId} IS ${target?.id ?? null}`,
+        sql`${approvals.targetRevision} IS ${target?.revision ?? null}`,
+        sql`${approvals.userId} IS ${userId ?? null}`,
+      ),
+    )
+    .limit(1)
+  const id = same?.id ?? `apr_${crypto.randomUUID()}`
+  if (!same) {
+    // Every column, in the order of the schema.
+    const inserted = await db.insert(approvals).select(sql`
+      SELECT ${id}, ${productId}, ${agentKeyId}, ${action}, ${target?.id ?? null},
+        ${target?.name ?? null}, ${target?.revision ?? null}, ${userId ?? null}, ${stored},
+        'pending', NULL, ${now}, ${now + limits.approvalTtlMs}, NULL, NULL
+      WHERE (SELECT count(*) FROM approvals WHERE ${waiting}) < ${limits.pendingApprovalsPerProduct}`)
+    if (inserted.meta.changes === 0) {
+      throw new Refusal(
+        409,
+        'approval_limit',
+        `${limits.pendingApprovalsPerProduct} requests already wait for a person. They have to be approved or rejected first, on the Agents screen.`,
+      )
+    }
+  }
+  return readApproval(env, productId, id)
+}
+
+export async function readApproval(
+  env: Bindings,
+  productId: string,
+  approvalId: string,
+): Promise<ApprovalJson> {
+  return approvalJson(
+    await requireStored(env, productId, approvalId),
+    Date.now(),
+  )
+}
+
+/** Those a person can still approve, newest first. */
+export async function listWaiting(env: Bindings, productId: string) {
+  const now = Date.now()
+  const { results } = await env.DB.prepare(
+    `${storedSelect}
+     WHERE a.product_id = ?1 AND a.status = 'pending' AND a.expires_at > ?2
+     ORDER BY a.created_at DESC, a.id DESC LIMIT ?3`,
+  )
+    .bind(productId, now, limits.pendingApprovalsPerProduct)
+    .all<Stored>()
+  return results
+    .map((row) => approvalJson(row, now))
+    .filter((approval) => approval.status === 'pending')
+}
+
+const storedMedium = z.object({ medium: z.string() })
+
+/** The stored edit of a rule. `enabled` is not in it: that is `turn_on_rule`. */
+function storedEdit(row: Stored) {
+  return {
+    ...ruleEditBody.omit({ enabled: true }).parse(parseObject(row.input)),
+    revision: row.target_revision ?? undefined,
+  }
+}
+
+/** Runs the stored action. Everything it says no to is a `Refusal`. */
+async function run(
+  env: Bindings,
+  productId: string,
+  actor: Actor,
+  row: Stored,
+): Promise<Json> {
+  const target = row.target_id ?? ''
+  const userId = row.user_id ?? ''
+  const revision = row.target_revision ?? undefined
+  switch (row.action) {
+    case 'revoke_write_key': {
+      const key = await revokeWriteKey(env, productId, actor, target)
+      return { write_key_id: key.id, revoked_at: key.revoked_at }
+    }
+    case 'send_test_message': {
+      const { result } = await testChannel(
+        env,
+        productId,
+        target,
+        channelTestBody.parse(parseObject(row.input)),
+      )
+      if (!result.ok) throw new Refusal(422, 'not_sent', result.reason)
+      return { channel_id: target, sent: true }
+    }
+    case 'remove_channel':
+      await removeChannel(env, productId, actor, target, revision)
+      return { channel_id: target, removed: true }
+    case 'turn_on_rule':
+    case 'update_rule': {
+      const { rule, warning } = await updateRule(
+        env,
+        productId,
+        actor,
+        target,
+        row.action === 'turn_on_rule'
+          ? { enabled: true, revision }
+          : storedEdit(row),
+      )
+      return {
+        rule_id: rule.id,
+        enabled: rule.enabled,
+        revision: rule.revision,
+        warning,
+      }
+    }
+    case 'delete_rule':
+      await deleteRule(env, productId, actor, target, revision)
+      return { rule_id: target, deleted: true }
+    case 'resubscribe_person': {
+      const { medium } = storedMedium.parse(parseObject(row.input))
+      await setSubscription(
+        env,
+        productId,
+        actor,
+        { userId, medium },
+        'resubscribed',
+      )
+      return { medium, subscribed: true }
+    }
+    case 'delete_person':
+      return { deleted: await deletePerson(env, productId, actor, userId) }
+  }
+}
+
+/** Why a request can no longer be decided. */
+function closed(status: ApprovalStatus, sentence: string): Refusal {
+  const code =
+    status === 'expired' || status === 'rejected'
+      ? `approval_${status}`
+      : status === 'changed'
+        ? 'changed'
+        : 'approval_used'
+  return new Refusal(
+    409,
+    code,
+    code === 'approval_used'
+      ? `This request was used already. ${sentence}`
+      : sentence,
+  )
+}
+
+/** The request while it can still be decided, else the refusal that says why not. */
+async function requirePending(
+  env: Bindings,
+  productId: string,
+  approvalId: string,
+  now: number,
+): Promise<Stored> {
+  const row = await requireStored(env, productId, approvalId)
+  const { status, sentence } = standingOf(row, now)
+  if (status !== 'pending') throw closed(status, sentence)
+  return row
+}
+
+/** One statement moves a waiting request on, so of two clicks at once only one does. */
+async function decide(
+  env: Bindings,
+  productId: string,
+  approvalId: string,
+  accountId: string,
+  status: 'running' | 'rejected',
+  now: number,
+): Promise<void> {
+  const { meta } = await getDb(env)
+    .update(approvals)
+    .set({ status, decidedBy: accountId, decidedAt: now })
+    .where(
+      and(
+        eq(approvals.id, approvalId),
+        eq(approvals.productId, productId),
+        eq(approvals.status, 'pending'),
+        gt(approvals.expiresAt, now),
+        // Its user may be deleted at this moment.
+        status === 'running' ? isNotNull(approvals.input) : undefined,
+      ),
+    )
+  if (meta.changes > 0) return
+  await requirePending(env, productId, approvalId, now)
+  throw closed('running', 'Open it again to see how it ended.')
+}
+
+/**
+ * A person says yes: the stored action runs now, once, and its answer is kept.
+ * `accountId` is the one of the browser session; there is no way to call this
+ * with an agent key.
+ */
+export async function approve(
+  env: Bindings,
+  productId: string,
+  accountId: string,
+  approvalId: string,
+): Promise<ApprovalJson> {
+  const now = Date.now()
+  const row = await requirePending(env, productId, approvalId, now)
+  await decide(env, productId, approvalId, accountId, 'running', now)
+  const finish = (status: 'done' | 'failed', result: Json) =>
+    getDb(env)
+      .update(approvals)
+      .set({ status, result: JSON.stringify(result) })
+      .where(eq(approvals.id, approvalId))
+  let result: Json
+  try {
+    result = await run(
+      env,
+      productId,
+      {
+        type: 'person',
+        id: accountId,
+        askedBy: row.agent_name ?? 'an agent',
+      },
+      row,
+    )
+  } catch (error) {
+    const refusal =
+      error instanceof Refusal
+        ? error
+        : new Refusal(
+            500,
+            'internal_error',
+            'Something went wrong on our side, so it is not sure whether it was done. Look at "Recent changes" on the Agents screen.',
+          )
+    await finish('failed', { code: refusal.code, message: refusal.message })
+    if (refusal !== error) throw error
+    throw refusal
+  }
+  await finish('done', result)
+  return readApproval(env, productId, approvalId)
+}
+
+export async function reject(
+  env: Bindings,
+  productId: string,
+  accountId: string,
+  approvalId: string,
+): Promise<ApprovalJson> {
+  const now = Date.now()
+  await requirePending(env, productId, approvalId, now)
+  await decide(env, productId, approvalId, accountId, 'rejected', now)
+  return readApproval(env, productId, approvalId)
+}
+
+/** A refusal as a sentence for the page, which still shows the rest. */
+async function orProblem<T>(
+  reading: Promise<T>,
+): Promise<{ value: T | null; problem: string | null }> {
+  try {
+    return { value: await reading, problem: null }
+  } catch (error) {
+    if (!(error instanceof Refusal)) throw error
+    return { value: null, problem: error.message }
+  }
+}
+
+/** How many people sent the rule's event in the days `ruleReach` counts. */
+async function peopleReached(
+  env: Bindings,
+  productId: string,
+  eventName: string,
+  now: number,
+): Promise<number> {
+  const row = await env.DB.prepare(
+    `SELECT count(DISTINCT user_id) AS n FROM events
+     WHERE product_id = ?1 AND name = ?2 AND received_at > ?3 AND sample = 0`,
+  )
+    .bind(productId, eventName, now - limits.reachDays * 24 * 60 * 60 * 1000)
+    .first<{ n: number }>()
+  return row?.n ?? 0
+}
+
+/** What a person has to see before a rule sends: as it is, as it would be, whom it reaches and what it says. */
+async function ruleDetails(env: Bindings, productId: string, row: Stored) {
+  const now = Date.now()
+  const id = row.target_id ?? ''
+  const edit =
+    row.action === 'update_rule'
+      ? storedEdit(row)
+      : row.action === 'turn_on_rule'
+        ? { enabled: true }
+        : null
+  const [rule, stored, plan] = await Promise.all([
+    readRule(env, productId, id),
+    findRule(env, productId, id),
+    edit ? orProblem(planRuleEdit(env, productId, id, edit)) : null,
+  ])
+  if (!stored) throw notFound('There is no rule with this id.')
+  const next: RuleRow = { ...stored, ...plan?.value?.next }
+  const [after, reach, people, preview] = await Promise.all([
+    withChannel(env, productId, next),
+    ruleReach(env, productId, next, now),
+    peopleReached(env, productId, next.eventName, now),
+    orProblem(
+      previewMessage(env, productId, {
+        event_name: next.eventName,
+        channel_id: next.channelId,
+        message: parseObject(next.message),
+      }),
+    ),
+  ])
+  return {
+    rule,
+    after,
+    reach: { ...reach, people },
+    preview: preview.value,
+    /** What would refuse it if it were approved now. */
+    problem: plan?.problem ?? null,
+    warning: plan?.value?.warning ?? null,
+  }
+}
+
+async function channelDetails(env: Bindings, productId: string, row: Stored) {
+  const channel = await findChannel(env, productId, row.target_id ?? '')
+  const used = await env.DB.prepare(
+    `SELECT name FROM rules
+     WHERE product_id = ?1 AND channel_id = ?2 AND enabled = 1 AND deleted_at IS NULL
+     ORDER BY created_at`,
+  )
+    .bind(productId, row.target_id)
+    .all<{ name: string }>()
+  return {
+    channel: channel && channelSummary(channel),
+    /** The rules that are on and send through it. */
+    live_rules: used.results.map((rule) => rule.name),
+  }
+}
+
+async function personDetails(env: Bindings, productId: string, userId: string) {
+  const [person, counted] = await Promise.all([
+    readPerson(env, productId, userId),
+    env.DB.prepare(
+      `SELECT
+         (SELECT count(*) FROM events WHERE product_id = ?1 AND user_id = ?2) AS events,
+         (SELECT count(*) FROM deliveries WHERE product_id = ?1 AND user_id = ?2) AS messages`,
+    )
+      .bind(productId, userId)
+      .first<{ events: number; messages: number }>(),
+  ])
+  return {
+    user_id: userId,
+    unsubscribed: person.unsubscribed,
+    events: counted?.events ?? 0,
+    messages: counted?.messages ?? 0,
+  }
+}
+
+async function writeKeyDetails(env: Bindings, productId: string, id: string) {
+  const [key] = await getDb(env)
+    .select({
+      name: writeKeys.name,
+      last4: writeKeys.last4,
+      createdAt: writeKeys.createdAt,
+    })
+    .from(writeKeys)
+    .where(and(eq(writeKeys.id, id), eq(writeKeys.productId, productId)))
+  return key
+    ? {
+        name: key.name,
+        last4: key.last4,
+        created_at: isoTime(key.createdAt),
+      }
+    : null
+}
+
+/** Everything the approval page shows. The details are only there while it can be approved. */
+export async function approvalPage(
+  env: Bindings,
+  productId: string,
+  approvalId: string,
+) {
+  const row = await requireStored(env, productId, approvalId)
+  const approval = approvalJson(row, Date.now())
+  const open = approval.status === 'pending'
+  const about = (...actions: ApprovalAction[]) =>
+    open && actions.includes(row.action)
+  const input = parseObject(row.input)
+  const [rule, channel, person, writeKey] = await Promise.all([
+    about('turn_on_rule', 'update_rule', 'delete_rule')
+      ? ruleDetails(env, productId, row)
+      : null,
+    about('send_test_message', 'remove_channel')
+      ? channelDetails(env, productId, row)
+      : null,
+    about('resubscribe_person', 'delete_person') && row.user_id !== null
+      ? personDetails(env, productId, row.user_id)
+      : null,
+    about('revoke_write_key')
+      ? writeKeyDetails(env, productId, row.target_id ?? '')
+      : null,
+  ])
+  return {
+    approval,
+    rule,
+    channel,
+    test: about('send_test_message')
+      ? {
+          to: typeof input.to === 'string' ? input.to : null,
+          message: input.message as Json,
+        }
+      : null,
+    person,
+    write_key: writeKey,
+  }
+}

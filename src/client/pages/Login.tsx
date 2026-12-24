@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router'
 import { api, unwrap } from '../api'
-import { setSession } from '../auth'
+import { returnPath, setSession } from '../auth'
 import {
   Button,
   buttonLook,
@@ -41,8 +41,9 @@ function useLogin(provider: string) {
         }),
       ),
     onSuccess: ({ account }) => {
+      const to = returnPath()
       setSession(queryClient, account)
-      navigate('/products', { replace: true })
+      navigate(to, { replace: true })
     },
   })
 }

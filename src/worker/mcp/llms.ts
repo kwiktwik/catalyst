@@ -1,4 +1,5 @@
 import { limits } from '../limits'
+import { toolText } from './tool'
 import { tools } from './tools'
 
 /** `/llms.txt`: what an agent that has no key yet can know. */
@@ -17,13 +18,14 @@ Plain HTTP and JSON, no SDK. \`Authorization: Bearer ck_…\`, a write key. It b
 - \`POST ${origin}/v1/track\`: one event. \`{"event": "order_paid", "user_id": "u_1", "event_id": "order_paid:o_1", "properties": {}}\`. \`202\` means accepted. The same \`event_id\` twice counts once, so a retry is safe.
 - \`POST ${origin}/v1/identify\`: facts about a user. \`{"user_id": "u_1", "traits": {"first_name": "Asha"}}\`. A \`null\` removes one.
 - \`POST ${origin}/v1/unsubscribe\` and \`/v1/resubscribe\`: \`{"user_id": "u_1", "medium": "email"}\`.
+- A key with limited access may only ping, track, identify and unsubscribe: \`403 key_scope\` for anything else.
 - A body is at most ${limits.requestBodyBytes / 1024} KB. Send only events that really happen in the app.
 
-## /mcp: an agent looks at a product
+## /mcp: an agent works on a product
 
-MCP over Streamable HTTP at \`${origin}/mcp\`. \`Authorization: Bearer ca_…\`, an agent key: one product, read only, 120 calls a minute. A person creates it on the product's Agents screen, which also gives the command for each client.
+MCP over Streamable HTTP at \`${origin}/mcp\`. \`Authorization: Bearer ca_…\`, an agent key: one product, 120 calls a minute. A person creates it on the product's Agents screen, with Read or Build access; the screen also gives the command for each client. What would message real people or delete something waits for that person's approval in the browser.
 
-${tools.map((tool) => `- \`${tool.name}\`: ${tool.description}`).join('\n')}
+${tools.map((tool) => `- \`${tool.name}\`: ${toolText(tool)}`).join('\n')}
 
 Start with \`check_setup\`. Addresses are masked and unsubscribe links are removed from every result.
 

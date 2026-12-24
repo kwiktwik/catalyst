@@ -167,7 +167,7 @@ export function SettingsLayout() {
             <li key={tab.to}>
               <NavLink
                 to={tab.to}
-                end
+                end={tab.to === '.'}
                 className={({ isActive }) =>
                   `-mb-px block border-b-2 px-1 py-2 ${isActive ? 'border-accent font-medium text-accent' : 'border-transparent text-muted hover:text-ink'}`
                 }
