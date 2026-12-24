@@ -4,8 +4,12 @@ import {
   deliveryFix,
   deliverySentence,
   type ExplainedDelivery,
-  type Place,
+  isOver,
+  notSentAgainSentence,
+  placePath,
 } from '../worker/explain'
+import { messageTask } from './agent-block'
+import { AskAgent } from './agent-key'
 import { api, live, unwrap } from './api'
 import { personPath } from './paths'
 import { rulePath } from './rules/model'
@@ -99,19 +103,6 @@ export function firstLine(
   return null
 }
 
-function fixPath(productId: string, delivery: Delivery, place: Place): string {
-  switch (place) {
-    case 'rule':
-      return rulePath(productId, delivery.rule_id)
-    case 'new_rule':
-      return rulePath(productId, 'new')
-    case 'channel':
-      return `/products/${productId}/channels/${delivery.channel_id}/edit`
-    case 'person':
-      return personPath(productId, delivery.user_id)
-  }
-}
-
 /** Why it stands where it does, and the one thing to do about it. */
 function WhyAndFix({
   productId,
@@ -121,7 +112,6 @@ function WhyAndFix({
   delivery: Delivery
 }) {
   const fix = deliveryFix(delivery)
-  const over = delivery.status === 'skipped' || delivery.status === 'failed'
   return (
     <>
       <MessageBadge delivery={delivery} />
@@ -130,15 +120,14 @@ function WhyAndFix({
         {fix ? (
           <Detail label="Fix">
             <p>{fix.text}</p>
-            {over ? (
-              <p className="mt-1 text-muted">
-                This message is not sent again. A change counts from the next
-                event on.
-              </p>
+            {isOver(delivery) ? (
+              <p className="mt-1 text-muted">{notSentAgainSentence}</p>
             ) : null}
             {fix.link ? (
               <div className="mt-2">
-                <ButtonLink to={fixPath(productId, delivery, fix.link.place)}>
+                <ButtonLink
+                  to={`/products/${productId}/${placePath(fix.link.place, delivery)}`}
+                >
                   {fix.link.label}
                 </ButtonLink>
               </div>
@@ -305,7 +294,12 @@ export function MessageDrawer({
       ) : (
         <SkeletonRows />
       )}
-      {delivery ? <Facts productId={productId} delivery={delivery} /> : null}
+      {delivery ? (
+        <>
+          <AskAgent productId={productId} task={messageTask(delivery)} />
+          <Facts productId={productId} delivery={delivery} />
+        </>
+      ) : null}
     </Drawer>
   )
 }

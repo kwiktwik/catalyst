@@ -12,6 +12,7 @@ const menu = [
   { to: 'people', label: 'People' },
   { to: 'events', label: 'Events' },
   { to: 'channels', label: 'Channels' },
+  { to: 'agents', label: 'Agents' },
   { to: 'settings', label: 'Settings' },
 ]
 

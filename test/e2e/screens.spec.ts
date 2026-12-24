@@ -177,6 +177,7 @@ for (const { name: size, width, height } of sizes) {
         ['people', 'No people yet'],
         ['events', 'No events yet'],
         ['channels', 'No channels yet'],
+        ['agents', 'Connect an agent'],
         ['settings/keys', 'No write keys yet'],
         ['people/nobody', 'No such user yet'],
       ] as const) {
@@ -242,6 +243,9 @@ for (const { name: size, width, height } of sizes) {
         page.getByRole('list', { name: 'What happened' }),
       ).toBeVisible()
       await check(page, 'messages drawer', size)
+      await page.getByRole('button', { name: 'Copy for agent' }).click()
+      await expect(page.getByText('Create key and copy')).toBeVisible()
+      await check(page, 'messages drawer agent', size)
       await open('messages?status=failed')
       await expect(
         page.getByRole('button', { name: 'Clear filters' }),
@@ -312,6 +316,15 @@ for (const { name: size, width, height } of sizes) {
       await check(page, 'channels connect', size)
       await open(`channels/${whatsApp}/edit`)
       await check(page, 'channels edit', size)
+
+      await open('agents')
+      await page.getByLabel('Key name').fill(longName)
+      await page.getByRole('button', { name: 'Create key and copy' }).click()
+      await expect(page.getByText('It is shown only once')).toBeVisible()
+      await expect(page.locator('tbody tr')).toHaveCount(2)
+      await check(page, 'agents', size)
+      await page.getByRole('tab', { name: 'Cursor' }).click()
+      await check(page, 'agents cursor', size)
 
       await open('settings')
       await expect(page.getByText('90 days')).toBeVisible()

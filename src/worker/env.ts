@@ -5,6 +5,8 @@ declare namespace Cloudflare {
     SENDS: Queue
     AUTH_LIMITER: RateLimit
     INGEST_LIMITER: RateLimit
+    /** `/mcp`, per agent key. */
+    AGENT_LIMITER: RateLimit
     ALLOW_SIGNUP: string
     /** Comma-separated login provider ids (src/worker/auth/providers). */
     LOGIN_PROVIDERS: string

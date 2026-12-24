@@ -22,7 +22,9 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@modelcontextprotocol/server": "^2.6.0",
     "@tanstack/react-query": "^5.108.8",
+    "agents": "0.38.1",
     "drizzle-orm": "^0.45.4",
     "hono": "^5.0.3",
     "react": "^19.3.1",
@@ -36,6 +38,7 @@
     "@cloudflare/vite-plugin": "^1.72.3",
     "@cloudflare/vitest-plugin": "1.13.0",
     "@cloudflare/workers-types": "^5.20261217.1",
+    "@modelcontextprotocol/client": "^2.6.0",
     "@playwright/test": "1.66.1",
     "@tailwindcss/vite": "^4.3.5",
     "@types/node": "^26.6.12",

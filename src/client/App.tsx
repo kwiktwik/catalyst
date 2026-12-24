@@ -5,6 +5,7 @@ import {
   useParams,
 } from 'react-router'
 import { GuestOnly, RequireAuth } from './auth'
+import { AgentsPage } from './pages/Agents'
 import { ChannelEditPage, ChannelsPage, ConnectPage } from './pages/Channels'
 import { EventsPage } from './pages/Events'
 import { HomePage } from './pages/Home'
@@ -64,6 +65,7 @@ export const routes: RouteObject[] = [
           { path: 'channels/new', element: <ConnectPage /> },
           { path: 'channels/new/:kind', element: <ConnectPage /> },
           { path: 'channels/:channelId/edit', element: <ChannelEditPage /> },
+          { path: 'agents', element: <AgentsPage /> },
           {
             path: 'settings',
             element: <SettingsLayout />,

@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
+import { buildSetupPrompt, nextAgentKeyName } from '../../worker/agent-prompt'
 import { limits } from '../../worker/limits'
-import { buildSetupPrompt, nextAgentKeyName } from '../agent-prompt'
 import { api, unwrap } from '../api'
 import {
   Button,

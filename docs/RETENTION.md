@@ -26,7 +26,7 @@ It deletes 1000 rows at a time and at most 100,000 rows per table a run. What is
 
 At the end it writes `prune_last_run_at` and `prune_last_counts` (JSON, rows per table) to `meta`, and logs `cron_prune`. `/health` `prune_age_seconds` is the age of the last finished run, `null` before the first. The counts are for the whole deployment, so no account sees them: `GET /api/products/:id/settings` answers only when the last run finished (`last_prune.ran_at`).
 
-A new table with a `product_id` must be added to `productTables` in `prune.ts`, or a deleted product keeps its rows there and is never removed.
+A new table with a `product_id` must be added to `productTables` in `prune.ts`, or a deleted product keeps its rows there and is never removed. It has no foreign key to `products`, so add it to `looseTables` too: after a rollback, an older Worker removes a product without knowing the table, and the next prune then removes the rows left behind.
 
 The vars are read by `retention` in `limits.ts`: missing or not a number means 90 (events) and 180 (deliveries), and anything under 31 means 31, so an event always outlives the longest wait (30 days). How to change them: docs/DEPLOY.md.
 
@@ -50,6 +50,7 @@ URL-encode the id. It removes the user's profile, events and deliveries in this 
 **Settings**, then type the product's name. `DELETE /api/products/:id` sets `deleted_at`. From then on:
 
 - it is not in the list, and every `/api/products/:id/…` route answers `404`;
+- `/mcp` answers `401` for its agent keys at once;
 - `/v1` answers `401` for its keys, within the 60 seconds an isolate may cache a key (docs/ACCOUNTS.md);
 - an event still accepted or queued in that time is dropped by the events consumer;
 - a waiting delivery ends `skipped: rule_off` when it is due.

@@ -428,12 +428,15 @@ export function buildRulePrompt({
 }
 
 /** Picks a short, readable default name for a key created from the one-click agent setup flow. */
-export function nextAgentKeyName(existing: { name: string }[]): string {
+export function nextAgentKeyName(
+  existing: { name: string }[],
+  base = 'Agent setup',
+): string {
   const used = new Set(existing.map((key) => key.name))
-  if (!used.has('Agent setup')) return 'Agent setup'
+  if (!used.has(base)) return base
   for (let i = 2; i < 100; i++) {
-    const candidate = `Agent setup ${i}`
+    const candidate = `${base} ${i}`
     if (!used.has(candidate)) return candidate
   }
-  return 'Agent setup'
+  return base
 }

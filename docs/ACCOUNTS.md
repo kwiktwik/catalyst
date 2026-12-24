@@ -71,9 +71,11 @@ With no product yet, `/products` asks one question, the product's name, and open
 
 `GET /api/products/:id/keys`, `POST /api/products/:id/keys` (`name`), `DELETE /api/products/:id/keys/:keyId` (revoke).
 
-- A key is `ck_` plus 32 random bytes in base64url (`ck_` and 43 characters). Only the create call returns it, in `secret`. D1 keeps its SHA-256 (`key_hash`) and its last 4 characters; the Home, Settings → Write keys and empty Events screens can create a key and embed it once straight into a copy-ready agent prompt (`src/client/agent-prompt.ts`) that lives only in screen state. The Write keys screen also supports naming a key manually.
+- A key is `ck_` plus 32 random bytes in base64url (`ck_` and 43 characters). Only the create call returns it, in `secret`. D1 keeps its SHA-256 (`key_hash`) and its last 4 characters; the Home, Settings → Write keys and empty Events screens can create a key and embed it once straight into a copy-ready agent prompt (`src/worker/agent-prompt.ts`) that lives only in screen state. The Write keys screen also supports naming a key manually.
 - A product has at most 5 active keys. The sixth create answers `409 key_limit`. The insert counts the active keys in the same statement, so two creates at once cannot both pass.
 - Revoke sets `revoked_at`. The row stays and is listed as revoked.
+
+Agent keys (`ca_…`) are another kind, for `/mcp` only: docs/MCP.md.
 
 ### The `/v1` check
 
