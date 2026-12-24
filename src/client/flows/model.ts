@@ -3,10 +3,9 @@ import { useSyncExternalStore } from 'react'
 import { buildFlowPrompt } from '../../worker/agent-prompt'
 import { flowPlace } from '../../worker/explain'
 import type { DraftStep, FlowDraft } from '../../worker/flows/definition'
-import { conditionText, durationLabel } from '../../worker/flows/words'
+import type { LastChange } from '../../worker/services/changes'
 import { flowTask } from '../agent-block'
 import { api, live, unwrap } from '../api'
-import type { Message } from '../message-editor'
 import type { Channel, Kind } from '../rules/model'
 import type { Tone } from '../ui'
 import { allSteps, newStepId } from './tree'
@@ -31,6 +30,8 @@ export type Flow = {
   draft: FlowDraft
   /** Sent back with an edit, so an edit made meanwhile is not lost. */
   revision: number
+  /** Only when it was read, not in the answer to an own save. */
+  last_change?: LastChange | null
 }
 
 export type Problem = { step_id: string | null; field: string; message: string }
@@ -80,14 +81,14 @@ export type ListedFlow = InferResponseType<
 export function flowQuery(productId: string, flowId: string) {
   return {
     queryKey: ['flow', productId, flowId] as const,
-    queryFn: async () =>
-      (
-        await unwrap(
-          api.products[':id'].flows[':flowId'].$get({
-            param: { id: productId, flowId },
-          }),
-        )
-      ).flow as Flow,
+    queryFn: async () => {
+      const { flow, last_change } = await unwrap(
+        api.products[':id'].flows[':flowId'].$get({
+          param: { id: productId, flowId },
+        }),
+      )
+      return { ...(flow as Flow), last_change }
+    },
     // Who is inside changes by itself, and someone else may edit it.
     ...live,
   }
@@ -157,53 +158,10 @@ export function newStep(
   }
 }
 
-/** The first words a message says: its template's name, or its first text. */
-export function messageText(message: Message, kind: Kind | undefined): string {
-  for (const { key } of kind?.messageFields ?? []) {
-    const value = message[key]
-    if (typeof value === 'string' && value.trim() !== '') return value.trim()
-  }
-  return ''
-}
-
-/** A step in one line, and more about it below. */
-export function stepWords(
-  step: DraftStep,
-  channels: Channel[],
-  kinds: Kind[],
-): { title: string; detail: string | null } {
-  switch (step.type) {
-    case 'wait':
-      return {
-        title: step.seconds ? `Wait ${durationLabel(step.seconds)}` : 'Wait',
-        detail: null,
-      }
-    case 'message': {
-      const channel = channels.find((one) => one.id === step.channel_id)
-      const kind = kinds.find((one) => one.kind === channel?.kind)
-      const text = messageText(step.message, kind)
-      return {
-        title: `Message · ${channel?.name ?? 'no channel'}`,
-        detail: text === '' ? null : text,
-      }
-    }
-    case 'condition':
-      return {
-        title:
-          step.all.length === 0
-            ? 'If'
-            : `If ${step.all.map(conditionText).join(' and ')}`,
-        detail: null,
-      }
-    case 'end':
-      return { title: 'End', detail: null }
-  }
-}
-
-/** What a coding agent does for this flow: make the app send what it needs. */
+/** What a coding agent does for this flow: make the app send what it needs, finish the draft and check it. */
 export function agentTaskOf(
   productId: string,
-  { name, draft }: Pick<Flow, 'name' | 'draft'>,
+  { id, name, draft }: Pick<Flow, 'id' | 'name' | 'draft'>,
   channels: Channel[],
   kinds: Kind[],
 ) {
@@ -233,7 +191,7 @@ export function agentTaskOf(
       }),
     },
   })
-  return flowTask(event, prompt)
+  return flowTask({ id, event }, prompt)
 }
 
 const wide = '(min-width: 1024px)'

@@ -1,6 +1,7 @@
 import { type ReactNode, useId, useState } from 'react'
 import {
   type AgentTask,
+  checkFlowTask,
   connectChannelTask,
   createRuleTask,
   testRuleTask,
@@ -17,15 +18,16 @@ import type { SetupStep } from './model'
 /** The same step for a coding agent. Step 1 has its own block. */
 function agentTask({ id, next }: SetupStep): AgentTask | null {
   const rule = next?.rule
+  const flow = next?.flow
   switch (id) {
     case 'connect_channel':
       return connectChannelTask()
     case 'write_message':
       return createRuleTask()
     case 'test':
-      return rule ? testRuleTask(rule) : null
+      return rule ? testRuleTask(rule) : flow ? checkFlowTask(flow) : null
     case 'turn_on':
-      return rule ? turnOnRuleTask(rule) : null
+      return rule ? turnOnRuleTask(rule) : flow ? checkFlowTask(flow) : null
     default:
       return null
   }

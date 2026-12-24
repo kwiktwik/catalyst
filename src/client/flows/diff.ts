@@ -1,0 +1,163 @@
+import type { DraftStep, FlowDraft } from '../../worker/flows/definition'
+import { isSame } from '../../worker/flows/same'
+import { conditionText, durationLabel } from '../../worker/flows/words'
+import { type Difference, labelOf, valueText } from '../differences'
+import {
+  entryLabels,
+  type StepChannel,
+  type StepKind,
+  stepWords,
+} from './step-words'
+import { allSteps } from './tree'
+
+/**
+ * What a publish changes for the people who come in from then on
+ * (docs/MCP.md, "Approvals"). Every part of a definition is compared as it is
+ * stored, not as it reads: when two are not the same, a row says so.
+ */
+
+/** The ids of the steps in both, nested as they are: when it differs, a step was moved. */
+function shapeOf(steps: DraftStep[], both: ReadonlySet<string>): unknown[] {
+  return steps.flatMap((step) => {
+    const inside =
+      step.type === 'condition'
+        ? [shapeOf(step.yes, both), shapeOf(step.no, both)]
+        : []
+    // A step that is gone or new has its own row; what was inside it did move.
+    return both.has(step.id) || inside.some((side) => side.length > 0)
+      ? [[both.has(step.id) ? step.id : null, ...inside]]
+      : []
+  })
+}
+
+export function flowDifferences(
+  live: FlowDraft,
+  next: FlowDraft,
+  channels: StepChannel[],
+  kinds: StepKind[],
+): Difference[] {
+  const rows: Difference[] = []
+  const compare = <T>(
+    label: string,
+    a: T,
+    b: T,
+    words: (value: T) => string,
+  ) => {
+    if (!isSame(a, b)) rows.push({ label, before: words(a), after: words(b) })
+  }
+  const name = (event: string) => event || 'Not chosen'
+
+  compare('Starts on', live.trigger.event, next.trigger.event, name)
+  compare(
+    'Only when',
+    live.trigger.conditions,
+    next.trigger.conditions,
+    (list) => list.map(conditionText).join('\n') || 'Every time',
+  )
+  compare('Same person', live.entry, next.entry, (entry) => entryLabels[entry])
+  compare(
+    'Ends early on',
+    live.exit_events,
+    next.exit_events,
+    (list) => list.map(name).join('\n') || 'Nothing',
+  )
+
+  const before = allSteps(live.steps)
+  const after = allSteps(next.steps)
+  const kindOf = (channelId: string | null) => {
+    const channel = channels.find((one) => one.id === channelId)
+    return kinds.find((one) => one.kind === channel?.kind)
+  }
+  /** The step whole, as a new or removed one is shown. */
+  const whole = (step: DraftStep) => {
+    const { title } = stepWords(step, channels, kinds)
+    if (step.type !== 'message') return title
+    const fields = kindOf(step.channel_id)?.messageFields
+    return [
+      title,
+      ...Object.entries(step.message).map(
+        ([key, value]) => `${labelOf(fields, key)}: ${valueText(value)}`,
+      ),
+    ].join('\n')
+  }
+  const old = new Map(before.map((step) => [step.id, step]))
+  /** Steps that stay what they are: the same id and the same type. */
+  const kept = new Set<string>()
+
+  after.forEach((step, index) => {
+    const label = `Step ${index + 1}`
+    const was = old.get(step.id)
+    if (was?.type !== step.type) {
+      rows.push({
+        label: `${label}, new`,
+        before: 'Not there',
+        after: whole(step),
+      })
+      return
+    }
+    kept.add(step.id)
+    if (step.type === 'wait' && was.type === 'wait') {
+      compare(label, was.seconds, step.seconds, (seconds) =>
+        seconds ? `Wait ${durationLabel(seconds)}` : 'Wait',
+      )
+    }
+    if (step.type === 'condition' && was.type === 'condition') {
+      compare(`${label}, checks`, was.all, step.all, (all) =>
+        all.map(conditionText).join('\nand '),
+      )
+    }
+    if (step.type === 'message' && was.type === 'message') {
+      compare(
+        `${label}, channel`,
+        was.channel_id,
+        step.channel_id,
+        (id) => channels.find((one) => one.id === id)?.name ?? 'A removed one',
+      )
+      const fields = kindOf(step.channel_id)?.messageFields
+      for (const key of new Set([
+        ...Object.keys(was.message),
+        ...Object.keys(step.message),
+      ])) {
+        compare(
+          `${label}, ${labelOf(fields, key)}`,
+          was.message[key],
+          step.message[key],
+          valueText,
+        )
+      }
+    }
+  })
+  before.forEach((step, index) => {
+    if (kept.has(step.id)) return
+    rows.push({
+      label: `Step ${index + 1} before, removed`,
+      before: whole(step),
+      after: 'Not there',
+    })
+  })
+  if (!isSame(shapeOf(live.steps, kept), shapeOf(next.steps, kept))) {
+    const outline = (steps: DraftStep[], all: DraftStep[], into = ''): string =>
+      steps
+        .map((step) => {
+          const line = `${into}${all.indexOf(step) + 1}. ${stepWords(step, channels, kinds).title}`
+          if (step.type !== 'condition') return line
+          return [
+            line,
+            ...(['yes', 'no'] as const).map((side) =>
+              step[side].length === 0
+                ? ''
+                : `${into}   ${side === 'yes' ? 'Yes' : 'No'}:\n${outline(step[side], all, `${into}   `)}`,
+            ),
+          ]
+            .filter(Boolean)
+            .join('\n')
+        })
+        .join('\n')
+    rows.push({
+      label: 'Order of the steps',
+      before: outline(live.steps, before),
+      after: outline(next.steps, after),
+    })
+  }
+  return rows
+}

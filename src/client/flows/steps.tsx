@@ -6,7 +6,7 @@ import { limits } from '../../worker/limits'
 import type { Channel, Kind } from '../rules/model'
 import { Menu, type MenuItem, RowMenu, StatusBadge, type Tone } from '../ui'
 import { type Icon, StepIcon } from './icons'
-import { stepWords } from './model'
+import { stepWords } from './step-words'
 import {
   allSteps,
   findStep,

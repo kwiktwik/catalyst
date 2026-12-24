@@ -241,21 +241,47 @@ export function ruleTask(rule: { id: string }, prompt: string): AgentTask {
   }
 }
 
-/** Where a new flow is started. Agents get the tools for it in a later version. */
-export function planFlowTask(newFlowUrl: string): AgentTask {
+/** Where a new flow is started. */
+export function createFlowTask(): AgentTask {
   return {
-    access: 'read',
-    task: `Help me plan a flow in Catalyst: messages with waits and conditions between them that one event starts. Call list_events and list_channels to see what is there. Ask me what the messages are for, who should get them, and what should end them early. Then give me the event that starts it, each step in order with the text of every message, and the events that end it. You cannot build it yourself yet: I do that at ${newFlowUrl}. If this app does not send one of those events, add it where it really happens.`,
+    access: 'build',
+    task: 'Help me build a flow in Catalyst: messages with waits and conditions between them that one event starts. Call get_guide with {"step": "flows"} for the format, and list_event_names and list_channels to see what is there. If I have not said it, ask me what the messages are for, who should get them and what should end them early. If this app does not send one of those events, add it where it really happens.\n\nThen call create_flow: it is a draft and sends nothing. Correct everything under "problems" with update_flow, call test_flow, and show me every message. When I like them, call publish_flow with the revision. It answers with a link: show it to me and stop. Only I can turn a flow on.',
     check:
-      'list_events shows each event the plan uses, once this app has sent it.',
+      'get_flow with the new flow_id returns an empty "problems" list and the messages we agreed on. After I say I approved it, get_approval returns "status": "done" and get_flow returns "status": "on".',
+  }
+}
+
+/** Testing a flow and asking for its publish. */
+function checkFlow(id: string): string {
+  return `Check it with test_flow {"flow_id": ${id}}: it sends nothing. Show me every message, and everything under "stops", and fix what you can. Then call publish_flow with the revision that test_flow returned. It answers with a link: show it to me and stop. Only I can turn a flow on.`
+}
+
+const flowDone =
+  'After I say I approved it, get_approval returns "status": "done" and get_flow returns "status": "on".'
+
+/** Steps 4 and 5 of Home, when they are about a flow. */
+export function checkFlowTask(flow: { id: string; name: string }): AgentTask {
+  const id = quoted(flow.id)
+  return {
+    access: 'build',
+    task: `Test the Catalyst flow ${quoted(flow.name)} and get it ready to turn on. Call get_flow with {"flow_id": ${id}}. If there is something under "problems", correct it with update_flow. ${checkFlow(id)}`,
+    check: `test_flow with {"flow_id": ${id}} returns "would_start": true, and "would_send": true for each message on the path. ${flowDone}`,
   }
 }
 
 /** On one flow: `prompt` says what this app has to send for it. */
-export function flowTask(event: string, prompt: string): AgentTask {
+export function flowTask(
+  flow: { id: string; event: string },
+  prompt: string,
+): AgentTask {
+  const id = quoted(flow.id)
   return {
-    access: 'read',
-    task: `${prompt}\n\nDo not change the flow: I edit it in Catalyst myself.`,
-    check: `After this app sent it, list_events shows ${quoted(event)} with the properties above, and get_person with that user id shows the traits.`,
+    access: 'build',
+    task: [
+      `First, the events. ${prompt}`,
+      `Then the flow itself. Call get_flow with {"flow_id": ${id}}. What is under "problems" is still missing, such as the words of a message: write it. Change nothing else unless I ask for it. Send the whole "definition" and the "revision" you read with update_flow. That changes the draft only; people go on with the live version. get_guide with {"step": "flows"} has the format.`,
+      checkFlow(id),
+    ].join('\n\n'),
+    check: `After this app sent it, list_events shows ${quoted(flow.event)} with the properties above. test_flow with {"flow_id": ${id}} returns "would_start": true, and "would_send": true for each message on the path. ${flowDone}`,
   }
 }

@@ -1,4 +1,4 @@
-import { getChannel } from '../channels'
+import { getChannel, messagesName } from '../channels'
 import type { Bindings } from '../env'
 import { allSteps } from '../flows/check'
 import type { FlowDraft } from '../flows/definition'
@@ -76,6 +76,7 @@ export async function flowDetails(
         const adapter = getChannel(channelOf(step.channel_id)?.kind ?? '')
         return {
           step_id: step.id,
+          medium: adapter?.medium ?? null,
           /** Filled in with `event`; `null` without one, or without its channel. */
           filled:
             event && adapter
@@ -84,6 +85,10 @@ export async function flowDetails(
         }
       }),
   )
+  const mediums = new Set(
+    messages.flatMap(({ medium }) => (medium === null ? [] : [medium])),
+  )
+  const [medium] = mediums
   const refused = checked?.problems.length
     ? unfinished(checked.problems, 'publish it').message
     : null
@@ -101,6 +106,11 @@ export async function flowDetails(
     })),
     reach: { ...reach, people: reached },
     most_messages: mostMessages(next.steps),
+    /** What they are called together: "emails", or "messages" when they are of more than one kind. */
+    messages_name:
+      medium !== undefined && mediums.size === 1
+        ? messagesName(medium)
+        : 'messages',
     /** Whose event and traits the messages are filled in with. */
     event: event && {
       event_id: event.eventId,

@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, Outlet, useNavigate } from 'react-router'
-import { planFlowTask } from '../agent-block'
+import { createFlowTask } from '../agent-block'
 import { AskAgent } from '../agent-key'
 import { api, unwrap } from '../api'
 import { type Flow, flowPath, flowQuery, flowsKey } from '../flows/model'
@@ -28,7 +28,7 @@ export function FlowsOnly() {
   return flowsOn ? <Outlet /> : <Moved to={rulePath(productId)} />
 }
 
-/** Three starting points, and the block that lets an agent plan one. */
+/** Three starting points, and the block that lets an agent build one. */
 export function NewFlowPage() {
   const productId = useProductId()
   const navigate = useNavigate()
@@ -97,13 +97,7 @@ export function NewFlowPage() {
         </Link>
       </p>
       <div className={`${cardLook} p-4 sm:p-6`}>
-        <AskAgent
-          productId={productId}
-          task={planFlowTask(
-            `${window.location.origin}${flowPath(productId, 'new')}`,
-          )}
-          heading="h2"
-        />
+        <AskAgent productId={productId} task={createFlowTask()} heading="h2" />
       </div>
     </section>
   )

@@ -17,7 +17,8 @@ import {
   SkeletonRows,
   Table,
 } from '../ui'
-import { people, stepWords, useWide } from './model'
+import { people, useWide } from './model'
+import { stepWords } from './step-words'
 import { Card, startPart } from './steps'
 import { allSteps } from './tree'
 

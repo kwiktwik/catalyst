@@ -5,7 +5,12 @@ import { useNavigate, useSearchParams } from 'react-router'
 import type { DraftStep, FlowDraft } from '../../worker/flows/definition'
 import { useCopyBlock } from '../agent-key'
 import { ApiError, api, unwrap } from '../api'
-import { conflictOf, EditConflict, useReadAgain } from '../changes'
+import {
+  ChangedByOther,
+  conflictOf,
+  EditConflict,
+  useReadAgain,
+} from '../changes'
 import { messageProblem, templatesQuery } from '../message-editor'
 import type { Channel, Kind, SeenEventName } from '../rules/model'
 import { usePreview } from '../rules/preview'
@@ -595,7 +600,12 @@ export function FlowBuilder({
               variant="quiet"
               onClick={() =>
                 copyBlock(
-                  agentTaskOf(productId, { name, draft }, channels, kinds),
+                  agentTaskOf(
+                    productId,
+                    { id: flow.id, name, draft },
+                    channels,
+                    kinds,
+                  ),
                 )
               }
             >
@@ -644,6 +654,13 @@ export function FlowBuilder({
         {said}
       </p>
       {problem}
+      {auto.changedBy ? (
+        <ChangedByOther
+          what="flow"
+          change={auto.changedBy}
+          onSeen={auto.seen}
+        />
+      ) : null}
       <ErrorLine message={live.error ? sentenceOf(live.error) : undefined} />
       <ErrorLine
         message={copying.error ? sentenceOf(copying.error) : undefined}

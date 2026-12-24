@@ -2,6 +2,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import type { FlowDraft } from '../../worker/flows/definition'
 import { isSame } from '../../worker/flows/same'
+import type { LastChange } from '../../worker/services/changes'
 import { api, unwrap } from '../api'
 import { conflictOf } from '../changes'
 import { type Flow, flowQuery } from './model'
@@ -36,6 +37,8 @@ export function useAutosave(productId: string, flow: Flow) {
   const [busy, setBusy] = useState(0)
   /** Rises when the form was filled in anew, so inputs that keep their own text start again. */
   const [fills, setFills] = useState(0)
+  /** Who changed what is on the screen while it was open, until the person has seen it. */
+  const [changedBy, setChangedBy] = useState<LastChange | null>(null)
   // The same as the state, for what runs between two renders.
   const now = useRef({ form, saved, base })
   const line = useRef<Promise<unknown>>(Promise.resolve())
@@ -145,9 +148,17 @@ export function useAutosave(productId: string, flow: Flow) {
   const outdated = flow.revision > base && !dirty && busy === 0
   const show = useRef(load)
   useEffect(() => {
-    show.current = load
+    show.current = (theirs) => {
+      if (isDirty()) return
+      // Only the status or who is inside may be new.
+      if (theirs.last_change && !isSame(formOf(theirs), now.current.form)) {
+        setChangedBy(theirs.last_change)
+      }
+      load(theirs)
+    }
   })
   useEffect(() => {
+    // Something may have been typed since the page was drawn: the next save finds out.
     if (outdated) show.current(flow)
   }, [outdated, flow])
 
@@ -159,6 +170,8 @@ export function useAutosave(productId: string, flow: Flow) {
     saving,
     error,
     fills,
+    changedBy,
+    seen: () => setChangedBy(null),
     change,
     load,
     flush: () => inLine(saveAll),

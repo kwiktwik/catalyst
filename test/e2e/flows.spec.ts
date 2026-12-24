@@ -610,9 +610,13 @@ for (const { name: size, width, height } of sizes) {
       await expect(name).toHaveValue('Theirs again')
       await saved(page)
 
-      // With nothing typed here, theirs simply shows.
+      // With nothing typed here, theirs simply shows, and who it was.
       await theirs('Theirs once more')
       await expect(name).toHaveValue('Theirs once more', { timeout: 15_000 })
+      const changed = page.getByText(/^Changed by you, .*as it is now\.$/)
+      await expect(changed).toBeVisible()
+      await page.getByRole('button', { name: 'OK', exact: true }).click()
+      await expect(changed).toHaveCount(0)
     })
   })
 }

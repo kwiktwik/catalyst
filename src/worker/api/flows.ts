@@ -61,11 +61,16 @@ export const flowRoutes = new Hono<AppEnv>()
       201,
     ),
   )
-  .get('/flows/:flowId', ownProduct, async (c) =>
-    c.json({
-      flow: await readFlow(c.env, c.var.productId, c.req.param('flowId')),
-    }),
-  )
+  .get('/flows/:flowId', ownProduct, async (c) => {
+    const { productId } = c.var
+    const flow = await readFlow(c.env, productId, c.req.param('flowId'))
+    const last = await lastChanges(c.env, productId, [flow.id])
+    return c.json({
+      flow,
+      /** `null` when the log does not have it. */
+      last_change: last.get(flow.id) ?? null,
+    })
+  })
   /** The name, the whole draft or both, and the `revision` they were read at: `409 changed` when it is not the stored one. */
   .patch('/flows/:flowId', ownProduct, jsonBody(flowEditBody), async (c) =>
     c.json({
