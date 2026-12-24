@@ -22,12 +22,13 @@ import {
   inputLook,
   labelLook,
   linkLook,
+  SkeletonRows,
   StatusBadge,
   Tabs,
   useToast,
 } from './ui'
 
-/** The keys of `/mcp` on the screens: which client a person uses, creating a key, and the block that holds it. */
+/** Who may use `/mcp`, on the screens: which client a person uses, creating a key, and the block that holds it. */
 
 export function agentsPath(productId: string): string {
   return `/products/${productId}/agents`
@@ -41,6 +42,17 @@ export function agentKeysQuery(productId: string) {
         api.products[':id']['agent-keys'].$get({ param: { id: productId } }),
       ),
   }
+}
+
+/** Not revoked, and a sign-in has not run out. */
+export function isActiveAgent(key: {
+  revoked_at: string | null
+  expires_at: string | null
+}): boolean {
+  return (
+    !key.revoked_at &&
+    (key.expires_at === null || Date.parse(key.expires_at) > Date.now())
+  )
 }
 
 const clientKey = 'catalyst.agent-client'
@@ -138,12 +150,15 @@ function AccessChoice({
 /** For a menu: copies the block of a task without a key, for the client the person uses. */
 export function useCopyBlock(productId: string) {
   const toast = useToast()
+  const agents = useQuery(agentKeysQuery(productId))
   return async (task: AgentTask) => {
     const { origin } = window.location
     const block = buildAgentBlock({
       client: storedClient(),
       origin,
+      productId,
       agentsUrl: `${origin}${agentsPath(productId)}`,
+      signIn: agents.data?.sign_in ?? false,
       agentKey: null,
       ...task,
     })
@@ -155,7 +170,11 @@ export function useCopyBlock(productId: string) {
   }
 }
 
-/** The block for one task, with a tab per client. A key is in it only after the person asked for one. */
+/**
+ * The block for one task, with a tab per client. Where agents can sign in with
+ * the browser it holds the address alone. A key is in it only after the person
+ * asked for one.
+ */
 export function AgentBlock({
   productId,
   task,
@@ -179,17 +198,23 @@ export function AgentBlock({
   } | null>(null)
   const keys = useQuery(agentKeysQuery(productId))
   const taken = keys.data?.keys ?? []
-  const active = taken.filter((key) => !key.revoked_at).length
+  const active = taken.filter(isActiveAgent).length
   const atLimit = active >= limits.activeAgentKeysPerProduct
+
+  const canSignIn = keys.data?.sign_in ?? false
+  const [withKey, setWithKey] = useState(false)
+  const signIn = canSignIn && !withKey
 
   const blockWith = (agentKey: string | null) =>
     buildAgentBlock({
       client,
       origin: window.location.origin,
+      productId,
+      signIn,
       agentsUrl: `${window.location.origin}${agentsPath(productId)}`,
       agentKey,
       ...task,
-      access,
+      access: signIn ? task.access : access,
     })
   const create = useMutation({
     mutationFn: () =>
@@ -204,6 +229,8 @@ export function AgentBlock({
   })
   const block = blockWith(fresh?.secret ?? null)
 
+  // Which of the two blocks it is depends on the answer.
+  if (keys.isPending) return <SkeletonRows />
   return (
     <Tabs
       label="Your coding agent"
@@ -212,7 +239,13 @@ export function AgentBlock({
       onSelect={choose}
     >
       <div className="space-y-3">
-        {fresh ? (
+        {signIn ? (
+          <p className="text-muted">
+            Your agent opens Catalyst in your browser. There you choose the
+            product and whether the agent may read or also build. There is no
+            key to copy.
+          </p>
+        ) : fresh ? (
           <p role="status">
             <StatusBadge tone="good">
               {fresh.copied ? 'Key created and block copied' : 'Key created'}
@@ -254,7 +287,7 @@ export function AgentBlock({
           </>
         )}
         <div className="flex flex-wrap gap-2">
-          {fresh ? (
+          {signIn || fresh ? (
             <CopyButton text={block} label="Copy block" variant={variant} />
           ) : (
             <>
@@ -268,6 +301,11 @@ export function AgentBlock({
               <CopyButton text={block} label="Copy block" variant="quiet" />
             </>
           )}
+          {canSignIn && !fresh ? (
+            <Button variant="quiet" onClick={() => setWithKey(!withKey)}>
+              {withKey ? 'Sign in with the browser' : 'Use a key instead'}
+            </Button>
+          ) : null}
         </div>
         <ErrorLine message={create.error?.message} />
         <CodeBlock label="Block for your agent" tall>

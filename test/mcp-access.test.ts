@@ -19,7 +19,10 @@ async function newOwner() {
 async function expectInvalidKey(response: Response) {
   expect(response.status).toBe(401)
   expect(response.headers.get('content-type')).toContain('application/json')
-  expect(response.headers.get('www-authenticate')).toBe('Bearer')
+  const challenge = response.headers.get('www-authenticate')
+  if (env.AGENTS_SIGN_IN)
+    expect(challenge).toMatch(/^Bearer .*resource_metadata=/)
+  else expect(challenge).toBe('Bearer')
   expect(await response.json()).toMatchObject({
     error: { code: 'invalid_key' },
   })
@@ -140,8 +143,13 @@ it('5.1: a list of messages, broken JSON, a huge body and GET are refused in JSO
 it('5.1: /.well-known and paths under /mcp answer 404 in JSON', async () => {
   for (const path of [
     '/.well-known/oauth-protected-resource',
-    '/.well-known/oauth-protected-resource/mcp',
-    '/.well-known/oauth-authorization-server',
+    // What is there with browser sign-in: test/sign-in.test.ts.
+    ...(env.AGENTS_SIGN_IN
+      ? []
+      : [
+          '/.well-known/oauth-protected-resource/mcp',
+          '/.well-known/oauth-authorization-server',
+        ]),
     '/mcp/sse',
   ]) {
     const response = await call('GET', path)
@@ -157,8 +165,8 @@ it('5.10: /llms.txt names both ways in and every tool, for an agent with no key'
   expect(response.status).toBe(200)
   expect(response.headers.get('content-type')).toContain('text/plain')
   const text = await response.text()
-  expect(text).toContain('https://catalyst.kwiktwik.com/v1/track')
-  expect(text).toContain('https://catalyst.kwiktwik.com/mcp')
+  expect(text).toContain(`${env.PUBLIC_URL}/v1/track`)
+  expect(text).toContain(`${env.PUBLIC_URL}/mcp`)
   const { client } = await mcpFor(await newOwner())
   for (const { name } of (await client.listTools()).tools) {
     expect(text).toContain(`\`${name}\``)

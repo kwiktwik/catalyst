@@ -90,11 +90,30 @@ function Header({ account }: { account: Account }) {
 
 const returnKey = 'catalyst.return-to'
 
+/** The Worker's own page where an agent signs in (docs/MCP.md): the browser has to load it. */
+const signInPage = /^\/oauth\/authorize\?/
+
+export function isSignInPage(path: string): boolean {
+  return signInPage.test(path)
+}
+
+/** That page sends a person without a session to `/login?next=…`. Any other address is ignored. */
+export function rememberSignIn(next: string | null): void {
+  if (!next || !isSignInPage(next)) return
+  try {
+    sessionStorage.setItem(returnKey, next)
+  } catch {
+    // Then Log in ends on Products, and the person starts again from the agent.
+  }
+}
+
 /** The screen a link opened before there was a session, or Products. */
 export function returnPath(): string {
   try {
     const stored = sessionStorage.getItem(returnKey)
-    if (stored?.startsWith('/products/')) return stored
+    if (stored && (stored.startsWith('/products/') || isSignInPage(stored))) {
+      return stored
+    }
   } catch {
     // No storage in this browser.
   }
@@ -151,11 +170,42 @@ export function RequireAuth() {
   )
 }
 
+/** Leaves the app for the page where the person's agent waits. */
+function ToSignInPage({ path }: { path: string }) {
+  useEffect(() => {
+    try {
+      sessionStorage.removeItem(returnKey)
+    } catch {
+      // Nothing was stored.
+    }
+    window.location.replace(path)
+  }, [path])
+  return <Page />
+}
+
 /** Log in and Sign up lead on when a session exists. */
 export function GuestOnly() {
   const me = useMe()
+  const [next] = useState(() =>
+    new URLSearchParams(window.location.search).get('next'),
+  )
+  // Before the first answer: a person who is logged in is led on at once.
+  useEffect(() => rememberSignIn(next), [next])
+  // Read once: leaving for it clears it.
+  const [to, setTo] = useState<string | null>(null)
+  const loggedIn = Boolean(me.data)
+  useEffect(() => {
+    if (loggedIn) setTo(returnPath())
+  }, [loggedIn])
   if (me.isPending) return <Page />
-  if (me.data) return <Navigate to={returnPath()} replace />
+  if (me.data) {
+    if (to === null) return <Page />
+    return isSignInPage(to) ? (
+      <ToSignInPage path={to} />
+    ) : (
+      <Navigate to={to} replace />
+    )
+  }
   return (
     <Page>
       <Outlet />

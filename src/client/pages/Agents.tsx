@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { limits } from '../../worker/limits'
 import { productTask } from '../agent-block'
-import { AgentBlock, agentKeysQuery } from '../agent-key'
+import { AgentBlock, agentKeysQuery, isActiveAgent } from '../agent-key'
 import { api, live, unwrap } from '../api'
 import { approvalPath, approvalsQuery, expiresIn } from '../approvals'
 import { RecentChanges } from '../changes'
@@ -26,11 +26,13 @@ import { productKey, useProductId } from './Product'
 type AgentKey = {
   id: string
   name: string
-  last4: string
+  /** `null`: it signed in with the browser. */
+  last4: string | null
   access: 'read' | 'build'
   created_at: string
   last_used_at: string | null
   revoked_at: string | null
+  expires_at: string | null
 }
 
 const accessWords: Record<AgentKey['access'], string> = {
@@ -53,14 +55,18 @@ function AgentKeys({ productId }: { productId: string }) {
           param: { id: productId, agentKeyId },
         }),
       ),
-    onSuccess: () => toast('Agent key revoked'),
+    onSuccess: ({ key }) =>
+      toast(key.last4 === null ? 'Agent revoked' : 'Agent key revoked'),
     onSettled: () =>
       queryClient.invalidateQueries({ queryKey: query.queryKey }),
   })
   const askRevoke = async (key: AgentKey) => {
     const yes = await confirm({
       title: `Revoke "${key.name}"?`,
-      body: 'The agent that uses it is refused on its next call.',
+      body:
+        key.last4 === null
+          ? 'It is refused on its next call. To come back it has to sign in again.'
+          : 'The agent that uses it is refused on its next call.',
       confirm: 'Revoke',
     })
     if (yes) revoke.mutate(key.id)
@@ -71,7 +77,11 @@ function AgentKeys({ productId }: { productId: string }) {
       cell: (key) => (
         <>
           <p className="font-medium [overflow-wrap:anywhere]">{key.name}</p>
-          <p className="font-mono text-xs text-muted">ca_…{key.last4}</p>
+          {key.last4 === null ? (
+            <p className="text-xs text-muted">Signed in with the browser</p>
+          ) : (
+            <p className="font-mono text-xs text-muted">ca_…{key.last4}</p>
+          )}
         </>
       ),
     },
@@ -98,6 +108,13 @@ function AgentKeys({ productId }: { productId: string }) {
               {formatDate(key.revoked_at)}
             </p>
           </>
+        ) : key.expires_at && !isActiveAgent(key) ? (
+          <>
+            <StatusBadge tone="idle">Signed out</StatusBadge>
+            <p className="mt-1 text-xs text-muted">
+              {formatDate(key.expires_at)}
+            </p>
+          </>
         ) : (
           <Button
             variant="quiet"
@@ -110,14 +127,17 @@ function AgentKeys({ productId }: { productId: string }) {
     },
   ]
   const keys: AgentKey[] = list.data?.keys ?? []
-  const active = keys.filter((key) => !key.revoked_at).length
+  const active = keys.filter(isActiveAgent).length
+  const signIn = list.data?.sign_in ?? false
   return (
     <section>
       <h2 className="text-base font-semibold">Connected agents</h2>
       <p className="mt-1 text-muted">
         {list.data && keys.length === 0
-          ? 'No agent has a key yet.'
-          : `One key each${list.data ? `. ${active} of ${limits.activeAgentKeysPerProduct} active` : ''}.`}
+          ? signIn
+            ? 'No agent is connected yet.'
+            : 'No agent has a key yet.'
+          : `${signIn ? 'Each has its own access' : 'One key each'}${list.data ? `. ${active} of ${limits.activeAgentKeysPerProduct} active` : ''}.`}
       </p>
       <div className="mt-3 space-y-3">
         <ErrorLine message={revoke.error?.message} />

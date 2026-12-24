@@ -29,6 +29,7 @@ export function useSetupPrompt(productId: string) {
   const [freshAgentKey, setFreshAgentKey] = useState<string | null>(null)
   const agent = useAgentClient()
   const agentKeys = useQuery(agentKeysQuery(productId))
+  const signIn = agentKeys.data?.sign_in ?? false
   const [autoCopied, setAutoCopied] = useState(false)
   const product = useQuery({
     queryKey: productKey(productId),
@@ -49,6 +50,8 @@ export function useSetupPrompt(productId: string) {
     buildAgentBlock({
       client: agent.client,
       origin,
+      productId,
+      signIn,
       agentsUrl: `${origin}${agentsPath(productId)}`,
       agentKey,
       ...connectAppTask(setupWith(writeKey), productId),
@@ -77,6 +80,7 @@ export function useSetupPrompt(productId: string) {
       )
       // Shown only once, so nothing after this may lose it.
       setFreshKey(secret)
+      if (signIn) return { secret, agentKey: null }
       // The app can be wired up without it, so the step goes on when there is none.
       const agentKey = await createAgentKey(
         productId,
@@ -101,7 +105,9 @@ export function useSetupPrompt(productId: string) {
   return {
     freshKey,
     /** Creating the write key worked and the agent key did not. */
-    noAgentKey: create.isSuccess && freshAgentKey === null,
+    noAgentKey: create.isSuccess && !signIn && freshAgentKey === null,
+    /** The agent signs in with the browser, so the prompt holds the write key only. */
+    signIn,
     agent,
     autoCopied,
     prompt: promptWith(freshKey, freshAgentKey),

@@ -12,6 +12,8 @@ declare namespace Cloudflare {
     LOGIN_PROVIDERS: string
     /** KwikTwik common auth, entrypoint CatalystAuth. Absent on a Catalyst without it. */
     AUTH?: Fetcher
+    /** Browser sign-in for agents. Only the project `signed-in` uses it. */
+    OAUTH_KV?: KVNamespace
     PUBLIC_URL: string
     /** Comma-separated names of the parts with an off switch that are on (src/worker/preview.ts). */
     PREVIEW_FEATURES?: string
@@ -20,6 +22,8 @@ declare namespace Cloudflare {
     ENCRYPTION_KEY: string
     /** Only in the project `flows-live`: every product of a test gets live flows (test/ingest.ts). */
     LIVE_FLOWS?: string
+    /** Only in the project `signed-in`: an agent of a test signs in instead of getting a key (test/mcp.ts). */
+    AGENTS_SIGN_IN?: string
     TEST_MIGRATIONS: Array<{ name: string; queries: string[] }>
   }
 }

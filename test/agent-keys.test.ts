@@ -34,9 +34,10 @@ async function listKeys(owner: { session: string; productId: string }) {
 it('5.3: the key is returned once, and D1 and the list hold only its hash and last 4 characters', async () => {
   const owner = await newOwner()
   const { key, secret } = await createAgentKeyOk(owner)
-  expect(secret).toMatch(/^ca_[A-Za-z0-9_-]{43}$/)
+  if (!env.AGENTS_SIGN_IN) expect(secret).toMatch(/^ca_[A-Za-z0-9_-]{43}$/)
   expect(key).toMatchObject({
-    last4: secret.slice(-4),
+    // One that signed in has no key.
+    last4: env.AGENTS_SIGN_IN ? null : secret.slice(-4),
     access: 'read',
     last_used_at: null,
     revoked_at: null,

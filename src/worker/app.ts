@@ -18,10 +18,12 @@ import { authRoutes } from './auth/routes'
 import { requireSession } from './auth/session'
 import { callbackRoutes } from './callbacks'
 import { readMeta } from './db/meta'
-import { type AppEnv, apiError, appOrigin } from './http'
+import { type AppEnv, apiError, appOrigin, fromOwnOrigin } from './http'
 import { ingestRoutes } from './ingest'
 import { llmsText } from './mcp/llms'
 import { mcpRoutes } from './mcp/routes'
+import { oauthRoutes, wellKnownRoutes } from './oauth/routes'
+import { signInFor } from './oauth/server'
 import { oldestOverdueRunSeconds } from './pipeline/flow-runs'
 import { pruneMeta } from './pipeline/prune'
 import { oldestOverdueSeconds } from './pipeline/tick'
@@ -101,21 +103,10 @@ app.get('/health', async (c) => {
 
 const safeMethods = new Set(['GET', 'HEAD', 'OPTIONS'])
 
-/** The app's own origins: the one the request came to, and `PUBLIC_URL`. */
-function ownOrigin(c: Context<AppEnv>, origin: string): boolean {
-  if (origin === new URL(c.req.url).origin) return true
-  try {
-    return origin === new URL(c.env.PUBLIC_URL).origin
-  } catch {
-    return false
-  }
-}
-
 /** A request that changes state must carry the app's own `Origin`. */
 const sameOrigin = createMiddleware<AppEnv>(async (c, next) => {
   if (safeMethods.has(c.req.method)) return next()
-  const origin = c.req.header('origin')
-  if (origin && ownOrigin(c, origin)) return next()
+  if (fromOwnOrigin(c)) return next()
   return apiError(
     c,
     403,
@@ -157,10 +148,21 @@ app.route('/v1/callbacks', callbackRoutes)
 app.route('/v1', ingestRoutes)
 app.all('/v1/*', notFound)
 app.route('/mcp', mcpRoutes)
-// Clients look here after a `401`: they must not get the web page.
+// Browser sign-in for agents. Without it, these answer `404` in JSON: a client
+// looks here after a `401` and must not get the web page.
+app.route('/oauth', oauthRoutes)
+app.all('/oauth', notFound)
+app.all('/oauth/*', notFound)
+app.route('/.well-known', wellKnownRoutes)
 app.all('/.well-known/*', notFound)
 app.get('/llms.txt', (c) =>
-  c.text(llmsText(c.env, appOrigin(c.env, c.req.url))),
+  c.text(
+    llmsText(
+      c.env,
+      appOrigin(c.env, c.req.url),
+      signInFor(c.env, c.req.url) !== null,
+    ),
+  ),
 )
 app.route('/u', unsubscribeRoutes)
 app.all('/u', notFound)

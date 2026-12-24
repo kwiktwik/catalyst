@@ -195,10 +195,12 @@ it('7.1, 7.2: a Read key is refused with the reason, and a Build key gets each t
     expect(json, name).toMatchObject({
       error: {
         code: 'needs_build_access',
-        message: `This agent key can only read, and ${name} changes something.`,
+        message: `This agent ${env.AGENTS_SIGN_IN ? '' : 'key '}can only read, and ${name} changes something.`,
       },
       next_step: expect.stringContaining(
-        `/products/${a.setup.productId}/agents`,
+        env.AGENTS_SIGN_IN
+          ? 'choose Build'
+          : `/products/${a.setup.productId}/agents`,
       ),
     })
   }
@@ -454,7 +456,7 @@ it('7.1: an agent’s writes are logged as the agent, and an unsubscribe holds',
   )
   const { changes } = (await response.json()) as { changes: unknown[] }
   expect(changes[0]).toMatchObject({
-    by: { type: 'agent', name: 'Claude' },
+    by: { type: 'agent', name: expect.stringMatching(/^Claude/) },
     action: 'unsubscribed',
     user_id: 'u_1',
   })

@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router'
 import { api, unwrap } from '../api'
-import { returnPath, setSession } from '../auth'
+import { isSignInPage, returnPath, setSession } from '../auth'
 import {
   Button,
   buttonLook,
@@ -43,7 +43,8 @@ function useLogin(provider: string) {
     onSuccess: ({ account }) => {
       const to = returnPath()
       setSession(queryClient, account)
-      navigate(to, { replace: true })
+      // `GuestOnly` leaves for the page where an agent waits.
+      if (!isSignInPage(to)) navigate(to, { replace: true })
     },
   })
 }

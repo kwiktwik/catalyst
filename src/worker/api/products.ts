@@ -1,13 +1,13 @@
 import { and, desc, eq, isNull, sql } from 'drizzle-orm'
 import { Hono } from 'hono'
-import { z } from 'zod'
 import { getDb } from '../db/client'
 import { products } from '../db/schema'
 import { type AppEnv, isoTime, jsonBody } from '../http'
-import { limits, retention } from '../limits'
+import { retention } from '../limits'
 import { readLastPrune } from '../pipeline/prune'
 import { previewsOn } from '../preview'
 import { recordChange } from '../services/changes'
+import { createProduct, productBody, productJson } from '../services/products'
 import {
   createWriteKey,
   listWriteKeys,
@@ -15,27 +15,6 @@ import {
   revokeWriteKey,
 } from '../services/write-keys'
 import { actorOf, ownProduct, productNotFound } from './own-product'
-
-const productBody = z.object({
-  name: z
-    .string({ error: 'Enter a name.' })
-    .trim()
-    .min(limits.productName.min, { error: 'Enter a name.' })
-    .max(limits.productName.max, {
-      error: `Use a name of at most ${limits.productName.max} characters.`,
-    }),
-})
-
-type ProductRow = typeof products.$inferSelect
-
-function productJson(row: ProductRow) {
-  return {
-    id: row.id,
-    name: row.name,
-    created_at: isoTime(row.createdAt),
-    updated_at: isoTime(row.updatedAt),
-  }
-}
 
 export const productRoutes = new Hono<AppEnv>()
   .get('/', async (c) => {
@@ -52,27 +31,7 @@ export const productRoutes = new Hono<AppEnv>()
     return c.json({ products: rows.map(productJson) })
   })
   .post('/', jsonBody(productBody), async (c) => {
-    const now = Date.now()
-    const row: ProductRow = {
-      id: `prod_${crypto.randomUUID()}`,
-      accountId: c.var.account.id,
-      name: c.req.valid('json').name,
-      createdAt: now,
-      updatedAt: now,
-      deletedAt: null,
-    }
-    await getDb(c.env).batch([
-      getDb(c.env).insert(products).values(row),
-      recordChange(c.env, {
-        productId: row.id,
-        actor: actorOf(c),
-        action: 'created',
-        target: 'product',
-        targetId: row.id,
-        details: { name: row.name },
-        now,
-      }),
-    ])
+    const row = await createProduct(c.env, actorOf(c), c.req.valid('json').name)
     return c.json({ product: productJson(row) }, 201)
   })
   .get('/:id', ownProduct, async (c) => {

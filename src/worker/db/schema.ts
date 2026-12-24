@@ -104,7 +104,7 @@ export const agentAccess = ['read', 'build'] as const
 export type AgentAccess = (typeof agentAccess)[number]
 
 /**
- * Keys a person gives to a coding agent, for `/mcp`. `product_id` has no
+ * What a person gives to a coding agent for `/mcp`: a key, or a browser sign-in. `product_id` has no
  * foreign key, as in every table added since the redesign: a Worker that does
  * not know the table yet must still be able to remove a product. The nightly
  * prune removes the rows whose product is gone.
@@ -124,6 +124,14 @@ export const agentKeys = sqliteTable(
     /** Written at most once a minute. */
     lastUsedAt: integer('last_used_at', { mode: 'number' }),
     revokedAt: integer('revoked_at', { mode: 'number' }),
+    /**
+     * Only for an agent that signed in with the browser: the OAuth client it is
+     * (docs/MCP.md, "Browser sign-in"). Such a row has no key, so its `key_hash`
+     * is no hash and its `last4` is empty.
+     */
+    clientId: text('client_id'),
+    /** Only for a sign-in: it ends then, unless the agent comes back before. */
+    expiresAt: integer('expires_at', { mode: 'number' }),
   },
   (table) => [
     uniqueIndex('agent_keys_key_hash_unique').on(table.keyHash),

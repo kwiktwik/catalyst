@@ -4,6 +4,7 @@ import { validator } from 'hono/validator'
 import type { z } from 'zod'
 import type { AgentAccess, WriteKeyScope } from './db/schema'
 import type { Bindings } from './env'
+import type { SignIn } from './oauth/server'
 
 export type SessionAccount = { id: string; email: string }
 
@@ -18,6 +19,10 @@ export type AppEnv = {
     /** Set by the `/mcp` agent-key check. */
     agentKeyId: string
     agentAccess: AgentAccess
+    /** The agent signed in with the browser and has no key. */
+    agentSignedIn: boolean
+    /** Set on the sign-in paths. */
+    signIn: SignIn
   }
 }
 
@@ -65,4 +70,15 @@ export function isoTime(ms: number | null): string | null {
 export function appOrigin(env: Bindings, requestUrl: string): string {
   return new URL(URL.canParse(env.PUBLIC_URL) ? env.PUBLIC_URL : requestUrl)
     .origin
+}
+
+/** Whether a browser sent this from the app itself: the origin the request came to, or `PUBLIC_URL`. */
+export function fromOwnOrigin(c: Context<AppEnv>): boolean {
+  const origin = c.req.header('origin')
+  if (!origin) return false
+  if (origin === new URL(c.req.url).origin) return true
+  return (
+    URL.canParse(c.env.PUBLIC_URL) &&
+    origin === new URL(c.env.PUBLIC_URL).origin
+  )
 }

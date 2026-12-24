@@ -20,6 +20,8 @@ export type ToolContext = {
   /** The key of this call, and what it may do. */
   agentKeyId: string
   access: AgentAccess
+  /** It signed in with the browser and has no key to replace. */
+  signedIn: boolean
   /** The address of this app, without a slash at the end. */
   origin: string
 }
@@ -155,7 +157,7 @@ function nextStepOf(
     case 'not_found':
       return (
         definition.ifNotFound ??
-        'Check the id. This key sees one product only, so an id of another product is not found.'
+        'Check the id. You see one product only, so an id of another product is not found.'
       )
     case 'invalid_before':
       return `Call ${definition.name} again without "before" to start from the first page.`
@@ -187,8 +189,10 @@ async function call(
   if (definition.access === 'build' && context.access !== 'build') {
     return failure(
       'needs_build_access',
-      `This agent key can only read, and ${definition.name} changes something.`,
-      `Ask the person for a key with Build access. They create one at ${context.origin}/products/${encodeURIComponent(context.productId)}/agents, and it takes the place of this one.`,
+      `This agent ${context.signedIn ? '' : 'key '}can only read, and ${definition.name} changes something.`,
+      context.signedIn
+        ? 'Ask the person to sign in to "catalyst" again from this agent and to choose Build on the page that opens. It takes the place of this sign-in.'
+        : `Ask the person for a key with Build access. They create one at ${context.origin}/products/${encodeURIComponent(context.productId)}/agents, and it takes the place of this one.`,
     )
   }
   if (!parsed.success) return invalidInput(definition, parsed.error)
@@ -229,11 +233,11 @@ async function call(
   }
 }
 
-/** What a client shows, with what the key needs and whether a person has to say yes. */
+/** What a client shows, with the access it needs and whether a person has to say yes. */
 export function toolText({ description, access, asks }: Tool): string {
   return [
     description,
-    ...(access === 'build' ? ['Needs a key with Build access.'] : []),
+    ...(access === 'build' ? ['Needs Build access.'] : []),
     ...(asks
       ? ['May answer "needs_approval" with a link for the person.']
       : []),

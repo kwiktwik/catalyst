@@ -7,12 +7,14 @@ import { toolsOn } from './tools'
 export function llmsText(
   env: Pick<Bindings, 'PREVIEW_FEATURES'>,
   origin: string,
+  /** An agent can sign in with the browser here. */
+  signIn: boolean,
 ): string {
   return `# Catalyst
 
 > Catalyst sends messages to an app's users when things happen in that app. The app sends events; a person writes rules that turn an event into a message on a connected channel.
 
-There are two ways in. Each needs its own key, and a person makes both on ${origin} after logging in. An agent cannot make one.
+There are two ways in, and a person opens both on ${origin} after logging in. An agent cannot make a key.
 
 ## /v1: the app's server sends events
 
@@ -27,7 +29,11 @@ Plain HTTP and JSON, no SDK. \`Authorization: Bearer ck_…\`, a write key. It b
 
 ## /mcp: an agent works on a product
 
-MCP over Streamable HTTP at \`${origin}/mcp\`. \`Authorization: Bearer ca_…\`, an agent key: one product, 120 calls a minute. A person creates it on the product's Agents screen, with Read or Build access; the screen also gives the command for each client. What would message real people or delete something waits for that person's approval in the browser.
+MCP over Streamable HTTP at \`${origin}/mcp\`: one product, 120 calls a minute. ${
+    signIn
+      ? 'Add that address alone to a client that can sign in (OAuth). It opens the browser, where the person logs in and chooses the product and Read or Build access. Without a browser, send'
+      : 'Send'
+  } \`Authorization: Bearer ca_…\`, an agent key. A person creates it on the product's Agents screen, with Read or Build access; the screen also gives the command for each client. What would message real people or delete something waits for that person's approval in the browser.
 
 ${toolsOn(env)
   .map((tool) => `- \`${tool.name}\`: ${toolText(tool)}`)

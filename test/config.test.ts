@@ -99,6 +99,7 @@ it('declares the Worker, D1, queues, crons, rate limiters, secret and vars', () 
     '/health',
     '/mcp',
     '/mcp/*',
+    '/oauth/*',
     '/.well-known/*',
     '/llms.txt',
   ])

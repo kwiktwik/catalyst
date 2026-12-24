@@ -15,6 +15,7 @@ The Workers Builds token needs:
 - Account, Workers Scripts: Edit
 - Account, D1: Edit
 - Account, Queues: Edit
+- Account, Workers KV Storage: Edit (once `wrangler.jsonc` has the binding `OAUTH_KV`, see "Browser sign-in for agents")
 - Account, Account Settings: Read
 
 The scripts fill `CLOUDFLARE_ACCOUNT_ID` from `wrangler.jsonc` when the variable is empty. They read the Worker name, the D1 name, and the queue names from `wrangler.jsonc`.
@@ -51,7 +52,7 @@ pnpm run deploy
 curl https://<host>/health
 ```
 
-`pnpm cf:bootstrap` creates the D1 database and the three queues when they are missing, writes `database_id` into `wrangler.jsonc`, and makes sure the Worker has `ENCRYPTION_KEY` (32 random bytes, base64). It generates a key only when there is none. If the Worker has never been deployed, Wrangler cannot store the secret yet: the key is written to `.bootstrap/secrets.json` (gitignored) and `pnpm run deploy` sends it with the first deploy, then deletes that file.
+`pnpm cf:bootstrap` creates the D1 database, the three queues and the KV namespace `<worker name>-oauth` when they are missing, writes `database_id` and the namespace's id into `wrangler.jsonc`, and makes sure the Worker has `ENCRYPTION_KEY` (32 random bytes, base64). It generates a key only when there is none. If the Worker has never been deployed, Wrangler cannot store the secret yet: the key is written to `.bootstrap/secrets.json` (gitignored) and `pnpm run deploy` sends it with the first deploy, then deletes that file.
 
 Run bootstrap again. It changes nothing, prints `Nothing to change.`, and exits 0.
 
@@ -71,6 +72,23 @@ Two vars in `wrangler.jsonc` say how many days the nightly prune leaves rows in 
 | `DELIVERY_RETENTION_DAYS` | `"180"` | Messages that were sent, skipped or failed       |
 
 A missing or non-numeric value means the default; a value under 31 counts as 31. They apply to every product and are not on a screen: change `wrangler.jsonc` and deploy. A lower value deletes the older rows for good the next night. Details: docs/RETENTION.md.
+
+### Browser sign-in for agents
+
+Agents can sign in with the browser once the Worker has the KV binding `OAUTH_KV` (docs/MCP.md). Without it Catalyst runs the same and agents use keys only. To turn it on for a Catalyst that is already deployed:
+
+1. Give the Workers Builds token "Workers KV Storage: Edit" (section 1). Without it the deploy of step 3 fails, and the version before it stays live.
+2. Run `pnpm cf:bootstrap`. It creates the KV namespace and writes this into `wrangler.jsonc`:
+
+   ```jsonc
+   "kv_namespaces": [
+     { "binding": "OAUTH_KV", "id": "…" }
+   ],
+   ```
+
+3. Commit and merge that change. After the deploy, `https://<host>/.well-known/oauth-authorization-server` answers `200`, and the Agents screen gives commands without a key.
+
+`PUBLIC_URL` has to be the address people open: sign-in works there only. To turn it off, take the entry out and deploy. Agents that signed in are then refused, and keys go on.
 
 ### Parts with an off switch
 
@@ -104,7 +122,7 @@ Cloudflare Workers Builds deploys every push to `main`. The trigger on the `cata
 
 `pnpm run deploy:ci` applies the pending D1 migrations (`pnpm db:migrate:remote`) and then runs `wrangler deploy` on what the build command produced, without building again. A failed migration stops the deploy. The `/health` `sha` comes from `WORKERS_CI_COMMIT_SHA`. A build runs only after section 3 has been done once: the production `ENCRYPTION_KEY` is a Worker secret, not a build variable.
 
-GitHub Actions only checks. A pull request runs `pnpm check` (type checks, Biome, and the script tests `node --test scripts/*.test.mjs`), `pnpm build`, `pnpm test` (Vitest inside workerd, with a local D1 and local queues), and `pnpm test:e2e` (Playwright against `pnpm dev` on port 5173, plus a second dev server on port 5174 with `ALLOW_SIGNUP` set to `"false"` and in-memory state, from `test/e2e/signup-closed.vite.config.ts`, and a third on port 5175 for `channels.spec.ts`, `rules.spec.ts`, `messages.spec.ts`, `rule-wait.spec.ts`, `messages-wait.spec.ts`, `unsubscribe.spec.ts`, `templates.spec.ts`, `settings.spec.ts`, `screens.spec.ts`, `why.spec.ts`, `rule-pages.spec.ts`, `home.spec.ts`, `flows.spec.ts` and `flow-why.spec.ts`, from `test/e2e/channels.vite.config.ts`: its Worker entry `test/e2e/channels-worker.ts` adds the fake channel kind and routes `https://r-<port>.catalyst.test` to a receiver the spec starts, and its D1 state is `.wrangler/e2e-channels`, where `messages.spec.ts` also writes seeded deliveries with `wrangler d1 execute --persist-to`, and a fourth on port 5176 for `flows-off.spec.ts`, from `test/e2e/flows-off.vite.config.ts`: the same Worker entry with `PREVIEW_FEATURES` empty, and its D1 state in `.wrangler/e2e-flows-off`), on Node 26 and pnpm. Each Playwright test sends its own `cf-connecting-ip`, so `AUTH_LIMITER` does not stop the suite. The Vitest channel tests register the fake kind `test/fixtures/fake-channel.ts` from `test/register-fake-channel.ts` and stub `fetch` with the receiver in `test/receiver.ts`. The Vitest event intake tests swap the `EVENTS` producer for a recording queue (`test/ingest.ts`) and hand its messages to the Worker's own `queue` handler, so they count what was queued and never wait on the local queue; the rule and send tests do the same with `SENDS` too (`test/rules.ts`), so a test drains both queues in order; the Playwright event specs go through the real local queue. The wait, retry and repair tests move time only through the `now` they pass to `tick` and `dispatch` (`test/waits.ts`) and never sleep; `repair.test.ts` and `send-crash-sent.test.ts` also register the idempotent fake kind `test/fixtures/fake-idempotent-channel.ts`. The Vitest project `flows-live` runs the queue and send-once suites a second time with a live flow on the same events (`LIVE_FLOWS` in `vitest.config.ts`). It has no Cloudflare secrets.
+GitHub Actions only checks. A pull request runs `pnpm check` (type checks, Biome, and the script tests `node --test scripts/*.test.mjs`), `pnpm build`, `pnpm test` (Vitest inside workerd, with a local D1 and local queues), and `pnpm test:e2e` (Playwright against `pnpm dev` on port 5173, plus a second dev server on port 5174 with `ALLOW_SIGNUP` set to `"false"` and in-memory state, from `test/e2e/signup-closed.vite.config.ts`, and a third on port 5175 for `channels.spec.ts`, `rules.spec.ts`, `messages.spec.ts`, `rule-wait.spec.ts`, `messages-wait.spec.ts`, `unsubscribe.spec.ts`, `templates.spec.ts`, `settings.spec.ts`, `screens.spec.ts`, `why.spec.ts`, `rule-pages.spec.ts`, `home.spec.ts`, `flows.spec.ts` and `flow-why.spec.ts`, from `test/e2e/channels.vite.config.ts`: its Worker entry `test/e2e/channels-worker.ts` adds the fake channel kind and routes `https://r-<port>.catalyst.test` to a receiver the spec starts, and its D1 state is `.wrangler/e2e-channels`, where `messages.spec.ts` also writes seeded deliveries with `wrangler d1 execute --persist-to`, and a fourth on port 5176 for `flows-off.spec.ts`, from `test/e2e/flows-off.vite.config.ts`: the same Worker entry with `PREVIEW_FEATURES` empty, and its D1 state in `.wrangler/e2e-flows-off`, and a fifth on port 5177 for `sign-in.spec.ts`, from `test/e2e/sign-in.vite.config.ts`: with a local `OAUTH_KV`, and its state in `.wrangler/e2e-sign-in`), on Node 26 and pnpm. Each Playwright test sends its own `cf-connecting-ip`, so `AUTH_LIMITER` does not stop the suite. The Vitest channel tests register the fake kind `test/fixtures/fake-channel.ts` from `test/register-fake-channel.ts` and stub `fetch` with the receiver in `test/receiver.ts`. The Vitest event intake tests swap the `EVENTS` producer for a recording queue (`test/ingest.ts`) and hand its messages to the Worker's own `queue` handler, so they count what was queued and never wait on the local queue; the rule and send tests do the same with `SENDS` too (`test/rules.ts`), so a test drains both queues in order; the Playwright event specs go through the real local queue. The wait, retry and repair tests move time only through the `now` they pass to `tick` and `dispatch` (`test/waits.ts`) and never sleep; `repair.test.ts` and `send-crash-sent.test.ts` also register the idempotent fake kind `test/fixtures/fake-idempotent-channel.ts`. The Vitest project `flows-live` runs the queue and send-once suites a second time with a live flow on the same events (`LIVE_FLOWS` in `vitest.config.ts`), and `signed-in` runs the agent suites a second time with agents that signed in with the browser (`AGENTS_SIGN_IN`), next to `sign-in.test.ts`. It has no Cloudflare secrets.
 
 Merged is live once the Workers Builds build of the merge commit has passed and `/health` reports that `sha`.
 

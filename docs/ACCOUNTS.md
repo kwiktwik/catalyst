@@ -52,7 +52,7 @@ Drop the `services` and `routes` entries from `wrangler.jsonc`, set `PUBLIC_URL`
 
 ## Sessions
 
-- A link opened without a session, like an approval, opens after Log in. The address waits in `sessionStorage`; after Log out it does not.
+- A link opened without a session, like an approval, opens after Log in. The address waits in `sessionStorage`; after Log out it does not. The page where an agent signs in (docs/MCP.md) sends a person without a session to `/login?next=/oauth/authorize?…`; `next` with any other address is ignored.
 - A login sets the cookie `catalyst_session`: 32 random bytes in base64url, HttpOnly, Secure, SameSite=Lax, path `/`, 30 days. The `sessions` row id is the SHA-256 of that token, so D1 holds no usable token. Log out deletes the row and the cookie; the old cookie then answers `401`.
 - Every `/api` route except `GET /api/auth/providers` and `POST /api/auth/login/:provider` needs a live session, or answers `401 not_logged_in`. The app sends any `401` from `/api` to the Log in screen.
 - A `POST`, `PATCH`, `PUT` or `DELETE` to `/api` whose `Origin` is neither the request's own origin nor `PUBLIC_URL` answers `403 forbidden_origin`. `/v1` has no Origin check; it uses the write key.
@@ -78,7 +78,7 @@ With no product yet, `/products` asks one question, the product's name, and open
 - An agent cannot make a write key. `request_write_key` (docs/MCP.md) gives a link to `/settings/keys/new?name=…`, where the person creates it, limited unless they choose full access, and sees it once.
 - Revoke sets `revoked_at`. The row stays and is listed as revoked.
 
-Agent keys (`ca_…`) are another kind, for `/mcp` only: docs/MCP.md.
+Agent keys (`ca_…`) are another kind, for `/mcp` only, and so is an agent's browser sign-in: docs/MCP.md.
 
 ### The `/v1` check
 
