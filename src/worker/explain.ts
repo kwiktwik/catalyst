@@ -395,6 +395,24 @@ export function conditionSentence(
 export const tooOldSentence =
   'This event happened more than 24 hours before it reached Catalyst, and an event that old starts no rule.'
 
+export const tooOldForFlowSentence =
+  'This event happened more than 24 hours before it reached Catalyst, and an event that old starts no flow.'
+
+/** Why this event would not take the person through the flow now. */
+export function exitEventSentence(eventName: string): string {
+  return `The person did ${eventName} after this event, and that ends the flow.`
+}
+
+/** Why a flow's "has done X since entering" does not hold. */
+export function eventConditionSentence(condition: {
+  event: string
+  op: 'happened' | 'not_happened'
+}): string {
+  return condition.op === 'happened'
+    ? `${condition.event} has not happened since this event.`
+    : `${condition.event} happened since this event.`
+}
+
 export const sampleSentence =
   'Nothing. This is a sample event sent from Home, and a sample starts no rule.'
 

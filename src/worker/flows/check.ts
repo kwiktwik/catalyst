@@ -1,0 +1,308 @@
+import { type ChannelAdapter, getChannel } from '../channels'
+import { limits } from '../limits'
+import type { Condition } from '../pipeline/match'
+import { messageTemplateProblem } from '../pipeline/message'
+import { checkFields } from '../services/channel-fields'
+import type { ChannelRow } from '../services/channels'
+import { Refusal } from '../services/refusal'
+import { checkCondition } from '../services/rule-writes'
+import {
+  type DraftCondition,
+  type DraftStep,
+  type EventCondition,
+  eventOps,
+  type Flow,
+  type FlowDraft,
+  type FlowStep,
+  type StepCondition,
+} from './definition'
+
+/**
+ * The full check of a draft: everything that keeps it from being a flow, all at
+ * once. It reads nothing; the caller brings the product's channels.
+ */
+
+export type FlowProblem = {
+  /** The step to change. `null` for the trigger and the exit events. */
+  step_id: string | null
+  /** The part of it, like `seconds`, `message.text` or `all.0`. */
+  field: string
+  message: string
+}
+
+/** A message step whose channel and fields are right, to be held against the provider's template. */
+export type CheckedMessage = {
+  stepId: string
+  channel: ChannelRow
+  adapter: ChannelAdapter
+  message: Record<string, unknown>
+}
+
+export type CheckedFlow = {
+  /** In reading order. */
+  problems: FlowProblem[]
+  /** `null` while there are problems. */
+  flow: Flow | null
+  messages: CheckedMessage[]
+}
+
+const dayS = 24 * 60 * 60
+
+/** The sentence `run` refuses with, or `null`. */
+function refusalOf(run: () => unknown): string | null {
+  try {
+    run()
+    return null
+  } catch (error) {
+    if (error instanceof Refusal) return error.message
+    throw error
+  }
+}
+
+function eventNameProblem(name: string, missing: string): string | null {
+  if (name === '') return missing
+  return name.length > limits.eventName.max
+    ? `An event name is at most ${limits.eventName.max} characters.`
+    : null
+}
+
+/** Its path and its comparison are looked at apart, so both can be wrong at once. */
+function checkValueCondition(
+  raw: DraftCondition,
+  index: number,
+): Condition | string[] {
+  const problems = [
+    refusalOf(() => checkCondition({ path: raw.path, op: 'exists' }, index)),
+    refusalOf(() => checkCondition({ ...raw, path: 'properties.x' }, index)),
+  ].filter((message) => message !== null)
+  return problems.length > 0 ? problems : checkCondition(raw, index)
+}
+
+function checkEventCondition(
+  { event = '', op }: DraftCondition,
+  index: number,
+): EventCondition | string[] {
+  const problems: string[] = []
+  const name = eventNameProblem(event, 'Choose the event to look for.')
+  if (name) problems.push(`Condition ${index + 1}: ${name}`)
+  const known = eventOps.find((one) => one === op)
+  if (!known) {
+    problems.push(`Condition ${index + 1}: choose happened or not_happened.`)
+  }
+  return known && problems.length === 0 ? { event, op: known } : problems
+}
+
+/** Every step, the ones inside conditions included, in reading order. */
+function* allSteps(steps: DraftStep[]): Generator<DraftStep> {
+  for (const step of steps) {
+    yield step
+    if (step.type !== 'condition') continue
+    yield* allSteps(step.yes)
+    yield* allSteps(step.no)
+  }
+}
+
+export function checkFlow(
+  draft: FlowDraft,
+  channels: ReadonlyMap<string, ChannelRow>,
+): CheckedFlow {
+  const problems: FlowProblem[] = []
+  const messages: CheckedMessage[] = []
+  const add = (step_id: string | null, field: string, message: string) => {
+    problems.push({ step_id, field, message })
+  }
+
+  function conditions<T>(
+    stepId: string | null,
+    field: string,
+    list: DraftCondition[],
+    check: (raw: DraftCondition, index: number) => T | string[],
+  ): T[] {
+    if (list.length > limits.conditionsPerRule) {
+      add(
+        stepId,
+        field,
+        `Use at most ${limits.conditionsPerRule} conditions here.`,
+      )
+    }
+    return list.flatMap((raw, index) => {
+      const checked = check(raw, index)
+      if (!Array.isArray(checked)) return [checked]
+      for (const message of checked) add(stepId, `${field}.${index}`, message)
+      return []
+    })
+  }
+
+  function checkMessage(step: DraftStep & { type: 'message' }) {
+    const channel = channels.get(step.channel_id ?? '')
+    const adapter = channel && getChannel(channel.kind)
+    if (!channel || !adapter) {
+      add(
+        step.id,
+        'channel_id',
+        step.channel_id === null
+          ? 'Choose a channel.'
+          : channel
+            ? "This channel's kind is no longer available. Choose another channel."
+            : 'This channel was removed or never existed. Choose another one.',
+      )
+      return {}
+    }
+    const message: Record<string, unknown> = {}
+    const before = problems.length
+    // A field at a time, so each can have its own problem.
+    for (const field of adapter.messageFields) {
+      const problem =
+        refusalOf(() =>
+          Object.assign(
+            message,
+            checkFields('message', [field], step.message, null),
+          ),
+        ) ?? messageTemplateProblem([field], message)?.message
+      if (problem) add(step.id, `message.${field.key}`, problem)
+    }
+    if (problems.length === before) {
+      messages.push({ stepId: step.id, channel, adapter, message })
+    }
+    return message
+  }
+
+  /** `waited` is the longest a person can have waited on the way here; `ended`: every way here has ended before. */
+  type Way = { waited: number; ended: boolean }
+
+  function checkWait(step: DraftStep & { type: 'wait' }, way: Way): number {
+    const { seconds } = step
+    const maxDays = limits.pathWaitSeconds / dayS
+    if (seconds === null) {
+      add(step.id, 'seconds', 'Enter how long to wait.')
+      return 0
+    }
+    if (!Number.isInteger(seconds) || seconds < 1) {
+      add(
+        step.id,
+        'seconds',
+        'Send the wait as a whole number of seconds, 1 or more.',
+      )
+      return 0
+    }
+    if (seconds > limits.pathWaitSeconds) {
+      add(step.id, 'seconds', `A wait is at most ${maxDays} days.`)
+      return 0
+    }
+    if (!way.ended) {
+      way.waited += seconds
+      if (way.waited > limits.pathWaitSeconds) {
+        add(
+          step.id,
+          'seconds',
+          `The waits on the way to here add up to more than ${maxDays} days with this one. Shorten one of them.`,
+        )
+      }
+    }
+    return seconds
+  }
+
+  function checkSteps(steps: DraftStep[], way: Way, level: number): FlowStep[] {
+    return steps.map((step) => checkStep(step, way, level))
+  }
+
+  /** Moves `way` on past the step. */
+  function checkStep(step: DraftStep, way: Way, level: number): FlowStep {
+    switch (step.type) {
+      case 'wait':
+        return { ...step, seconds: checkWait(step, way) }
+      case 'message':
+        return {
+          ...step,
+          channel_id: step.channel_id ?? '',
+          message: checkMessage(step),
+        }
+      case 'condition': {
+        // Once, on the first that is too deep, not on every one inside it.
+        if (level === limits.conditionLevelsPerFlow + 1) {
+          add(
+            step.id,
+            'steps',
+            `Conditions go at most ${limits.conditionLevelsPerFlow} levels deep. Move this one out of the others.`,
+          )
+        }
+        if (step.all.length === 0) {
+          add(step.id, 'all', 'Add something to check.')
+        }
+        const all = conditions<StepCondition>(
+          step.id,
+          'all',
+          step.all,
+          (raw, index) =>
+            raw.event === undefined
+              ? checkValueCondition(raw, index)
+              : checkEventCondition(raw, index),
+        )
+        const yesWay = { ...way }
+        const noWay = { ...way }
+        const yes = checkSteps(step.yes, yesWay, level + 1)
+        const no = checkSteps(step.no, noWay, level + 1)
+        const open = [yesWay, noWay].filter((one) => !one.ended)
+        way.ended = open.length === 0
+        way.waited = Math.max(0, ...open.map((one) => one.waited))
+        return { ...step, all, yes, no }
+      }
+      case 'end':
+        way.ended = true
+        return step
+    }
+  }
+
+  const { trigger, entry, exit_events } = draft
+  const triggerProblem = eventNameProblem(
+    trigger.event,
+    'Choose the event that starts the flow.',
+  )
+  if (triggerProblem) add(null, 'trigger.event', triggerProblem)
+  const triggerConditions = conditions(
+    null,
+    'trigger.conditions',
+    trigger.conditions,
+    checkValueCondition,
+  )
+
+  if (draft.steps.length === 0) add(null, 'steps', 'Add a step.')
+  const inOrder = [...allSteps(draft.steps)]
+  const tooMany = inOrder[limits.stepsPerFlow]
+  if (tooMany) {
+    add(
+      tooMany.id,
+      'steps',
+      `A flow takes at most ${limits.stepsPerFlow} steps, and this one has ${inOrder.length}. Remove ${inOrder.length - limits.stepsPerFlow}.`,
+    )
+  }
+  const steps = checkSteps(draft.steps, { waited: 0, ended: false }, 1)
+
+  if (exit_events.length > limits.exitEventsPerFlow) {
+    add(
+      null,
+      'exit_events',
+      `A flow takes at most ${limits.exitEventsPerFlow} exit events.`,
+    )
+  }
+  exit_events.forEach((name, index) => {
+    const problem =
+      eventNameProblem(name, 'Choose the event, or remove this one.') ??
+      (exit_events.indexOf(name) < index ? `${name} is listed twice.` : null)
+    if (problem) add(null, `exit_events.${index}`, problem)
+  })
+
+  return {
+    problems,
+    flow:
+      problems.length > 0
+        ? null
+        : {
+            trigger: { event: trigger.event, conditions: triggerConditions },
+            entry,
+            exit_events,
+            steps,
+          },
+    messages,
+  }
+}

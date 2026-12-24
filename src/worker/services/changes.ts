@@ -32,7 +32,7 @@ export type ChangeTarget = (typeof changeTargets)[number]
 
 /** What a row may say about the write. Never a value: the message, a setting or a key. */
 export type ChangeDetails = {
-  /** The name the rule, channel, key or product has after the write. */
+  /** The name the rule, flow, channel, key or product has after the write. */
   name?: string
   /** Which parts were edited, like `message`. */
   fields?: string[]
@@ -101,7 +101,7 @@ function changedBy(row: ActorRow): ChangedBy {
     : { type: 'person', name: row.email ?? 'Someone' }
 }
 
-/** The last change of each of these rules or channels. One with none in the log is left out. */
+/** The last change of each of these rules, flows or channels. One with none in the log is left out. */
 export async function lastChanges(
   env: Bindings,
   productId: string,
@@ -151,7 +151,7 @@ export type ChangedSince = {
 /** The refusal of an edit made from an older revision than the stored one. */
 export async function changedRefusal(
   env: Bindings,
-  what: 'rule' | 'channel',
+  what: 'rule' | 'channel' | 'flow',
   row: { id: string; productId: string; revision: number; updatedAt: number },
 ): Promise<Refusal> {
   const last = (await lastChanges(env, row.productId, [row.id])).get(row.id)

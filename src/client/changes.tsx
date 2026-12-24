@@ -164,6 +164,7 @@ type Change = InferResponseType<
 const targetWords: Record<Change['target'], string> = {
   product: 'the product',
   rule: 'rule',
+  flow: 'flow',
   channel: 'channel',
   write_key: 'write key',
   agent_key: 'agent key',

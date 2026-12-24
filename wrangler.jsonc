@@ -84,6 +84,8 @@
     // .dev.vars sets "dev" for local work.
     "LOGIN_PROVIDERS": "kwiktwik",
     "PUBLIC_URL": "https://catalyst.kwiktwik.com",
+    // Unfinished parts that are on, comma separated (src/worker/preview.ts, docs/DEPLOY.md).
+    "PREVIEW_FEATURES": "",
     "EVENT_RETENTION_DAYS": "90",
     "DELIVERY_RETENTION_DAYS": "180"
   },

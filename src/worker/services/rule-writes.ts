@@ -90,7 +90,7 @@ const numericOps = new Set(['gt', 'gte', 'lt', 'lte'])
 const valueless = new Set(['exists', 'not_exists'])
 
 /** One condition from the request, checked, or the refusal `invalid_conditions.<index>`. */
-function checkCondition(raw: unknown, index: number): Condition {
+export function checkCondition(raw: unknown, index: number): Condition {
   const problem = (message: string) =>
     invalid(`conditions.${index}`, `Condition ${index + 1}: ${message}`)
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
@@ -229,35 +229,62 @@ function checkBasics(draft: Draft) {
 type CheckedMessage = { message: Json; warning: string | null }
 
 /**
- * The message against the provider's template of now. A provider that cannot be
- * asked does not stop the save: the rule is kept with a `warning`.
+ * The message against the provider's template of now, completed from it. When
+ * the provider cannot be asked, `unchecked` says why.
  */
-async function checkTemplate(
+export async function compareWithTemplate(
   env: Bindings,
   channel: ChannelRow,
   adapter: ChannelAdapter,
   message: Json,
-): Promise<CheckedMessage> {
-  if (!adapter.listTemplates) return { message, warning: null }
+): Promise<{
+  message: Json
+  problem: { field: string; message: string } | null
+  unchecked: string | null
+}> {
+  if (!adapter.listTemplates) {
+    return { message, problem: null, unchecked: null }
+  }
   const config = await openConfigOrNull(env, channel)
   const list = config
     ? await adapter.listTemplates(config, message)
     : { ok: false as const, problem: configUnreadableProblem }
   if (!list.ok) {
+    const { setup, title, next } = list.problem
     return {
       message,
-      warning: list.problem.setup
-        ? null
-        : `Saved, but the template could not be checked. ${list.problem.title} ${list.problem.next.join(' ')}`,
+      problem: null,
+      unchecked: setup ? null : `${title} ${next.join(' ')}`,
     }
   }
   const template = templateOf(list.templates, message)
   const whole = template
     ? completeMessage(template, adapter.messageFields, message)
     : message
-  const problem = templateProblem(template, adapter.messageFields, whole)
+  return {
+    message: whole,
+    problem: templateProblem(template, adapter.messageFields, whole),
+    unchecked: null,
+  }
+}
+
+/** A provider that cannot be asked does not stop the save: the rule is kept with a `warning`. */
+async function checkTemplate(
+  env: Bindings,
+  channel: ChannelRow,
+  adapter: ChannelAdapter,
+  message: Json,
+): Promise<CheckedMessage> {
+  const compared = await compareWithTemplate(env, channel, adapter, message)
+  const { problem, unchecked } = compared
   if (problem) throw invalid(`message.${problem.field}`, problem.message)
-  return { message: whole, warning: null }
+  return {
+    message: compared.message,
+    warning:
+      unchecked === null
+        ? null
+        : `Saved, but the template could not be checked. ${unchecked}`,
+  }
 }
 
 /** The channel and the message against that channel's kind, and for a rule that is on against its template. */

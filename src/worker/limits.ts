@@ -45,6 +45,17 @@ export const limits = {
   ruleName: { min: 1, max: 100 },
   conditionsPerRule: 10,
   waitSeconds: { min: 0, max: 30 * 24 * 60 * 60 },
+  flowsPerProduct: 50,
+  flowName: { min: 1, max: 100 },
+  stepId: { min: 1, max: 50 },
+  stepsPerFlow: 20,
+  /** Conditions inside conditions. */
+  conditionLevelsPerFlow: 3,
+  exitEventsPerFlow: 5,
+  /** All waits on one path through a flow. An event is kept for `minRetentionDays`, a day longer. */
+  pathWaitSeconds: 30 * 24 * 60 * 60,
+  /** `flows.draft` as JSON. */
+  flowDraftBytes: 256 * 1024,
   eventAgeThatMayStartRuleMs: 24 * 60 * 60 * 1000,
   sendTimeoutMs: 10_000,
   retryDelaysMs: [

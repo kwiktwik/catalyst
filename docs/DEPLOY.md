@@ -72,6 +72,14 @@ Two vars in `wrangler.jsonc` say how many days the nightly prune leaves rows in 
 
 A missing or non-numeric value means the default; a value under 31 counts as 31. They apply to every product and are not on a screen: change `wrangler.jsonc` and deploy. A lower value deletes the older rows for good the next night. Details: docs/RETENTION.md.
 
+### Unfinished parts
+
+`PREVIEW_FEATURES` in `wrangler.jsonc` names the unfinished parts that are on, comma separated. It is empty in production: the routes of a part that is off answer `404`, as if they were not there. To try one locally, put it in `.dev.vars`:
+
+| Name    | What it turns on                                                      |
+| ------- | --------------------------------------------------------------------- |
+| `flows` | Drafts of flows, over the session API only (docs/FLOWS.md). No screen |
+
 ## 4. Deploys: Workers Builds and GitHub Actions
 
 Cloudflare Workers Builds deploys every push to `main`. The trigger on the `catalyst` Worker (Settings, Build) is:

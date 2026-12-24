@@ -1,6 +1,14 @@
 import { and, eq, sql } from 'drizzle-orm'
 import { getDb } from './db/client'
-import { approvals, changes, deliveries, events, profiles } from './db/schema'
+import {
+  approvals,
+  changes,
+  deliveries,
+  events,
+  flowRunSteps,
+  flowRuns,
+  profiles,
+} from './db/schema'
 import type { Bindings } from './env'
 import { type Actor, recordChange } from './services/changes'
 
@@ -13,12 +21,20 @@ export type DeletedUser = {
 /** The statements that remove a user. The last two keep what was changed about the user, and what agents asked for, without saying whom. */
 function removals(env: Bindings, productId: string, userId: string) {
   const db = getDb(env)
-  const of = (table: typeof deliveries | typeof events | typeof profiles) =>
-    and(eq(table.productId, productId), eq(table.userId, userId))
+  const of = (
+    table:
+      | typeof deliveries
+      | typeof events
+      | typeof profiles
+      | typeof flowRuns
+      | typeof flowRunSteps,
+  ) => and(eq(table.productId, productId), eq(table.userId, userId))
   return [
     db.delete(deliveries).where(of(deliveries)),
     db.delete(events).where(of(events)),
     db.delete(profiles).where(of(profiles)),
+    db.delete(flowRunSteps).where(of(flowRunSteps)),
+    db.delete(flowRuns).where(of(flowRuns)),
     db
       .update(changes)
       .set({ userId: null, details: null })
@@ -34,10 +50,11 @@ function removals(env: Bindings, productId: string, userId: string) {
 }
 
 /**
- * Removes one user of one product: profile, events and deliveries, in one
- * batch, so a delivery that was waiting has no row left to claim and is never
- * sent. `suppressions` rows stay: a person who unsubscribed is still not
- * messaged if the customer sends them again. A second call removes nothing.
+ * Removes one user of one product: profile, events, deliveries and where they
+ * are in flows, in one batch, so a delivery that was waiting has no row left to
+ * claim and is never sent. `suppressions` rows stay: a person who unsubscribed
+ * is still not messaged if the customer sends them again. A second call removes
+ * nothing.
  * With an `actor` the log says that someone was deleted, but not who.
  */
 export async function deleteUser(
@@ -62,7 +79,7 @@ export async function deleteUser(
             },
             // Asked before the rows go.
             sql.join(
-              ['profiles', 'events', 'deliveries'].map(
+              ['profiles', 'events', 'deliveries', 'flow_runs'].map(
                 (table) =>
                   sql`EXISTS (SELECT 1 FROM ${sql.identifier(table)} WHERE product_id = ${productId} AND user_id = ${userId})`,
               ),

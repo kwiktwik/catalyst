@@ -4,18 +4,18 @@ Every write a person makes on a screen, or an agent over `/mcp`, leaves one row 
 
 ## Where the code is
 
-| Part                                                               | File                                                                                                                                               |
-| ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `recordChange`, `lastChanges`, `listChanges`, the `409 changed`    | `src/worker/services/changes.ts`                                                                                                                   |
-| The writes that use them                                           | `rule-writes.ts`, `channel-writes.ts`, `write-keys.ts`, `people.ts` in `src/worker/services/`; `products.ts`, `agent-keys.ts` in `src/worker/api/` |
-| `changes`, `rules.revision`, `channels.revision`                   | `migrations/0013_changes.sql`                                                                                                                      |
-| `GET /api/products/:id/changes`                                    | `src/worker/api/changes.ts`                                                                                                                        |
-| "Last changed by", "Recent changes", "Load theirs" and "Keep mine" | `src/client/changes.tsx`                                                                                                                           |
-| Tests                                                              | `test/changes.test.ts`, `test/e2e/conflict.spec.ts`                                                                                                |
+| Part                                                               | File                                                                                                                                                           |
+| ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `recordChange`, `lastChanges`, `listChanges`, the `409 changed`    | `src/worker/services/changes.ts`                                                                                                                               |
+| The writes that use them                                           | `rule-writes.ts`, `flows.ts`, `channel-writes.ts`, `write-keys.ts`, `people.ts` in `src/worker/services/`; `products.ts`, `agent-keys.ts` in `src/worker/api/` |
+| `changes`, `rules.revision`, `channels.revision`                   | `migrations/0013_changes.sql`                                                                                                                                  |
+| `GET /api/products/:id/changes`                                    | `src/worker/api/changes.ts`                                                                                                                                    |
+| "Last changed by", "Recent changes", "Load theirs" and "Keep mine" | `src/client/changes.tsx`                                                                                                                                       |
+| Tests                                                              | `test/changes.test.ts`, `test/e2e/conflict.spec.ts`                                                                                                            |
 
 ## Revisions
 
-A rule and a channel have a `revision`. It starts at 1 and goes up by one with every edit, on and off included. It does not move when a save changes nothing, when a rule is tested, or when a send or a test message sets a channel's `status`.
+A rule, a channel and a flow have a `revision` (a flow's column is `draft_revision`). It starts at 1 and goes up by one with every edit, on and off included. It does not move when a save changes nothing, when a rule is tested, or when a send or a test message sets a channel's `status`.
 
 Send the revision you read with an edit: `revision` in the body of a `PATCH`, `?revision=3` on a `DELETE`. When it is not the stored one, nothing is saved:
 
@@ -47,7 +47,7 @@ On the screens an editor keeps the revision its form was filled in from:
 | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `actor_type`, `actor_id`   | `person` and the account's id, or `agent` and the agent key's id. The email or the key's name is looked up when the log is read.                                                                                  |
 | `action`                   | `created`, `edited`, `turned_on`, `turned_off`, `deleted`, `revoked`, `unsubscribed`, `resubscribed`                                                                                                              |
-| `target_type`, `target_id` | `product`, `rule`, `channel`, `write_key`, `agent_key` or `user`. For a user the id is only in `user_id`.                                                                                                         |
+| `target_type`, `target_id` | `product`, `rule`, `flow`, `channel`, `write_key`, `agent_key` or `user`. For a user the id is only in `user_id`.                                                                                                 |
 | `user_id`                  | The customer's user the write is about, else `null`.                                                                                                                                                              |
 | `details`                  | JSON: the `name`, the `fields` that were edited, the `medium`, and `asked_by`, the agent's name when a person approved its request (docs/MCP.md). Never a value, so no message text, setting or key can be in it. |
 
