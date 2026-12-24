@@ -87,7 +87,7 @@ export function ConnectApp({
           ) : atKeyLimit ? (
             `This product already has ${limits.activeWriteKeysPerProduct} active keys. Revoke one under Settings → Write keys to create another here, or copy the prompt below.`
           ) : (
-            'Creates a write key for your server and a read key for your agent, and copies one prompt that holds both. Paste it into your agent.'
+            'Creates a write key for your server and a key for your agent, and copies one prompt that holds both. Paste it into your agent.'
           )}
         </p>
         <div className="flex flex-wrap gap-2">
@@ -122,7 +122,7 @@ export function ConnectApp({
             .
           </p>
         ) : null}
-        {freshKey ? null : <WhatAgentsRead />}
+        {freshKey ? null : <WhatAgentsRead access="build" />}
         <Tabs
           label="Your coding agent"
           tabs={agentClients}

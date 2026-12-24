@@ -17,16 +17,16 @@ How the app a person logs in to is put together. What each screen shows is with 
 
 All under `/products/:productId`. The menu has only screens that exist.
 
-| Menu     | Address                                                                          |
-| -------- | -------------------------------------------------------------------------------- |
-| Home     | `/home`                                                                          |
-| Rules    | `/rules`, `/rules/new`, `/rules/:ruleId`, `/rules/:ruleId/test`                  |
-| Messages | `/messages`, `/messages/:deliveryId` (the list with that message open)           |
-| People   | `/people`, `/people/:userId`                                                     |
-| Events   | `/events`                                                                        |
-| Channels | `/channels`, `/channels/new`, `/channels/new/:kind`, `/channels/:channelId/edit` |
-| Agents   | `/agents`                                                                        |
-| Settings | `/settings`, `/settings/keys`                                                    |
+| Menu     | Address                                                                            |
+| -------- | ---------------------------------------------------------------------------------- |
+| Home     | `/home`                                                                            |
+| Rules    | `/rules`, `/rules/new`, `/rules/:ruleId`, `/rules/:ruleId/test`                    |
+| Messages | `/messages`, `/messages/:deliveryId` (the list with that message open)             |
+| People   | `/people`, `/people/:userId`                                                       |
+| Events   | `/events`                                                                          |
+| Channels | `/channels`, `/channels/new`, `/channels/new/:kind`, `/channels/:channelId/edit`   |
+| Agents   | `/agents`, `/approvals/:approvalId` (a request of an agent; only links lead there) |
+| Settings | `/settings`, `/settings/keys`, `/settings/keys/new`                                |
 
 Old addresses go to the new ones and keep their query, so saved links work: `/setup` to `/home`, `/activity` to `/messages`, `/keys` to `/settings/keys`, `/users/:userId` to `/people/:userId`. When you move a screen, add its old address there and to the redirect test.
 
@@ -67,7 +67,7 @@ An editor of something that has a `revision` keeps the one its form was filled i
 
 ## Lists that update by themselves
 
-Spread `live` (`src/client/api.ts`) into a query to ask again every 5 seconds while the tab is visible. Events, Messages and Agents (its keys and recent changes) do. Home asks every 4 seconds until the first message went out, then every minute. Keep the open row's data in state, not only its id, or read the open one by itself as a message's drawer does: an update can push the row off the list, and its drawer must stay.
+Spread `live` (`src/client/api.ts`) into a query to ask again every 5 seconds while the tab is visible. Events, Messages, an approval and Agents (its keys, requests and recent changes) do. Home asks every 4 seconds until the first message went out, then every minute. Keep the open row's data in state, not only its id, or read the open one by itself as a message's drawer does: an update can push the row off the list, and its drawer must stay.
 
 ## Checks
 

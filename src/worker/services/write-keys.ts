@@ -3,14 +3,14 @@ import { z } from 'zod'
 import { newWriteKey } from '../auth/write-keys'
 import { sha256Hex } from '../crypto'
 import { getDb } from '../db/client'
-import { writeKeys } from '../db/schema'
+import { writeKeyScopes, writeKeys } from '../db/schema'
 import type { Bindings } from '../env'
 import { isoTime } from '../http'
 import { limits } from '../limits'
 import { type Actor, recordChange } from './changes'
 import { notFound, Refusal } from './refusal'
 
-/** The write keys of `/v1`, for `/api` and later `/mcp`. */
+/** The write keys of `/v1`, for `/api` and `/mcp`. Only a person creates one. */
 
 export const newWriteKeyBody = z.object({
   name: z
@@ -20,6 +20,10 @@ export const newWriteKeyBody = z.object({
     .max(limits.writeKeyName.max, {
       error: `Use a name of at most ${limits.writeKeyName.max} characters.`,
     }),
+  /** `ingest`: the key can not delete or resubscribe a person. */
+  scope: z
+    .enum(writeKeyScopes, { error: 'Choose what the key may do.' })
+    .default('full'),
 })
 
 type WriteKeyRow = typeof writeKeys.$inferSelect
@@ -29,6 +33,7 @@ function keyJson(row: WriteKeyRow) {
     id: row.id,
     name: row.name,
     last4: row.last4,
+    scope: row.scope,
     created_at: isoTime(row.createdAt),
     revoked_at: isoTime(row.revokedAt),
   }
@@ -49,7 +54,7 @@ export async function createWriteKey(
   env: Bindings,
   productId: string,
   actor: Actor,
-  { name }: z.output<typeof newWriteKeyBody>,
+  { name, scope }: z.output<typeof newWriteKeyBody>,
 ) {
   const secret = newWriteKey()
   const now = Date.now()
@@ -61,13 +66,14 @@ export async function createWriteKey(
     last4: secret.slice(-4),
     createdAt: now,
     revokedAt: null,
+    scope,
   }
   const db = getDb(env)
   const [inserted] = await db.batch([
     // One statement, so two creates at once cannot pass the limit together.
     // Every column, in the order of the schema.
     db.insert(writeKeys).select(sql`
-      SELECT ${row.id}, ${productId}, ${name}, ${row.keyHash}, ${row.last4}, ${now}, NULL
+      SELECT ${row.id}, ${productId}, ${name}, ${row.keyHash}, ${row.last4}, ${now}, NULL, ${scope}
       WHERE (
         SELECT count(*) FROM write_keys
         WHERE product_id = ${productId} AND revoked_at IS NULL

@@ -20,7 +20,7 @@ The cron `0 3 * * *` (03:00 UTC) removes, in this order:
 1. every row of deleted products, then the product itself once no table holds a row of it;
 2. deliveries in `sent`, `skipped` or `failed` whose `updated_at` is older than `DELIVERY_RETENTION_DAYS`;
 3. events whose `received_at` is older than `EVENT_RETENTION_DAYS`, except one that a delivery in `scheduled`, `queued` or `sending` still points to;
-4. the log of changes (docs/CHANGES.md), rows older than `DELIVERY_RETENTION_DAYS`;
+4. the log of changes (docs/CHANGES.md) and approvals (docs/MCP.md), rows older than `DELIVERY_RETENTION_DAYS`;
 5. expired sessions.
 
 It deletes 1000 rows at a time and at most 100,000 rows per table a run. What is left goes the next night. Profiles, event names and unsubscribes of a live product are never pruned.
@@ -36,13 +36,14 @@ Once an event and its finished deliveries are gone, the same `event_id` sent aga
 ## Delete a user
 
 ```sh
+# The key needs full access (docs/ACCOUNTS.md).
 curl -X DELETE https://<host>/v1/users/u_42 -H "Authorization: Bearer ck_…"
 # 200 {"ok":true,"user_id":"u_42","deleted":{"profiles":1,"events":12,"deliveries":3}}
 ```
 
 URL-encode the id. It removes the user's profile, events and deliveries in this product, in one batch. A delivery that was waiting has no row left, so it is never sent; one already being sent cannot be called back. A second call answers `200` with zeros.
 
-`suppressions` rows stay: a person who unsubscribed is still not messaged if you send them again. What people changed about the user stays in the log, without the user's id or any detail (docs/CHANGES.md).
+`suppressions` rows stay: a person who unsubscribed is still not messaged if you send them again. What people changed about the user stays in the log, without the user's id or any detail (docs/CHANGES.md). What agents asked about them stays with its status, without the id, the stored action and its result (docs/MCP.md).
 
 A new table with a `user_id` belongs in `removals` in `user-data.ts`.
 

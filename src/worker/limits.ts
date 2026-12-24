@@ -19,6 +19,11 @@ export const limits = {
   mcpRowsPerPage: 50,
   /** One value of a list row (properties, a message) an agent gets without asking for it. */
   mcpListValueChars: 2000,
+  /** How long a person has to approve what an agent asked for, and how many may wait at once. */
+  approvalTtlMs: 24 * 60 * 60 * 1000,
+  pendingApprovalsPerProduct: 50,
+  /** An agent's own id for a create call. */
+  requestId: { min: 1, max: 200 },
   channelsPerProduct: 20,
   channelName: { min: 1, max: 100 },
   /** One text value of a channel's config or message. */

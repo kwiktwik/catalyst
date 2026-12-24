@@ -4,6 +4,7 @@ import type { Page } from '@playwright/test'
 import { accountId, phoneNumberId } from '../fixtures/whatsapp-templates'
 import { createProduct, expect, logIn, test } from './helpers'
 import { sendEvents, waitForStored } from './ingest'
+import { agentKey, toolJson } from './mcp'
 import {
   api,
   createRule,
@@ -366,6 +367,76 @@ for (const { name: size, width, height } of sizes) {
         .click()
       await expect(page.getByText('It will not be shown again')).toBeVisible()
       await check(page, 'keys new key', size)
+    })
+
+    test('what an agent asks a person for', async ({ page }) => {
+      await logIn(page)
+      const { productId, whatsApp } = await fullProduct(page)
+      const key = await agentKey(page, productId, 'build')
+      const rules = await listRules(page, productId)
+      const live = rules.find((rule) => rule.name === longName)
+      const url = async (tool: string, input: object) => {
+        const answer = await toolJson(page, key, tool, input)
+        return String(answer.approval_url ?? answer.url)
+      }
+      const update = await url('update_rule', {
+        rule_id: live?.id,
+        revision: 1,
+        name: `New ${longName}`,
+        wait_seconds: 5400,
+        conditions: [{ path: `traits.${'plan_'.repeat(20)}`, op: 'exists' }],
+        message: { text: `Hello {{ user.id }} ${'x'.repeat(200)}` },
+      })
+      const pages: [string, string, string][] = [
+        ['approval update rule', update, 'What changes'],
+        [
+          'approval delete rule',
+          await url('delete_rule', { rule_id: live?.id, revision: 1 }),
+          'The rule',
+        ],
+        [
+          'approval test message',
+          await url('send_test_message', {
+            channel_id: live?.channel_id,
+            message: { text: 'x'.repeat(200) },
+          }),
+          'One real message',
+        ],
+        [
+          'approval delete person',
+          await url('delete_person', { user_id: longUser }),
+          'Claude Code asks to delete the person',
+        ],
+        [
+          'write key from a link',
+          await url('request_write_key', { name: longName }),
+          'New write key',
+        ],
+        [
+          'channel from a link',
+          await url('request_channel_change', {
+            channel_id: whatsApp,
+            name: longName,
+          }),
+          'Edit Shop WhatsApp',
+        ],
+      ]
+      for (const [name, link, heading] of pages) {
+        await page.goto(new URL(link).pathname + new URL(link).search)
+        await expect(
+          page.getByRole('heading', { name: heading }).first(),
+        ).toBeVisible()
+        await check(page, name, size)
+      }
+      await page.goto(`/products/${productId}/agents`)
+      await expect(
+        page.getByRole('list', { name: 'Waiting for you' }).locator('li'),
+      ).toHaveCount(4)
+      await check(page, 'agents waiting', size)
+      await page.goto(new URL(update).pathname)
+      await page.getByRole('button', { name: 'Reject' }).click()
+      await expect(page.getByText('Nothing was changed.')).toBeVisible()
+      await check(page, 'approval rejected', size)
     })
 
     test('Home from the first step to the daily view, Test, and the question before turning on', async ({

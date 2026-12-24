@@ -198,6 +198,7 @@ describe('agent block', () => {
   const base = {
     origin: 'https://catalyst.test',
     agentsUrl: 'https://catalyst.test/products/prod_1/agents',
+    access: 'read' as const,
     task: 'Look.',
     check: 'Done.',
   }

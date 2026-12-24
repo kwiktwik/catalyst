@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test'
 import { createProduct, expect, logIn, test } from './helpers'
+import { callTool } from './mcp'
 
 /** KWIK-2171 5.3 and 5.9: a person connects an agent, sees it call, and revokes it; the block is where the issue says. */
 
@@ -7,23 +8,6 @@ const agentKey = /ca_[A-Za-z0-9_-]{43}/
 
 function block(page: Page) {
   return page.getByRole('region', { name: 'Block for your agent' })
-}
-
-/** One tool call with the key from the block, as the agent makes it. */
-async function callTool(page: Page, key: string, name: string, input = {}) {
-  const response = await page.request.post('/mcp', {
-    headers: {
-      authorization: `Bearer ${key}`,
-      accept: 'application/json, text/event-stream',
-    },
-    data: {
-      jsonrpc: '2.0',
-      id: 1,
-      method: 'tools/call',
-      params: { name, arguments: input },
-    },
-  })
-  return { status: response.status(), text: await response.text() }
 }
 
 test('Agents: a key is made only on request, works, shows when it was used, and stops when revoked', async ({

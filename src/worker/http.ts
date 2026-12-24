@@ -2,6 +2,7 @@ import type { Context } from 'hono'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import { validator } from 'hono/validator'
 import type { z } from 'zod'
+import type { AgentAccess, WriteKeyScope } from './db/schema'
 import type { Bindings } from './env'
 
 export type SessionAccount = { id: string; email: string }
@@ -13,8 +14,10 @@ export type AppEnv = {
     productId: string
     /** Set by the `/v1` write-key check. */
     writeKeyId: string
+    writeKeyScope: WriteKeyScope
     /** Set by the `/mcp` agent-key check. */
     agentKeyId: string
+    agentAccess: AgentAccess
   }
 }
 

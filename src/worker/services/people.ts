@@ -261,6 +261,15 @@ export async function readTimeline(
   }
 }
 
+/** Refuses a medium no channel kind declares. */
+export function checkMedium(medium: string): void {
+  if (listMediums().includes(medium)) return
+  throw invalid(
+    'medium',
+    `The medium must be one of: ${listMediums().join(', ')}.`,
+  )
+}
+
 /** Turns one medium off (`unsubscribed`) or on again for a person, as the switch on the person's page does. */
 export async function setSubscription(
   env: Bindings,
@@ -269,17 +278,17 @@ export async function setSubscription(
   { userId, medium }: { userId: string; medium: string },
   action: 'unsubscribed' | 'resubscribed',
 ): Promise<void> {
-  if (!listMediums().includes(medium)) {
-    throw invalid(
-      'medium',
-      `The medium must be one of: ${listMediums().join(', ')}.`,
-    )
-  }
+  checkMedium(medium)
   const now = Date.now()
   const recipient = { productId, medium, userId }
   await getDb(env).batch([
     action === 'unsubscribed'
-      ? suppress(env, recipient, 'dashboard', now)
+      ? suppress(
+          env,
+          recipient,
+          actor.type === 'agent' ? 'api' : 'dashboard',
+          now,
+        )
       : unsuppress(env, recipient),
     recordChange(env, {
       productId,

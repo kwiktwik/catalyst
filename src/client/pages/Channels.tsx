@@ -1,9 +1,17 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { Link, Navigate, useNavigate, useParams } from 'react-router'
+import {
+  Link,
+  Navigate,
+  useNavigate,
+  useParams,
+  useSearchParams,
+} from 'react-router'
 import { buildChannelPrompt } from '../../worker/agent-prompt'
 import type { Field, SetupItem } from '../../worker/channels/types'
+import { channelTask, connectChannelTask } from '../agent-block'
+import { AskAgent, useCopyBlock } from '../agent-key'
 import { api, unwrap } from '../api'
 import {
   conflictOf,
@@ -33,7 +41,6 @@ import {
   Callout,
   CopyButton,
   cardLook,
-  copyToClipboard,
   Drawer,
   EmptyState,
   ErrorLine,
@@ -127,6 +134,65 @@ function ConfigSummary({
   )
 }
 
+/** What the link of an agent fills in: `?name=…&config.<key>=…`. A secret is never taken from a link. */
+type Suggested = { name?: string; config: Record<string, string> }
+
+function useSuggested(kind: Kind): Suggested {
+  const [params] = useSearchParams()
+  const config: Record<string, string> = {}
+  for (const field of kind.configFields) {
+    const value = params.get(`config.${field.key}`)
+    if (value !== null && field.type !== 'secret') config[field.key] = value
+  }
+  return { name: params.get('name') ?? undefined, config }
+}
+
+/** Which fields a link filled in, and what they are now, so the person does not save them unseen. */
+function SuggestedNote({
+  kind,
+  channel,
+  suggested,
+}: {
+  kind: Kind
+  channel?: Channel
+  suggested: Suggested
+}) {
+  const filled = [
+    ...(suggested.name === undefined
+      ? []
+      : [{ key: 'name', label: 'Name', now: channel?.name }]),
+    ...kind.configFields
+      .filter((field) => field.key in suggested.config)
+      .map((field) => {
+        const now = channel?.config[field.key]
+        return {
+          key: field.key,
+          label: field.label,
+          now: Array.isArray(now) ? now.join(', ') : now,
+        }
+      }),
+  ]
+  if (filled.length === 0) return null
+  return (
+    <Callout tone="warn" role="status">
+      <p className="font-medium">
+        The link you opened filled in some fields. Check them before you{' '}
+        {channel ? 'save' : 'connect'}.
+      </p>
+      <ul className="mt-1 list-disc pl-5 [overflow-wrap:anywhere]">
+        {filled.map((field) => (
+          <li key={field.key}>
+            {field.label}
+            {channel
+              ? `, now ${typeof field.now === 'string' && field.now ? field.now : 'empty'}`
+              : ''}
+          </li>
+        ))}
+      </ul>
+    </Callout>
+  )
+}
+
 /** Connect (no `channel`) or edit (with one). Both are drawn from the kind's `configFields`. */
 function ChannelForm({
   productId,
@@ -147,6 +213,7 @@ function ChannelForm({
   const queryClient = useQueryClient()
   const readAgain = useReadAgain()
   const element = useRef<HTMLFormElement>(null)
+  const suggested = useSuggested(kind)
   // The revision the form was filled in from. `channel` may be a newer one: it is read again now and then.
   const [base, setBase] = useState(channel?.revision ?? 0)
   const [dirty, setDirty] = useState(false)
@@ -212,16 +279,17 @@ function ChannelForm({
           })
         }}
       >
+        <SuggestedNote kind={kind} channel={channel} suggested={suggested} />
         <TextField
           label="Name"
           name="name"
-          defaultValue={channel?.name ?? kind.label}
+          defaultValue={suggested.name ?? channel?.name ?? kind.label}
           error={errorFor(save.error, 'name')}
         />
         <FieldInputs
           group="config"
           fields={kind.configFields}
-          values={channel?.config}
+          values={{ ...channel?.config, ...suggested.config }}
           last4={channel?.secret_last4}
           errorFor={(name) => errorFor(save.error, name)}
         />
@@ -757,6 +825,7 @@ function ChannelCard({
   const confirm = useConfirm()
   const askOnConflict = useAskOnConflict()
   const toast = useToast()
+  const copyBlock = useCopyBlock(productId)
   const [panel, setPanel] = useState<Panel | null>(null)
   const remove = useMutation({
     mutationFn: () =>
@@ -788,19 +857,18 @@ function ChannelCard({
     ? [
         {
           label: 'Copy for agent',
-          onSelect: async () => {
-            const text = buildChannelPrompt({
-              origin: window.location.origin,
-              productId,
-              channel,
-              kind,
-            })
-            toast(
-              (await copyToClipboard(text))
-                ? 'Copied for your agent'
-                : 'Your browser did not allow the copy',
-            )
-          },
+          onSelect: () =>
+            copyBlock(
+              channelTask(
+                channel,
+                buildChannelPrompt({
+                  origin: window.location.origin,
+                  productId,
+                  channel,
+                  kind,
+                }),
+              ),
+            ),
         },
         { label: 'Edit', to: editPath },
         ...(broken
@@ -942,6 +1010,13 @@ export function ChannelsPage() {
             />
           ))}
         </ul>
+      ) : null}
+      {list.data ? (
+        <AskAgent
+          productId={productId}
+          task={connectChannelTask()}
+          heading="h2"
+        />
       ) : null}
     </section>
   )

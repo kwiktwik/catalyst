@@ -5,7 +5,7 @@ import { prune } from '../src/worker/pipeline/prune'
 import { call, createKeyOk, ping } from './api'
 import { connect, startGraph } from './graph'
 import { eventRows, track } from './ingest'
-import { createAgentKeyOk } from './mcp'
+import { createAgentKeyOk, mcpFor } from './mcp'
 import { productCounts, productTables } from './retention'
 import {
   createRuleOk,
@@ -42,6 +42,14 @@ function waitingRule(setup: Setup): Promise<RuleJson> {
   })
 }
 
+/** An agent's request that waits for a person. */
+async function askToDelete(setup: Setup): Promise<string> {
+  const mcp = await mcpFor(setup, 'build')
+  const { json } = await mcp.tool('delete_person', { user_id: 'u_1' })
+  expect(json.status).toBe('needs_approval')
+  return String(json.approval_id)
+}
+
 async function deleteProduct(setup: Setup): Promise<void> {
   const response = await call('DELETE', `/api/products/${setup.productId}`, {
     session: setup.session,
@@ -75,6 +83,7 @@ it('T6: a deleted product leaves the list, its /api routes answer 404 and its ke
     channelId: setup.channelId,
     ruleId: rule.id,
     deliveryId: delivery.id,
+    approvalId: await askToDelete(setup),
   }
   const routes = [
     ...new Set(
@@ -171,6 +180,7 @@ async function fillProduct(setup: Setup): Promise<void> {
   await drainAll(setup)
   const body = { user_id: 'u_1', medium: 'email' }
   expect((await v1(setup, 'unsubscribe', body)).status).toBe(200)
+  await askToDelete(setup)
 }
 
 it('T7: one prune after a product delete leaves 0 rows of it in every table, and the second product as it was', async () => {

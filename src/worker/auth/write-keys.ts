@@ -2,7 +2,7 @@ import { and, eq, isNull } from 'drizzle-orm'
 import { createMiddleware } from 'hono/factory'
 import { randomBytes, sha256Hex, toBase64Url } from '../crypto'
 import { getDb } from '../db/client'
-import { products, writeKeys } from '../db/schema'
+import { products, type WriteKeyScope, writeKeys } from '../db/schema'
 import type { Bindings } from '../env'
 import { type AppEnv, apiError } from '../http'
 import { limits } from '../limits'
@@ -14,7 +14,7 @@ export function newWriteKey(): string {
   return `ck_${toBase64Url(randomBytes(32))}`
 }
 
-type LiveKey = { keyId: string; productId: string }
+type LiveKey = { keyId: string; productId: string; scope: WriteKeyScope }
 type CachedKey = LiveKey & { until: number }
 
 /**
@@ -31,12 +31,17 @@ async function productForKey(
 ): Promise<LiveKey | null> {
   const cached = cache.get(keyHash)
   if (cached && cached.until > now) {
-    return { keyId: cached.keyId, productId: cached.productId }
+    const { until: _, ...live } = cached
+    return live
   }
   cache.delete(keyHash)
 
   const [row] = await getDb(env)
-    .select({ keyId: writeKeys.id, productId: writeKeys.productId })
+    .select({
+      keyId: writeKeys.id,
+      productId: writeKeys.productId,
+      scope: writeKeys.scope,
+    })
     .from(writeKeys)
     .innerJoin(products, eq(products.id, writeKeys.productId))
     .where(
@@ -56,7 +61,7 @@ async function productForKey(
 
 /**
  * The write-key check of every `/v1` route: `Authorization: Bearer ck_…`.
- * Sets `productId` and `writeKeyId`; answers `401 invalid_key` otherwise.
+ * Sets `productId`, `writeKeyId` and `writeKeyScope`; answers `401 invalid_key` otherwise.
  */
 export const requireWriteKey = createMiddleware<AppEnv>(async (c, next) => {
   const header = c.req.header('authorization') ?? ''
@@ -67,6 +72,7 @@ export const requireWriteKey = createMiddleware<AppEnv>(async (c, next) => {
     if (live) {
       c.set('productId', live.productId)
       c.set('writeKeyId', live.keyId)
+      c.set('writeKeyScope', live.scope)
       return next()
     }
   }
@@ -75,5 +81,16 @@ export const requireWriteKey = createMiddleware<AppEnv>(async (c, next) => {
     401,
     'invalid_key',
     'Send a live write key of this product as "Authorization: Bearer ck_…".',
+  )
+})
+
+/** For the routes that undo what a person asked for, or remove them: a key made for sending events only gets `403`. */
+export const requireFullKey = createMiddleware<AppEnv>(async (c, next) => {
+  if (c.var.writeKeyScope === 'full') return next()
+  return apiError(
+    c,
+    403,
+    'key_scope',
+    'This write key may only check itself, send events and traits, and unsubscribe. Use a key with full access for this call.',
   )
 })

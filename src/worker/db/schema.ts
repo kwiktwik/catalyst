@@ -73,6 +73,10 @@ export const products = sqliteTable(
   (table) => [index('products_account_id').on(table.accountId)],
 )
 
+export const writeKeyScopes = ['full', 'ingest'] as const
+
+export type WriteKeyScope = (typeof writeKeyScopes)[number]
+
 export const writeKeys = sqliteTable(
   'write_keys',
   {
@@ -86,12 +90,18 @@ export const writeKeys = sqliteTable(
     last4: text('last4').notNull(),
     createdAt: integer('created_at', { mode: 'number' }).notNull(),
     revokedAt: integer('revoked_at', { mode: 'number' }),
+    /** `ingest` cannot delete or resubscribe a person. Keys from before the column are `full`. */
+    scope: text('scope', { enum: writeKeyScopes }).notNull().default('full'),
   },
   (table) => [
     uniqueIndex('write_keys_key_hash_unique').on(table.keyHash),
     index('write_keys_product_id').on(table.productId),
   ],
 )
+
+export const agentAccess = ['read', 'build'] as const
+
+export type AgentAccess = (typeof agentAccess)[number]
 
 /**
  * Keys a person gives to a coding agent, for `/mcp`. `product_id` has no
@@ -108,8 +118,8 @@ export const agentKeys = sqliteTable(
     /** SHA-256 (hex) of the key. The key itself is never stored. */
     keyHash: text('key_hash').notNull(),
     last4: text('last4').notNull(),
-    /** `read` looks only. `build` may also set things up. */
-    access: text('access', { enum: ['read', 'build'] }).notNull(),
+    /** `read` looks only. `build` may also set things up, and ask a person for the rest. */
+    access: text('access', { enum: agentAccess }).notNull(),
     createdAt: integer('created_at', { mode: 'number' }).notNull(),
     /** Written at most once a minute. */
     lastUsedAt: integer('last_used_at', { mode: 'number' }),
@@ -259,9 +269,14 @@ export const rules = sqliteTable(
     deletedAt: integer('deleted_at', { mode: 'number' }),
     /** Goes up by one with every edit, also on and off. Test does not change it. */
     revision: integer('revision', { mode: 'number' }).notNull().default(1),
+    /** An agent's own id for the call that made the rule: the same one again makes no second rule. */
+    requestId: text('request_id'),
   },
   (table) => [
     index('rules_product_event').on(table.productId, table.eventName),
+    uniqueIndex('rules_product_request')
+      .on(table.productId, table.requestId)
+      .where(sql`request_id IS NOT NULL`),
   ],
 )
 
@@ -306,7 +321,7 @@ export const changes = sqliteTable(
     targetId: text('target_id'),
     /** The customer's user a write is about. Deleting the user clears it and `details`. */
     userId: text('user_id'),
-    /** JSON object: `{ name?, fields?, medium? }`. */
+    /** JSON object: `{ name?, fields?, medium?, asked_by? }`. */
     details: text('details'),
     createdAt: integer('created_at', { mode: 'number' }).notNull(),
   },
@@ -320,6 +335,75 @@ export const changes = sqliteTable(
       .where(sql`user_id IS NOT NULL`),
     // The nightly prune.
     index('changes_created').on(table.createdAt),
+  ],
+)
+
+/** What an agent may only ask for, by the name of its tool. A person approves each one. */
+export const approvalActions = [
+  'revoke_write_key',
+  'send_test_message',
+  'remove_channel',
+  'turn_on_rule',
+  'update_rule',
+  'delete_rule',
+  'resubscribe_person',
+  'delete_person',
+] as const
+
+export type ApprovalAction = (typeof approvalActions)[number]
+
+export const approvalStatuses = [
+  'pending',
+  'running',
+  'done',
+  'failed',
+  'rejected',
+] as const
+
+/**
+ * What agents asked for, one row each: the exact action, what a person
+ * decided, and how it ended (`src/worker/services/approvals.ts`). No foreign
+ * keys, as in `agent_keys`.
+ */
+export const approvals = sqliteTable(
+  'approvals',
+  {
+    /** `apr_` + UUID. */
+    id: text('id').primaryKey(),
+    productId: text('product_id').notNull(),
+    agentKeyId: text('agent_key_id').notNull(),
+    action: text('action', { enum: approvalActions }).notNull(),
+    /** The rule, channel or write key. `null` for a person: that id is only in `user_id`. */
+    targetId: text('target_id'),
+    targetName: text('target_name'),
+    /** The revision the agent read. An edit since then ends the approval. */
+    targetRevision: integer('target_revision', { mode: 'number' }),
+    /** The customer's user it is about. Deleting the user clears it, `input` and `result`. */
+    userId: text('user_id'),
+    /** JSON object: the stored action's input. `null` once its user was deleted. */
+    input: text('input'),
+    /** `running` is set by the one click that runs the action. Expiry is read from `expires_at`. */
+    status: text('status', { enum: approvalStatuses }).notNull(),
+    /** JSON object: what the action answered, or `{ code, message }` when it failed. */
+    result: text('result'),
+    createdAt: integer('created_at', { mode: 'number' }).notNull(),
+    expiresAt: integer('expires_at', { mode: 'number' }).notNull(),
+    /** The `accounts.id` of who approved or rejected it. */
+    decidedBy: text('decided_by'),
+    decidedAt: integer('decided_at', { mode: 'number' }),
+  },
+  (table) => [
+    index('approvals_product_status').on(
+      table.productId,
+      table.status,
+      table.createdAt,
+    ),
+    // Deleting one user (`user-data.ts`).
+    index('approvals_product_user')
+      .on(table.productId, table.userId)
+      .where(sql`user_id IS NOT NULL`),
+    // The nightly prune.
+    index('approvals_created').on(table.createdAt),
   ],
 )
 

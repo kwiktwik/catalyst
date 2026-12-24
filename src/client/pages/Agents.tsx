@@ -3,9 +3,11 @@ import { limits } from '../../worker/limits'
 import { productTask } from '../agent-block'
 import { AgentBlock, agentKeysQuery } from '../agent-key'
 import { api, live, unwrap } from '../api'
+import { approvalPath, approvalsQuery, expiresIn } from '../approvals'
 import { RecentChanges } from '../changes'
 import {
   Button,
+  ButtonLink,
   type Column,
   cardLook,
   ErrorLine,
@@ -139,6 +141,56 @@ function AgentKeys({ productId }: { productId: string }) {
   )
 }
 
+/** What agents asked for and a person has to decide. */
+function WaitingApprovals({ productId }: { productId: string }) {
+  const list = useQuery({ ...approvalsQuery(productId), ...live })
+  const approvals = list.data?.approvals ?? []
+  return (
+    <section>
+      <h2 className="text-base font-semibold">Waiting for you</h2>
+      <p className="mt-1 text-muted">
+        {list.data && approvals.length === 0
+          ? 'No agent waits for an approval.'
+          : 'Nothing happens until you approve it. A request expires after 24 hours.'}
+      </p>
+      <div className="mt-3 space-y-3">
+        {list.isPending ? <SkeletonRows rows={1} /> : null}
+        {list.isError ? (
+          <ErrorState
+            message={list.error.message}
+            onRetry={() => list.refetch()}
+          />
+        ) : null}
+        {approvals.length > 0 ? (
+          <ul
+            aria-label="Waiting for you"
+            className={`${cardLook} divide-y divide-line`}
+          >
+            {approvals.map((approval) => (
+              <li
+                key={approval.id}
+                className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+              >
+                <div className="min-w-0 flex-1 basis-60 [overflow-wrap:anywhere]">
+                  <p className="font-medium">
+                    {approval.agent} asks to {approval.ask}
+                  </p>
+                  <p className="text-xs text-muted">
+                    {expiresIn(approval.expires_at)}
+                  </p>
+                </div>
+                <ButtonLink to={approvalPath(productId, approval.id)}>
+                  Look
+                </ButtonLink>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+      </div>
+    </section>
+  )
+}
+
 export function AgentsPage() {
   const productId = useProductId()
   const product = useQuery({
@@ -149,8 +201,8 @@ export function AgentsPage() {
   return (
     <section className="space-y-6">
       <PageHeader title="Agents">
-        Let your coding agent look at this product: what is set up, what went
-        out, and why something did not.
+        Let your coding agent look at this product and set it up. What sends
+        real messages or deletes something waits here for you.
       </PageHeader>
       <section className={`${cardLook} space-y-3 p-4 sm:p-6`}>
         <h2 className="text-base font-semibold">Connect an agent</h2>
@@ -164,6 +216,7 @@ export function AgentsPage() {
           variant="primary"
         />
       </section>
+      <WaitingApprovals productId={productId} />
       <AgentKeys productId={productId} />
       <RecentChanges productId={productId} />
     </section>

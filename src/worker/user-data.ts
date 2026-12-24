@@ -1,6 +1,6 @@
 import { and, eq, sql } from 'drizzle-orm'
 import { getDb } from './db/client'
-import { changes, deliveries, events, profiles } from './db/schema'
+import { approvals, changes, deliveries, events, profiles } from './db/schema'
 import type { Bindings } from './env'
 import { type Actor, recordChange } from './services/changes'
 
@@ -10,7 +10,7 @@ export type DeletedUser = {
   deliveries: number
 }
 
-/** The statements that remove a user. The last one keeps what people changed about the user in the log, without saying whom. */
+/** The statements that remove a user. The last two keep what was changed about the user, and what agents asked for, without saying whom. */
 function removals(env: Bindings, productId: string, userId: string) {
   const db = getDb(env)
   const of = (table: typeof deliveries | typeof events | typeof profiles) =>
@@ -23,6 +23,13 @@ function removals(env: Bindings, productId: string, userId: string) {
       .update(changes)
       .set({ userId: null, details: null })
       .where(and(eq(changes.productId, productId), eq(changes.userId, userId))),
+    // Without its input an approval that still waits can no longer run.
+    db
+      .update(approvals)
+      .set({ userId: null, input: null, result: null })
+      .where(
+        and(eq(approvals.productId, productId), eq(approvals.userId, userId)),
+      ),
   ] as const
 }
 

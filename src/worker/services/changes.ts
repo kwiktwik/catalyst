@@ -15,12 +15,17 @@ import { Refusal, timeCursor } from './refusal'
 
 /**
  * Who changed what, and when (docs/CHANGES.md). Every write a person makes on
- * a screen, and later an agent with a tool, leaves one row here, in the same
+ * a screen, or an agent with a tool, leaves one row here, in the same
  * batch as the write itself.
  */
 
 /** Who is writing: the account of the session, or the agent key. */
-export type Actor = { type: (typeof actorTypes)[number]; id: string }
+export type Actor = {
+  type: (typeof actorTypes)[number]
+  id: string
+  /** The name of the agent key that asked, when a person approved it (`approvals.ts`). */
+  askedBy?: string
+}
 
 export type ChangeAction = (typeof changeActions)[number]
 export type ChangeTarget = (typeof changeTargets)[number]
@@ -32,6 +37,8 @@ export type ChangeDetails = {
   /** Which parts were edited, like `message`. */
   fields?: string[]
   medium?: string
+  /** The agent that asked for what this person approved. */
+  asked_by?: string
 }
 
 type Change = {
@@ -59,13 +66,17 @@ export function recordChange(
   { productId, actor, now, ...change }: Change,
   when: SQL = wrote,
 ) {
+  const details = {
+    ...change.details,
+    ...(actor.askedBy === undefined ? {} : { asked_by: actor.askedBy }),
+  }
   // Every column, in the order of the schema.
   return getDb(env)
     .insert(changes)
     .select(sql`
     SELECT ${`chg_${crypto.randomUUID()}`}, ${productId}, ${actor.type}, ${actor.id},
       ${change.action}, ${change.target}, ${change.targetId ?? null}, ${change.userId ?? null},
-      ${change.details ? JSON.stringify(change.details) : null}, ${now}
+      ${Object.keys(details).length > 0 ? JSON.stringify(details) : null}, ${now}
     WHERE ${when}`)
 }
 

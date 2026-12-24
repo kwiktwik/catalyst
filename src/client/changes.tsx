@@ -29,7 +29,7 @@ import {
  */
 
 /** "you" for the person who is looking. */
-function useWho() {
+export function useWho() {
   const me = useMe().data
   return (by: ChangedBy | null): string => {
     if (!by) return 'someone'
@@ -210,6 +210,9 @@ function changeSentence({ action, target, user_id, details }: Change): string {
 /** Everything people and agents changed in this product, newest first. */
 export function RecentChanges({ productId }: { productId: string }) {
   const who = useWho()
+  /** An approved request is the person's change, and says which agent wanted it. */
+  const whoAsked = ({ by, details }: Change) =>
+    `${who(by)}${details.asked_by ? `, asked by the agent ${details.asked_by}` : ''}`
   const list = useInfiniteQuery({
     queryKey: ['changes', productId],
     initialPageParam: '',
@@ -232,7 +235,7 @@ export function RecentChanges({ productId }: { productId: string }) {
         <>
           <p className="[overflow-wrap:anywhere]">{changeSentence(change)}</p>
           <p className="text-xs text-muted [overflow-wrap:anywhere] md:hidden">
-            by {who(change.by)}
+            by {whoAsked(change)}
           </p>
         </>
       ),
@@ -243,7 +246,7 @@ export function RecentChanges({ productId }: { productId: string }) {
       wideOnly: true,
       cell: (change) => (
         <span className="[overflow-wrap:anywhere]">
-          {capital(who(change.by))}
+          {capital(whoAsked(change))}
         </span>
       ),
     },

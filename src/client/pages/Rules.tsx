@@ -6,6 +6,8 @@ import {
 } from '@tanstack/react-query'
 import { buildRulePrompt } from '../../worker/agent-prompt'
 import { templateOf, templateProblem } from '../../worker/channels/templates'
+import { createRuleTask, ruleTask } from '../agent-block'
+import { AskAgent, useCopyBlock } from '../agent-key'
 import { api, unwrap } from '../api'
 import { LastChanged, useAskOnConflict } from '../changes'
 import {
@@ -34,7 +36,6 @@ import {
   ButtonLink,
   Callout,
   cardLook,
-  copyToClipboard,
   EmptyState,
   ErrorLine,
   ErrorState,
@@ -59,6 +60,7 @@ export function RulesPage() {
   const confirm = useConfirm()
   const askOnConflict = useAskOnConflict()
   const toast = useToast()
+  const copyBlock = useCopyBlock(productId)
   const list = useQuery(rulesQuery(productId))
   const channelList = useQuery(channelsQuery(productId))
   const kinds = useQuery(kindsQuery)
@@ -137,19 +139,18 @@ export function RulesPage() {
         ? missingKindItem(kinds.isPending)
         : {
             label: 'Copy for agent',
-            onSelect: async () => {
-              const text = buildRulePrompt({
-                origin: window.location.origin,
-                productId,
-                rule,
-                kind,
-              })
-              toast(
-                (await copyToClipboard(text))
-                  ? 'Copied for your agent'
-                  : 'Your browser did not allow the copy',
-              )
-            },
+            onSelect: () =>
+              copyBlock(
+                ruleTask(
+                  rule,
+                  buildRulePrompt({
+                    origin: window.location.origin,
+                    productId,
+                    rule,
+                    kind,
+                  }),
+                ),
+              ),
           },
       {
         label: rule.enabled ? 'Turn off' : 'Turn on',
@@ -360,6 +361,9 @@ export function RulesPage() {
             )
           })}
         </ul>
+      ) : null}
+      {list.data ? (
+        <AskAgent productId={productId} task={createRuleTask()} heading="h2" />
       ) : null}
     </section>
   )

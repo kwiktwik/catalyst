@@ -1,10 +1,35 @@
 import { type ReactNode, useId, useState } from 'react'
+import {
+  type AgentTask,
+  connectChannelTask,
+  createRuleTask,
+  testRuleTask,
+  turnOnRuleTask,
+} from '../agent-block'
+import { AskAgent } from '../agent-key'
 import { fromHome } from '../paths'
 import { useSwitchRule } from '../rules/model'
 import { Button, ButtonLink, Callout, cardLook, ErrorLine } from '../ui'
 import type { SetupStep } from './model'
 
 /** The five steps to a first message. Only the current one is open, until the person opens another. */
+
+/** The same step for a coding agent. Step 1 has its own block. */
+function agentTask({ id, next }: SetupStep): AgentTask | null {
+  const rule = next?.rule
+  switch (id) {
+    case 'connect_channel':
+      return connectChannelTask()
+    case 'write_message':
+      return createRuleTask()
+    case 'test':
+      return rule ? testRuleTask(rule) : null
+    case 'turn_on':
+      return rule ? turnOnRuleTask(rule) : null
+    default:
+      return null
+  }
+}
 
 /** What to do, and its button. The last step is done right here. */
 function NextAction({
@@ -19,6 +44,7 @@ function NextAction({
   const { next } = step
   if (!next) return null
   const { rule, action } = next
+  const task = agentTask(step)
   return (
     <>
       <p className="max-w-3xl">{next.text}</p>
@@ -39,6 +65,7 @@ function NextAction({
         </ButtonLink>
       ) : null}
       <ErrorLine message={turn.error?.message} />
+      {task ? <AskAgent productId={productId} task={task} /> : null}
     </>
   )
 }

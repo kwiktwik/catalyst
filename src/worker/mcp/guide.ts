@@ -43,6 +43,8 @@ export async function guideFor(
   url: string,
 ): Promise<{ text: string; check: string }> {
   const { env, productId, origin } = context
+  /** A key that only reads gets the link to the screen where the person does it. */
+  const builds = context.access === 'build'
   const texts: Record<StepId, () => Promise<{ text: string; check: string }>> =
     {
       connect_app: async () => {
@@ -71,7 +73,9 @@ export async function guideFor(
             .map((kind) => `${kind.label} (${kind.kind})`)
             .join(', ')}.`,
           '2. Call list_channel_kinds and tell them what that kind needs and where to find it.',
-          `3. Give them this link: ${url}`,
+          builds
+            ? '3. Call request_channel_connection with the kind and the settings you know, never a secret, and give them the link it returns.'
+            : `3. Give them this link: ${url}`,
           '4. After it is connected, call get_channel_setup with its id. If it takes updates from the provider, it returns the address and the steps.',
         ),
         check: 'list_channels shows the channel with "status": "ok".',
@@ -80,7 +84,7 @@ export async function guideFor(
         const names = await listEventNames(env, productId)
         return {
           text: lines(
-            'A rule says which event sends a message, on which channel, and what the message says. This key can only read, so the person creates the rule.',
+            `A rule says which event sends a message, on which channel, and what the message says. ${builds ? 'You create it, and it stays off.' : 'This key can only read, so the person creates the rule.'}`,
             names.length > 0
               ? `Events received so far: ${names
                   .slice(0, 50)
@@ -90,24 +94,28 @@ export async function guideFor(
             ...templateHelp,
             '1. Write the message for the channel’s message fields (list_channel_kinds has them).',
             '2. Call preview_message to see it filled in with the latest event. It sends and stores nothing.',
-            `3. Give the person the text and this link: ${url}`,
+            builds
+              ? '3. Show the person the text. When they like it, call create_rule.'
+              : `3. Give the person the text and this link: ${url}`,
           ),
           check: 'list_rules shows the rule. A new rule is off.',
         }
       },
       test: async () => ({
         text: lines(
-          'Test shows what a rule would say to a real person and what would stop it. It sends nothing. The person runs it on the screen.',
-          `Give them this link: ${url}`,
-          'Before that, call get_rule and preview_message: a field with "missing" values needs a default or a trait your app does not send yet.',
+          `Test shows what a rule would say to a real person and what would stop it. It sends nothing. ${builds ? 'Call test_rule with the rule’s id, and fix every one of its "stops".' : 'The person runs it on the screen.'}`,
+          ...(builds ? [] : [`Give them this link: ${url}`]),
+          `${builds ? 'If a field has' : 'Before that, call get_rule and preview_message: a field with'} "missing" values${builds ? ', it' : ''} needs a default or a trait your app does not send yet.`,
         ),
         check:
           'get_rule returns a "tested_at" time. An edit to the rule sets it back to null.',
       }),
       turn_on: async () => ({
         text: lines(
-          'From the moment a rule is on, it sends real messages to real people. Only the person turns it on.',
-          `Give them this link: ${url}`,
+          'From the moment a rule is on, it sends real messages to real people. Only the person can say yes to that.',
+          builds
+            ? 'Call turn_on_rule with the rule’s id and revision, then stop and show them the approval_url it returns. get_approval says when they decided.'
+            : `Give them this link: ${url}`,
         ),
         check:
           'get_rule returns "enabled": true. After the next event, list_messages shows the message, and explain says why one did not go out.',

@@ -308,7 +308,10 @@ function FirstEvent({
       unwrap(
         api.products[':id'].keys.$post({
           param: { id: productId },
-          json: { name: nextAgentKeyName(keys.data?.keys ?? []) },
+          json: {
+            name: nextAgentKeyName(keys.data?.keys ?? []),
+            scope: 'full',
+          },
         }),
       ),
     onSuccess: async ({ secret }) => {

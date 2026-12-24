@@ -34,6 +34,7 @@ type World = {
   /** A channel of a kind with templates and a callback. */
   graphChannelId: string
   messageId: string
+  approvalId: string
 }
 
 /** A product with one of everything, and a client on its agent key. */
@@ -58,12 +59,15 @@ async function newWorld(): Promise<World> {
   expect(connected.status).toBe(201)
   const { channel } = (await connected.json()) as { channel: { id: string } }
   const [delivery] = await deliveryRows(setup.productId)
+  const builder = await mcpFor(setup, 'build')
+  const asked = await builder.tool('delete_person', { user_id: 'u_1' })
   return {
     setup,
     mcp: await mcpFor(setup),
     rule,
     graphChannelId: channel.id,
     messageId: delivery?.id ?? '',
+    approvalId: String(asked.json.approval_id),
   }
 }
 
@@ -90,6 +94,7 @@ const toolNames = [
   'list_messages',
   'explain',
   'get_person',
+  'get_approval',
 ]
 
 /** A good call of every tool about this product's own things. */
@@ -113,11 +118,14 @@ function goodCalls(world: World): Record<string, Record<string, unknown>> {
     list_messages: {},
     explain: { id: world.messageId },
     get_person: { user_id: 'u_1' },
+    get_approval: { approval_id: world.approvalId },
   }
 }
 
-it('5.5: the tools are the read ones, each marked read-only, and each answers', async () => {
-  const { tools } = await a.mcp.client.listTools()
+it('5.5: the read tools are marked read-only, and each answers a Read key', async () => {
+  const all = (await a.mcp.client.listTools()).tools
+  // The ones that change something are in mcp-build.test.ts.
+  const tools = all.filter((tool) => tool.annotations?.readOnlyHint)
   expect(tools.map((tool) => tool.name)).toEqual(toolNames)
   for (const tool of tools) {
     expect(tool.annotations, tool.name).toMatchObject({
@@ -217,6 +225,7 @@ it('5.4: everything of product B is "not found" with a key of product A, for eve
     ['explain', { id: b.messageId }],
     ['explain', { id: 'only_b:1' }],
     ['get_person', { user_id: 'u_b' }],
+    ['get_approval', { approval_id: b.approvalId }],
   ]
   for (const [name, input] of calls) {
     const label = `${name} ${JSON.stringify(input)}`

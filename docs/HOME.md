@@ -53,7 +53,7 @@ Only the first step that is not done is open; a person can open another. Home as
 
 ## Step 1 and the agent
 
-The prompt on step 1 is the four-part block of docs/MCP.md, with the setup prompt as its task. **Create key & copy prompt** makes a write key for the server and a read-only agent key, and puts both in it. When the agent key cannot be made (10 are active), the write key is still there and the screen links to Agents.
+The prompt on step 1 is the four-part block of docs/MCP.md, with the setup prompt as its task. **Create key & copy prompt** makes a write key for the server and an agent key with Build access, which the next steps need, and puts both in it. When the agent key cannot be made (10 are active), the write key is still there and the screen links to Agents. Steps 2 to 5 each have their own block behind **Copy for agent**: connect a channel, write a rule, test it, ask to turn it on.
 
 ## The sample event
 
