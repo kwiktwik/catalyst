@@ -89,10 +89,10 @@ export async function createAgentKey(
 export function WhatAgentsRead() {
   return (
     <p className="text-muted">
-      The key only reads: rules, channels, events, messages and people of this
-      product. Email addresses, phone numbers and unsubscribe links are hidden.
-      User ids and any other personal data in events and traits are not, so the
-      agent can read those.
+      The agent’s key only reads: rules, channels, events, messages and people
+      of this product. Email addresses, phone numbers and unsubscribe links are
+      hidden. User ids and any other personal data in events and traits are not,
+      so the agent can read those.
     </p>
   )
 }

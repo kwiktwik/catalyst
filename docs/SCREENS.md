@@ -1,6 +1,6 @@
 # Screens
 
-How the app a person logs in to is put together. What each screen shows is with its subject: [ACCOUNTS.md](ACCOUNTS.md), [HOME.md](HOME.md), [EVENTS.md](EVENTS.md), [CHANNELS.md](CHANNELS.md), [RULES.md](RULES.md), [RETENTION.md](RETENTION.md).
+How the app a person logs in to is put together. What each screen shows is with its subject: [ACCOUNTS.md](ACCOUNTS.md), [HOME.md](HOME.md), [EVENTS.md](EVENTS.md), [CHANNELS.md](CHANNELS.md), [RULES.md](RULES.md), [MCP.md](MCP.md), [RETENTION.md](RETENTION.md).
 
 ## Where the code is
 
@@ -25,6 +25,7 @@ All under `/products/:productId`. The menu has only screens that exist.
 | People   | `/people`, `/people/:userId`                                                     |
 | Events   | `/events`                                                                        |
 | Channels | `/channels`, `/channels/new`, `/channels/new/:kind`, `/channels/:channelId/edit` |
+| Agents   | `/agents`                                                                        |
 | Settings | `/settings`, `/settings/keys`                                                    |
 
 Old addresses go to the new ones and keep their query, so saved links work: `/setup` to `/home`, `/activity` to `/messages`, `/keys` to `/settings/keys`, `/users/:userId` to `/people/:userId`. When you move a screen, add its old address there and to the redirect test.
@@ -46,6 +47,8 @@ Old addresses go to the new ones and keep their query, so saved links work: `/se
 | `SearchField`                                           | A text filter that applies by itself, a moment after the typing stops              |
 | `RowMenu`                                               | A row shows one action; the rest are behind its `⋯`                                |
 | `Drawer`, `Details`                                     | The details of a row: from the right, the whole screen on a phone                  |
+| `Tabs`                                                  | A few views of one thing; arrow keys move between them                             |
+| `AskAgent` (`src/client/agent-key.tsx`)                 | "Copy for agent" on something a person has open (docs/MCP.md)                      |
 | `useConfirm`                                            | A question before something that cannot be undone. Never `window.confirm`          |
 | `useToast`                                              | "Copied", "Rule deleted". An error stays on the screen instead                     |
 | `StatusBadge`, `Callout`                                | A status in one word; a sentence that needs attention                              |
@@ -61,7 +64,7 @@ An editor renders `<UnsavedGuard dirty={…} />` (`src/client/unsaved.tsx`). Whi
 
 ## Lists that update by themselves
 
-Spread `live` (`src/client/api.ts`) into a query to ask again every 5 seconds while the tab is visible. Events and Messages do. Home asks every 4 seconds until the first message went out, then every minute. Keep the open row's data in state, not only its id, or read the open one by itself as a message's drawer does: an update can push the row off the list, and its drawer must stay.
+Spread `live` (`src/client/api.ts`) into a query to ask again every 5 seconds while the tab is visible. Events, Messages and Agents do. Home asks every 4 seconds until the first message went out, then every minute. Keep the open row's data in state, not only its id, or read the open one by itself as a message's drawer does: an update can push the row off the list, and its drawer must stay.
 
 ## Checks
 

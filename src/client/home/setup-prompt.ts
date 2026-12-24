@@ -51,7 +51,7 @@ export function useSetupPrompt(productId: string) {
       origin,
       agentsUrl: `${origin}${agentsPath(productId)}`,
       agentKey,
-      ...connectAppTask(setupWith(writeKey)),
+      ...connectAppTask(setupWith(writeKey), productId),
     })
   const setupWith = (writeKey: string | null) =>
     buildSetupPrompt({

@@ -25,4 +25,6 @@ The same `event_id` twice is stored once. `POST /v1/identify` writes a user's tr
 
 `DELETE /v1/users/u_42` removes a user. How long data is kept, and deleting a user or a product: [docs/RETENTION.md](docs/RETENTION.md).
 
+A coding agent can look at a product over MCP at `https://<host>/mcp`, with a read-only key from the Agents screen: [docs/MCP.md](docs/MCP.md).
+
 Local setup and deploy: [docs/DEPLOY.md](docs/DEPLOY.md). Accounts and write keys: [docs/ACCOUNTS.md](docs/ACCOUNTS.md). Events, traits and the events consumer: [docs/EVENTS.md](docs/EVENTS.md).

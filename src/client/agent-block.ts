@@ -130,11 +130,10 @@ export function productTask(product: { id: string; name: string }): AgentTask {
 }
 
 /** Step 1 of Home: `setup` is the prompt that wires the app up. */
-export function connectAppTask(setup: string): AgentTask {
+export function connectAppTask(setup: string, productId: string): AgentTask {
   return {
     task: setup,
-    check:
-      'check_setup returns "app_connected": true once the app has sent its first real event. list_events shows that event.',
+    check: `check_setup returns "product_id": ${quoted(productId)} and "app_connected": true once the app has sent its first real event. list_events shows that event.`,
   }
 }
 

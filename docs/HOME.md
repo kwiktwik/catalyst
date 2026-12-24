@@ -51,6 +51,10 @@ Only the first step that is not done is open; a person can open another. Home as
 
 `messages_stopped` looks at each rule by itself, so a busy rule cannot hide a small one, and then at all messages of the product together, for a reason no rule alone was told about. Messages count by when they ended, so a rule that waits for days is seen too. Two reasons are never told, because a person asked for them: `unless_event_happened` and `rule_off`. The words are the ones in `src/worker/explain.ts`.
 
+## Step 1 and the agent
+
+The prompt on step 1 is the four-part block of docs/MCP.md, with the setup prompt as its task. **Create key & copy prompt** makes a write key for the server and a read-only agent key, and puts both in it. When the agent key cannot be made (10 are active), the write key is still there and the screen links to Agents.
+
 ## The sample event
 
 **Send a sample event** on step 1 stores one `signed_up` from `sample_user` without any code, so there is something to write and test a rule with. It is offered only while no rule is on (`409 rule_on` otherwise).

@@ -1,6 +1,7 @@
 import { env } from 'cloudflare:test'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { maskAnyAddress, redact } from '../src/worker/mcp/redact'
+import { addMessages } from './home'
 import { type Mcp, mcpFor } from './mcp'
 import { createRuleOk, deliveryRows, drainAll } from './rules'
 import {
@@ -216,6 +217,36 @@ it('5.7: an address a person had before is masked too, while their messages show
   ] as const) {
     const { text } = await mcp.tool(name, input)
     expect(leaks(text), name).not.toContain('email')
+  }
+})
+
+it('5.7: a provider’s words in "Needs attention" and on a channel are masked too', async () => {
+  const { setup, mcp, link } = await newWorld()
+  const [rule] = (await mcp.tool('list_rules')).json.rules as {
+    rule_id: string
+  }[]
+  await addMessages(
+    setup,
+    {
+      ruleId: rule?.rule_id ?? '',
+      channelId: setup.channelId,
+      status: 'failed',
+      reason: `Refused ${email} and ${phone}, see ${link}`,
+    },
+    25,
+  )
+  await env.DB.prepare(
+    "UPDATE channels SET status = 'error', status_reason = ?2 WHERE id = ?1",
+  )
+    .bind(setup.channelId, `Blocked after ${email}, see ${link}`)
+    .run()
+  const status = await mcp.tool('check_setup')
+  expect(
+    (status.json.problems as { code: string }[]).map(({ code }) => code),
+  ).toEqual(expect.arrayContaining(['channel_error', 'messages_stopped']))
+  for (const { text } of [status, await mcp.tool('list_channels')]) {
+    expect(text).toContain('••••.com')
+    expect(leaks(text)).toEqual([])
   }
 })
 
