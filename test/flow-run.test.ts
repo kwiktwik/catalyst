@@ -337,7 +337,7 @@ it('9.5: a message without an address, of an unsubscribed person, with a missing
       message('last', setup.channelId),
     ]),
   )
-  const eventId = await enter(setup)
+  await enter(setup)
   await pump(setup)
   await identify(setup, { user_id: 'u_1', traits: { fake_id: 'f_1' } })
   await env.DB.prepare(
@@ -346,7 +346,10 @@ it('9.5: a message without an address, of an unsubscribed person, with a missing
     .bind(setup.productId)
     .run()
   await removeChannel(setup, gone)
-  await tickPump(setup, (await receivedAt(setup.productId, eventId)) + minute)
+  // The wait counts from the message before it, not from the event.
+  const waiting = await onlyRun(setup.productId)
+  expect(waiting).toMatchObject({ status: 'active', step_id: 'w1' })
+  await tickPump(setup, Number(waiting.due_at))
   expect(await flowMessages(setup.productId)).toEqual([
     'last sent',
     'missing skipped missing_variable',
