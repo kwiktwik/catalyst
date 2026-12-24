@@ -201,6 +201,26 @@ export const reasons = {
         'If the message still matters, reach this person another way.',
       ),
   },
+  removed_from_flow: {
+    sentence: () =>
+      'Someone removed this person from the flow before the message went out.',
+    fix: () =>
+      at(
+        'person',
+        'Open person',
+        'Nothing is wrong. The next event that starts the flow takes this person in again.',
+      ),
+  },
+  version_stopped: {
+    sentence: () =>
+      'The flow was changed, and everyone on the old version was stopped.',
+    fix: () =>
+      at(
+        'flow',
+        'Open flow',
+        'Nothing is wrong. New people get the new version.',
+      ),
+  },
 } satisfies Record<string, Explained>
 
 export type ReasonCode = keyof typeof reasons
@@ -530,6 +550,9 @@ const leftSentences: Record<RunEnd, string> = {
   held_too_long:
     'Left: flows were paused, and this person was more than 24 hours late when they went on.',
   event_gone: 'Left: the event that started it was removed.',
+  removed_from_flow: 'Left: someone removed this person from the flow.',
+  version_stopped:
+    'Left: the flow was changed, and everyone on the old version was stopped.',
 }
 
 export function flowMomentSentence(moment: FlowMoment): string {

@@ -215,10 +215,12 @@ export async function matchRules(
     return
   }
 
-  // 3. The product's enabled rules for this event, against the properties and the merged traits.
+  // 3. The product's enabled rules for this event, against the properties and
+  // the merged traits. One that became a flow is left to `decideFlows`.
   const { results: rules } = await env.DB.prepare(
     `SELECT id, conditions, wait_seconds, channel_id FROM rules
-     WHERE product_id = ?1 AND event_name = ?2 AND enabled = 1 AND deleted_at IS NULL`,
+     WHERE product_id = ?1 AND event_name = ?2 AND enabled = 1 AND deleted_at IS NULL
+       AND retired_at IS NULL`,
   )
     .bind(event.product_id, event.name)
     .all<RuleRow>()

@@ -2,7 +2,7 @@ import { and, asc, eq, isNull, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { getChannel } from '../channels'
 import { getDb } from '../db/client'
-import { channels, events, rules } from '../db/schema'
+import { channels, events, flows, rules } from '../db/schema'
 import type { Bindings } from '../env'
 import { isoTime } from '../http'
 import { type Condition, storedConditions } from '../pipeline/match'
@@ -50,7 +50,7 @@ export function ruleJson(
 
 export type RuleJson = ReturnType<typeof ruleJson>
 
-/** Oldest first; deleted rules left out. */
+/** Oldest first; deleted rules, and those a flow took over, left out. */
 export async function listRules(env: Bindings, productId: string) {
   const rows = await getDb(env)
     .select({
@@ -63,7 +63,13 @@ export async function listRules(env: Bindings, productId: string) {
       channels,
       and(eq(channels.id, rules.channelId), isNull(channels.deletedAt)),
     )
-    .where(and(eq(rules.productId, productId), isNull(rules.deletedAt)))
+    .where(
+      and(
+        eq(rules.productId, productId),
+        isNull(rules.deletedAt),
+        isNull(rules.retiredAt),
+      ),
+    )
     .orderBy(asc(rules.createdAt))
   return rows.map((row) =>
     ruleJson(
@@ -115,6 +121,47 @@ export async function readRule(
   const row = await findRule(env, productId, ruleId)
   if (!row) throw notFound('There is no rule with this id.')
   return withChannel(env, productId, row)
+}
+
+/** The flow a rule was converted to, published or still a draft; `null` when there is none. */
+export async function flowFrom(
+  env: Bindings,
+  productId: string,
+  ruleId: string,
+): Promise<{ id: string; name: string } | null> {
+  const [flow] = await getDb(env)
+    .select({ id: flows.id, name: flows.name })
+    .from(flows)
+    .where(
+      and(
+        eq(flows.sourceRuleId, ruleId),
+        // As the index `flows_source_rule` has it.
+        sql`${flows.sourceRuleId} IS NOT NULL`,
+        isNull(flows.deletedAt),
+        eq(flows.productId, productId),
+      ),
+    )
+    .limit(1)
+  return flow ?? null
+}
+
+/** `GET /api/products/:id/rules/:ruleId`: also a rule that is a flow now, which is in no list. */
+export async function readRuleAndFlow(
+  env: Bindings,
+  productId: string,
+  ruleId: string,
+) {
+  const row = await findRule(env, productId, ruleId)
+  if (!row) throw notFound('There is no rule with this id.')
+  const [rule, flow] = await Promise.all([
+    withChannel(env, productId, row),
+    flowFrom(env, productId, ruleId),
+  ])
+  return {
+    rule,
+    /** The flow made from it, and whether that took over. */
+    flow: flow && { ...flow, took_over: row.retiredAt !== null },
+  }
 }
 
 export const previewBody = z.object({

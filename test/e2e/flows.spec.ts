@@ -384,8 +384,12 @@ for (const { name: size, width, height } of sizes) {
       await check(page, 'flow unpublished changes', size)
       await page.getByRole('button', { name: 'Publish changes' }).click()
       await expect(page.getByRole('alertdialog')).toContainText(
-        '2 people are inside. They finish on the version they started. New people get the new version.',
+        '2 people are inside. New people get the new version.',
       )
+      // KWIK-2178 12.4: what happens to them is asked; they finish unless told otherwise.
+      await expect(
+        page.getByRole('radio', { name: /^Let them finish/ }),
+      ).toBeChecked()
       await check(page, 'flow publish', size)
       await answer(page, 'Publish changes')
       await expect(page.getByText('On', { exact: true })).toBeVisible()

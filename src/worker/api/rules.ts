@@ -18,7 +18,7 @@ import {
   previewBody,
   previewMessage,
   type RuleJson,
-  readRule,
+  readRuleAndFlow,
 } from '../services/rules'
 import { actorOf, ownProduct } from './own-product'
 import { filters } from './query'
@@ -41,7 +41,7 @@ async function oneForScreen(env: Bindings, productId: string, rule: RuleJson) {
 }
 
 export const ruleRoutes = new Hono<AppEnv>()
-  /** Oldest first; deleted rules left out. */
+  /** Oldest first; deleted rules, and those a flow took over, left out. */
   .get('/rules', ownProduct, async (c) => {
     const list = await listRules(c.env, c.var.productId)
     return c.json({ rules: await forScreen(c.env, c.var.productId, list) })
@@ -70,10 +70,12 @@ export const ruleRoutes = new Hono<AppEnv>()
   .get('/rules/counts', ownProduct, async (c) =>
     c.json({ counts: await sourceCounts(c.env, c.var.productId, Date.now()) }),
   )
+  /** Also one that is a flow now; `flow` says which. */
   .get('/rules/:ruleId', ownProduct, async (c) => {
     const { productId } = c.var
-    const rule = await readRule(c.env, productId, c.req.param('ruleId'))
-    return c.json({ rule: await oneForScreen(c.env, productId, rule) })
+    const ruleId = c.req.param('ruleId')
+    const { rule, flow } = await readRuleAndFlow(c.env, productId, ruleId)
+    return c.json({ rule: await oneForScreen(c.env, productId, rule), flow })
   })
   /** Any of the fields, and the `revision` they were read at: `409 changed` when it is not the stored one. */
   .patch('/rules/:ruleId', ownProduct, jsonBody(ruleEditBody), async (c) => {

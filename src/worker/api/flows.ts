@@ -6,8 +6,10 @@ import { lastChanges, revisionQuery } from '../services/changes'
 import { flowSendBody, sendFlowMessages } from '../services/flow-send'
 import {
   checkFlowDraft,
+  copyFlow,
   createFlow,
   deleteFlow,
+  flowCopyBody,
   flowEditBody,
   flowPublishBody,
   flowTestBody,
@@ -104,7 +106,20 @@ export const flowRoutes = new Hono<AppEnv>()
       ),
     ),
   )
-  /** The draft goes live, and the flow is on. */
+  /** The draft, in another product of the account: `{ product_id }`. */
+  .post('/flows/:flowId/copy', ownProduct, jsonBody(flowCopyBody), async (c) =>
+    c.json(
+      await copyFlow(
+        c.env,
+        c.var.productId,
+        actorOf(c),
+        c.req.param('flowId'),
+        c.req.valid('json'),
+      ),
+      201,
+    ),
+  )
+  /** The draft goes live, and the flow is on. `{ people: 'stop' }` also stops everyone on an older version. */
   .post(
     '/flows/:flowId/publish',
     ownProduct,

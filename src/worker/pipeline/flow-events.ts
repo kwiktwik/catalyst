@@ -4,6 +4,8 @@ import type { FlowEntry } from '../db/schema'
 import type { Bindings } from '../env'
 import type { Flow } from '../flows/definition'
 import { limits } from '../limits'
+import { convertedReason, liveVersionOf } from './converted'
+import { deliveryId } from './deliveries'
 import { publishRuns } from './flow-runs'
 import { type MatchInput, tooOld } from './match'
 import {
@@ -44,6 +46,8 @@ type LiveFlow = {
   version_id: string
   trigger: string
   entry: FlowEntry
+  /** The rule it was made from. */
+  source_rule_id: string | null
 }
 
 /** `run_` + the first 32 hex of SHA-256(`flow_id:event_id`): one flow and one event make one run. */
@@ -78,10 +82,10 @@ export async function decideFlows(
     ),
     ofEvent(
       `SELECT f.id, v.id AS version_id, json_extract(v.definition, '$.trigger') AS trigger,
-         json_extract(v.definition, '$.entry') AS entry
+         json_extract(v.definition, '$.entry') AS entry, f.source_rule_id
        FROM events e
        JOIN flows f ON f.product_id = e.product_id AND f.status = 'on' AND f.deleted_at IS NULL
-       JOIN flow_versions v ON v.id = f.live_version_id
+       JOIN flow_versions v ON v.id = ${liveVersionOf}
        WHERE e.product_id = ?1 AND e.event_id = ?2 AND e.flows_decided_at IS NULL
          AND json_extract(v.definition, '$.trigger.event') = e.name
        ORDER BY f.created_at, f.id`,
@@ -119,7 +123,15 @@ export async function decideFlows(
   const starting = await Promise.all(
     listening
       .filter((_, index) => outcomes[index]?.result === 'matched')
-      .map(async (flow) => ({ ...flow, runId: await runId(flow.id, eventId) })),
+      .map(async (flow) => ({
+        ...flow,
+        runId: await runId(flow.id, eventId),
+        // What the rule's own message for this event is called.
+        ruleMessageId:
+          flow.source_rule_id === null
+            ? null
+            : await deliveryId(flow.source_rule_id, eventId),
+      })),
   )
 
   const write = (sql: string, ...values: unknown[]) =>
@@ -145,7 +157,8 @@ export async function decideFlows(
       now,
     ),
     // The index `flow_runs_one_active` turns away a person who is inside. It
-    // does not see a run from when the flow took them every time.
+    // does not see a run from when the flow took them every time. An event the
+    // rule behind the flow already used starts nothing.
     ...starting.map((flow) =>
       write(
         `INSERT INTO flow_runs (id, product_id, flow_id, version_id, event_id, user_id, entry,
@@ -156,7 +169,7 @@ export async function decideFlows(
            SELECT 1 FROM flow_runs r
            WHERE r.product_id = e.product_id AND r.user_id = e.user_id AND r.flow_id = f.id
              AND r.status = 'active' AND r.entry = 'every_time'
-         ))
+         )) AND NOT EXISTS (SELECT 1 FROM deliveries d WHERE d.id = ?10)
          ON CONFLICT DO NOTHING`,
         flow.runId,
         flow.id,
@@ -164,10 +177,33 @@ export async function decideFlows(
         flow.entry,
         now,
         now + limits.leaseQueuedMs,
+        flow.ruleMessageId,
       ),
     ),
+    // A run that started takes the event from the rule, too (`converted.ts`).
+    ...starting.flatMap((flow) =>
+      flow.ruleMessageId === null
+        ? []
+        : [
+            write(
+              `INSERT INTO deliveries (id, product_id, rule_id, event_id, user_id, channel_id,
+                 status, reason, attempts, created_at, updated_at, flow_run_id)
+               SELECT ?4, r.product_id, ?5, r.event_id, r.user_id,
+                 coalesce((SELECT s.channel_id FROM rules s WHERE s.id = ?5), ''),
+                 'skipped', '${convertedReason}', 0, ?7, ?7, r.id
+               FROM flow_runs r
+               WHERE r.id = ?6 AND EXISTS (SELECT 1 FROM events e WHERE ${undecided})
+               ON CONFLICT DO NOTHING`,
+              flow.ruleMessageId,
+              flow.source_rule_id,
+              flow.runId,
+              now,
+            ),
+          ],
+    ),
     // Last: it closes the event. A flow that matched and has no run here found
-    // the person inside, or was turned off a moment ago; then it did nothing.
+    // the person inside, or was turned off a moment ago, or came after the rule
+    // it replaces; then it did nothing.
     write(
       `UPDATE events AS e SET flows_decided_at = ?4, outcomes = CASE WHEN ?5 IS NULL THEN e.outcomes ELSE (
          SELECT json_group_array(json(CASE
@@ -180,7 +216,10 @@ export async function decideFlows(
          WHERE o.value->>'flow_id' IS NULL OR o.value->>'result' <> 'matched' OR EXISTS (
            SELECT 1 FROM flow_runs r
            WHERE r.product_id = ?1 AND r.user_id = e.user_id AND r.flow_id = o.value->>'flow_id'
-             AND (r.event_id = ?2 OR r.status = 'active')
+             AND (r.event_id = ?2 OR (r.status = 'active' AND NOT EXISTS (
+               SELECT 1 FROM flows f JOIN deliveries d ON d.rule_id = f.source_rule_id
+               WHERE f.id = r.flow_id AND d.product_id = ?1 AND d.event_id = ?2
+             )))
          )
        ) END
        WHERE ${undecided}`,

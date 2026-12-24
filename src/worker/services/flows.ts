@@ -1,7 +1,14 @@
-import { and, asc, count, eq, isNull, sql } from 'drizzle-orm'
+import { and, asc, count, eq, isNull, ne, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { getDb } from '../db/client'
-import { events, flowRuns, flows, flowVersions } from '../db/schema'
+import {
+  events,
+  flowRuns,
+  flows,
+  flowVersions,
+  products,
+  rules,
+} from '../db/schema'
 import type { Bindings } from '../env'
 import {
   allSteps,
@@ -10,6 +17,7 @@ import {
   type FlowProblem,
 } from '../flows/check'
 import {
+  type DraftStep,
   type Flow,
   type FlowDraft,
   type FlowStep,
@@ -19,6 +27,12 @@ import { isSame } from '../flows/same'
 import { tryFlow } from '../flows/try'
 import { isoTime } from '../http'
 import { limits } from '../limits'
+import {
+  liveVersionOf,
+  retireRule,
+  ruleWaiting,
+  stopRule,
+} from '../pipeline/converted'
 import { settleFinishing } from '../pipeline/flow-runs'
 import { parseObject } from '../rule-check'
 import {
@@ -60,9 +74,18 @@ export const flowTestBody = z.object({
   event_id: z.string({ error: 'Choose an event.' }).max(limits.eventId.max),
 })
 
+export const flowCopyBody = z.object({
+  /** Another product of the same account. */
+  product_id: z.string({ error: 'Choose a product.' }),
+})
+
 export const flowPublishBody = z.object({
   /** The draft that was looked at. Without it the stored one is published. */
   revision: revisionField,
+  /** What happens to the people on an older version: they finish on it, or stop now. */
+  people: z
+    .enum(['finish', 'stop'], { error: 'Send people as finish or stop.' })
+    .default('finish'),
 })
 
 export const flowTurnOffBody = z.object({
@@ -84,15 +107,31 @@ function checkName(raw: string): string {
   return name
 }
 
-/** The version new people enter, and how many people are in the flow, on any version. */
+/** The rule a flow was made from, until that is deleted. */
+type Replaces = {
+  id: string
+  name: string
+  /** The flow was published, and the rule starts nothing any more. */
+  retired: boolean
+  /** The rule's own messages that still go out. */
+  messages_waiting: number
+}
+
+/** The version new people enter, how many people are in the flow, on any version, and the rule behind it. */
 type Standing = {
   version: { number: number; definition: string } | null
   inside: number
+  replaces: Replaces | null
 }
 
-const neverPublished: Standing = { version: null, inside: 0 }
+const neverPublished: Standing = { version: null, inside: 0, replaces: null }
 
-function flowJson(row: FlowRow, { version, inside }: Standing) {
+/** As `liveVersionOf` (`pipeline/converted.ts`). */
+export function liveVersionId(row: FlowRow): string | null {
+  return row.liveVersionId ?? row.convertedVersionId
+}
+
+function flowJson(row: FlowRow, { version, inside, replaces }: Standing) {
   // Written by `readDraft` and `publishFlow` only.
   const draft = JSON.parse(row.draft) as FlowDraft
   return {
@@ -105,6 +144,8 @@ function flowJson(row: FlowRow, { version, inside }: Standing) {
     unpublished_changes:
       version !== null && !isSame(draft, JSON.parse(version.definition)),
     people_inside: inside,
+    /** `null` unless it was made from a rule. */
+    replaces,
     draft,
     /** When Test was last run on the draft as it is now; `null` after an edit of it. */
     tested_at: isoTime(row.testedAt),
@@ -116,24 +157,50 @@ function flowJson(row: FlowRow, { version, inside }: Standing) {
 }
 
 async function withStanding(env: Bindings, row: FlowRow) {
-  if (row.liveVersionId === null) return flowJson(row, neverPublished)
+  const versionId = liveVersionId(row)
+  if (versionId === null && row.sourceRuleId === null) {
+    return flowJson(row, neverPublished)
+  }
   const db = getDb(env)
-  const [[version], [people]] = await db.batch([
+  const [[version], [people], [rule]] = await db.batch([
     db
       .select({
         number: flowVersions.number,
         definition: flowVersions.definition,
       })
       .from(flowVersions)
-      .where(eq(flowVersions.id, row.liveVersionId)),
+      .where(eq(flowVersions.id, versionId ?? '')),
     db
       .select({ inside: count() })
       .from(flowRuns)
       .where(and(eq(flowRuns.flowId, row.id), sql`status = 'active'`)),
+    db
+      .select({
+        id: rules.id,
+        name: rules.name,
+        enabled: rules.enabled,
+        retiredAt: rules.retiredAt,
+        waiting: sql<number>`(
+          SELECT count(*) FROM deliveries d
+          WHERE d.rule_id = ${row.sourceRuleId} AND ${sql.raw(ruleWaiting)}
+        )`,
+      })
+      .from(rules)
+      .where(
+        and(eq(rules.id, row.sourceRuleId ?? ''), isNull(rules.deletedAt)),
+      ),
   ])
   return flowJson(row, {
     version: version ?? null,
     inside: people?.inside ?? 0,
+    replaces: rule
+      ? {
+          id: rule.id,
+          name: rule.name,
+          retired: rule.retiredAt !== null,
+          messages_waiting: rule.enabled ? rule.waiting : 0,
+        }
+      : null,
   })
 }
 
@@ -142,7 +209,10 @@ export async function listFlows(env: Bindings, productId: string) {
   const rows = await getDb(env)
     .select({ flow: flows, definition: flowVersions.definition })
     .from(flows)
-    .leftJoin(flowVersions, eq(flowVersions.id, flows.liveVersionId))
+    .leftJoin(
+      flowVersions,
+      sql`${flowVersions.id} = coalesce(${flows.liveVersionId}, ${flows.convertedVersionId})`,
+    )
     .where(and(eq(flows.productId, productId), isNull(flows.deletedAt)))
     .orderBy(asc(flows.createdAt), asc(flows.id))
   return rows.map(({ flow: row, definition }) => {
@@ -218,11 +288,13 @@ export async function readFlow(
   return withStanding(env, await requireFlow(env, productId, flowId))
 }
 
+/** `sourceRuleId` is the rule it is made from (`convert.ts`), which has at most one flow. */
 export async function createFlow(
   env: Bindings,
   productId: string,
   actor: Actor,
   body: z.output<typeof newFlowBody>,
+  sourceRuleId: string | null = null,
 ) {
   const now = Date.now()
   const row: FlowRow = {
@@ -233,11 +305,12 @@ export async function createFlow(
     draft: JSON.stringify(readDraft(body.draft ?? {})),
     draftRevision: 1,
     liveVersionId: null,
-    sourceRuleId: null,
+    sourceRuleId,
     testedAt: null,
     createdAt: now,
     updatedAt: now,
     deletedAt: null,
+    convertedVersionId: null,
   }
   const db = getDb(env)
   const [inserted] = await db.batch([
@@ -245,11 +318,12 @@ export async function createFlow(
     // Every column, in the order of the schema.
     db.insert(flows).select(sql`
       SELECT ${row.id}, ${productId}, ${row.name}, ${row.status}, ${row.draft},
-        ${row.draftRevision}, NULL, NULL, NULL, ${now}, ${now}, NULL
+        ${row.draftRevision}, NULL, ${sourceRuleId}, NULL, ${now}, ${now}, NULL, NULL
       WHERE (
         SELECT count(*) FROM flows
         WHERE product_id = ${productId} AND deleted_at IS NULL
-      ) < ${limits.flowsPerProduct}`),
+      ) < ${limits.flowsPerProduct}
+      ON CONFLICT DO NOTHING`),
     recordChange(env, {
       productId,
       actor,
@@ -267,7 +341,58 @@ export async function createFlow(
       `A product can have ${limits.flowsPerProduct} flows. Delete one before you add another.`,
     )
   }
-  return flowJson(row, neverPublished)
+  return withStanding(env, row)
+}
+
+/** The draft without its channels: another product has its own. */
+function withoutChannels(steps: DraftStep[]): DraftStep[] {
+  return steps.map((step) => {
+    switch (step.type) {
+      case 'message':
+        return { ...step, channel_id: null }
+      case 'condition':
+        return {
+          ...step,
+          yes: withoutChannels(step.yes),
+          no: withoutChannels(step.no),
+        }
+      default:
+        return step
+    }
+  })
+}
+
+/** A new draft in another product of the same account, with the channels to choose again. */
+export async function copyFlow(
+  env: Bindings,
+  productId: string,
+  actor: Actor,
+  flowId: string,
+  { product_id: targetId }: z.output<typeof flowCopyBody>,
+) {
+  const row = await requireFlow(env, productId, flowId)
+  const [target] = await getDb(env)
+    .select({ id: products.id, name: products.name })
+    .from(products)
+    .where(
+      and(
+        eq(products.id, targetId),
+        ne(products.id, productId),
+        isNull(products.deletedAt),
+        sql`${products.accountId} = (SELECT p.account_id FROM products p WHERE p.id = ${productId})`,
+      ),
+    )
+    .limit(1)
+  if (!target) {
+    throw invalid('product_id', 'Choose another product of this account.')
+  }
+  // Written by `readDraft` and `publishFlow` only.
+  const draft = JSON.parse(row.draft) as FlowDraft
+  const flow = await createFlow(env, target.id, actor, {
+    name: row.name,
+    draft: { ...draft, steps: withoutChannels(draft.steps) },
+  })
+  return { flow, product: target }
 }
 
 /**
@@ -347,8 +472,23 @@ function stopEveryone(env: Bindings, flowId: string, now: number) {
   ).bind(flowId, now)
 }
 
+/** Everyone who is not on `versionId` stops now, in the batch that made it the live one. */
+function stopOldVersions(
+  env: Bindings,
+  flowId: string,
+  versionId: string,
+  now: number,
+) {
+  return env.DB.prepare(
+    `UPDATE flow_runs SET status = 'ended', exit_reason = 'version_stopped', step_id = NULL,
+       due_at = NULL, lease_until = NULL, updated_at = ?3
+     WHERE flow_id = ?1 AND status = 'active' AND version_id <> ?2
+       AND EXISTS (SELECT 1 FROM flows f WHERE f.id = ?1 AND ${liveVersionOf} = ?2)`,
+  ).bind(flowId, versionId, now)
+}
+
 /** A D1 batch takes the Drizzle statements and the plain ones only apart. */
-function plain(
+export function plain(
   env: Bindings,
   query: { toSQL(): { sql: string; params: unknown[] } },
 ): D1PreparedStatement {
@@ -359,7 +499,8 @@ function plain(
 /**
  * Turns a flow off. With `finish`, or while a message of someone who came to
  * the end is still being tried, it is `finishing` until the last one is over
- * (`settleFinishing`). It takes no revision: stopping must always work.
+ * (`settleFinishing`). The rule it replaced goes with it (`converted.ts`). It
+ * takes no revision: stopping must always work.
  */
 export async function turnOffFlow(
   env: Bindings,
@@ -387,7 +528,12 @@ export async function turnOffFlow(
         now,
       }),
     ),
-    ...(people === 'stop' ? [stopEveryone(env, row.id, now)] : []),
+    ...(people === 'stop'
+      ? [
+          stopEveryone(env, row.id, now),
+          ...stopRule(env, row.id, now, { deleted: false }),
+        ]
+      : []),
     ...settleFinishing(env, row.id, now),
   ])
   return readFlow(env, productId, flowId)
@@ -437,6 +583,7 @@ export async function deleteFlow(
       }),
     ),
     stopEveryone(env, row.id, now),
+    ...stopRule(env, row.id, now, { deleted: true }),
     ...settleFinishing(env, row.id, now),
   ])
   if (gone?.meta.changes) return
@@ -576,15 +723,16 @@ export function unfinished(problems: FlowProblem[], then: string): Refusal {
 
 /**
  * Makes the draft the version new people enter, and turns the flow on. People
- * already inside finish on the version they entered. A flow that is on with
- * exactly this version is left as it is.
+ * already inside finish on the version they entered, or stop now when `people`
+ * says so. The rule the flow was made from is retired with it. A flow that is on
+ * with exactly this version is left as it is.
  */
 export async function publishFlow(
   env: Bindings,
   productId: string,
   actor: Actor,
   flowId: string,
-  { revision }: z.output<typeof flowPublishBody>,
+  { revision, people }: z.output<typeof flowPublishBody>,
 ) {
   const row = await requireFlow(env, productId, flowId)
   if (revision !== undefined && revision !== row.draftRevision) {
@@ -596,10 +744,15 @@ export async function publishFlow(
   }
   const definition = JSON.stringify(flow)
   const wasOn = row.status === 'on'
+  // Where the live version is kept; an older Worker looks in the first only.
+  const [column, other] =
+    row.sourceRuleId === null
+      ? ['live_version_id', 'converted_version_id']
+      : ['converted_version_id', 'live_version_id']
   const isLive = async () => {
     const live = await env.DB.prepare(
-      `SELECT 1 AS hit FROM flows f JOIN flow_versions v ON v.id = f.live_version_id
-       WHERE f.id = ?1 AND f.status = 'on' AND v.definition = ?2`,
+      `SELECT 1 AS hit FROM flows f JOIN flow_versions v ON v.id = f.${column}
+       WHERE f.id = ?1 AND f.status = 'on' AND f.${other} IS NULL AND v.definition = ?2`,
     )
       .bind(row.id, definition)
       .first()
@@ -621,7 +774,7 @@ export async function publishFlow(
       // The draft becomes what was published, completed from its templates, so
       // the two are the same until the next edit.
       env.DB.prepare(
-        `UPDATE flows SET status = 'on', live_version_id = ?3, updated_at = ?4, draft = ?5, draft_revision = draft_revision + 1
+        `UPDATE flows SET status = 'on', ${column} = ?3, ${other} = NULL, updated_at = ?4, draft = ?5, draft_revision = draft_revision + 1
          WHERE ${stillChecked}`,
       ).bind(row.id, row.draftRevision, versionId, now, definition),
       plain(
@@ -639,6 +792,17 @@ export async function publishFlow(
           now,
         }),
       ),
+      ...(row.sourceRuleId === null
+        ? []
+        : retireRule(env, row.id, versionId, now, {
+            stopOld: people === 'stop',
+          })),
+      ...(people === 'stop'
+        ? [
+            stopOldVersions(env, row.id, versionId, now),
+            ...settleFinishing(env, row.id, now),
+          ]
+        : []),
     ])
     // Two clicks at once publish one version; anything else is someone's change.
     if (!published?.meta.changes && !(await isLive())) {

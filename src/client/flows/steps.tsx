@@ -168,8 +168,8 @@ function PathMark({ at }: { at: PathStep | undefined }) {
   }
 }
 
-/** One line of the flow: a button that opens its settings, with its problems and its mark under it. */
-function Card({
+/** One line of the flow: a button that opens it (its settings, or who is there), with its problems and its mark under it. */
+export function Card({
   part,
   icon,
   title,

@@ -34,11 +34,12 @@ import {
 } from '../services/messages'
 import { readPerson, readTimeline } from '../services/people'
 import { invalidBefore, notFound, Refusal } from '../services/refusal'
+import { requireRule } from '../services/rule-writes'
 import {
   listRules,
   previewBody,
   previewMessage,
-  readRule,
+  withChannel,
 } from '../services/rules'
 import { listWriteKeys } from '../services/write-keys'
 import { productStatus, stepIds } from '../status'
@@ -445,7 +446,10 @@ const ruleTools: Tool[] = [
     input: z.strictObject({ rule_id: id('the id of a rule') }),
     ifNotFound: ruleIds,
     async run(context, input) {
-      const rule = await readRule(context.env, context.productId, input.rule_id)
+      const { env, productId } = context
+      // Not `readRule`: one that is a flow now would look as if it were on.
+      const row = await requireRule(env, productId, input.rule_id)
+      const rule = await withChannel(env, productId, row)
       return { result: { rule: ruleOut(context, rule) } }
     },
   }),

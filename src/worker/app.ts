@@ -8,6 +8,7 @@ import { changeRoutes } from './api/changes'
 import { channelKindRoutes, channelRoutes } from './api/channels'
 import { deliveryRoutes } from './api/deliveries'
 import { eventRoutes } from './api/events'
+import { flowPeopleRoutes } from './api/flow-people'
 import { flowRoutes } from './api/flows'
 import { peopleRoutes } from './api/people'
 import { productRoutes } from './api/products'
@@ -140,6 +141,7 @@ const api = new Hono<AppEnv>()
   .route('/products/:id', channelRoutes)
   .route('/products/:id', ruleRoutes)
   .route('/products/:id', flowRoutes)
+  .route('/products/:id', flowPeopleRoutes)
   .route('/products/:id', deliveryRoutes)
   .route('/products/:id', statusRoutes)
   .route('/products/:id', agentKeyRoutes)

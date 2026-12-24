@@ -5,6 +5,7 @@ import type { Flow } from '../flows/definition'
 import { askedEvents, stepsAfter, walk } from '../flows/walk'
 import { limits } from '../limits'
 import { previewOn } from '../preview'
+import { ruleWaiting } from './converted'
 import { type DeliveryMessage, deliveryId } from './deliveries'
 
 /**
@@ -19,7 +20,14 @@ import { type DeliveryMessage, deliveryId } from './deliveries'
 
 /** Why a run was cut short. Its messages that have not gone out are skipped with the same reason. */
 export type RunEnd =
-  | Extract<ReasonCode, 'exit_event_happened' | 'flow_off' | 'held_too_long'>
+  | Extract<
+      ReasonCode,
+      | 'exit_event_happened'
+      | 'flow_off'
+      | 'held_too_long'
+      | 'removed_from_flow'
+      | 'version_stopped'
+    >
   /** Its trigger event or its version is no longer stored. */
   | 'event_gone'
 
@@ -287,9 +295,10 @@ export async function claimDueRuns(
 
 /**
  * Turns `finishing` flows `off` once nobody is inside and none of their
- * messages is on its way. One flow, or with `null` every one. What an ended
- * run still had waiting is skipped first, so a retry due in hours does not
- * hold its flow up.
+ * messages is on its way, those of a rule it took over from included. One flow,
+ * or with `null` every one. What an ended run still had waiting is skipped
+ * first, so a retry due in hours does not hold its flow up. The rule behind a
+ * flow that is off is turned off as well (`converted.ts`).
  */
 export function settleFinishing(
   env: Bindings,
@@ -314,8 +323,25 @@ export function settleFinishing(
            SELECT 1 FROM deliveries d
            WHERE d.rule_id = flows.id AND d.flow_run_id IS NOT NULL
              AND d.status IN ('scheduled', 'queued', 'sending')
+         )
+         AND NOT EXISTS (
+           SELECT 1 FROM rules s JOIN deliveries d ON d.rule_id = s.id
+           WHERE s.id = flows.source_rule_id AND s.retired_at IS NOT NULL
+             AND s.enabled = 1 AND s.deleted_at IS NULL AND ${ruleWaiting}
          )`,
     ).bind(flowId),
+    env.DB.prepare(
+      `UPDATE rules SET enabled = 0, updated_at = ?2, revision = revision + 1
+       WHERE enabled = 1 AND retired_at IS NOT NULL
+         AND id IN (
+           SELECT f.source_rule_id FROM flows f
+           WHERE f.source_rule_id IS NOT NULL AND f.deleted_at IS NULL
+             AND f.status = 'off' AND (?1 IS NULL OR f.id = ?1)
+         )
+         AND NOT EXISTS (
+           SELECT 1 FROM deliveries d WHERE d.rule_id = rules.id AND ${ruleWaiting}
+         )`,
+    ).bind(flowId, now),
   ]
 }
 

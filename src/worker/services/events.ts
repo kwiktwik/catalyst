@@ -5,6 +5,7 @@ import { type DeliveryStatus, eventNames, events } from '../db/schema'
 import type { Bindings } from '../env'
 import { isoTime } from '../http'
 import { limits } from '../limits'
+import { isMessage } from '../pipeline/converted'
 import { type Outcome, readOutcomes } from '../pipeline/outcomes'
 import { notFound, timeCursor } from './refusal'
 
@@ -95,7 +96,7 @@ export async function eventsJson(
       ? []
       : env.DB.prepare(
           `SELECT id, rule_id, event_id, status FROM deliveries
-           WHERE product_id = ?1 AND event_id IN (SELECT value FROM json_each(?2))
+           WHERE product_id = ?1 AND event_id IN (SELECT value FROM json_each(?2)) AND ${isMessage}
            ORDER BY created_at, rowid`,
         )
           .bind(productId, JSON.stringify(matchedEvents))

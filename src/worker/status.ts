@@ -8,6 +8,7 @@ import {
   type ReasonCode,
 } from './explain'
 import { limits } from './limits'
+import { isMessage, liveVersionOf } from './pipeline/converted'
 import { previewOn } from './preview'
 
 /**
@@ -89,6 +90,8 @@ type RuleRow = {
   tested_at: number | null
   created_at: number
   updated_at: number
+  /** A flow took it over. It sends nothing new, and the flow speaks for it. */
+  retired_at: number | null
 }
 
 type FlowRow = {
@@ -371,6 +374,8 @@ const chosen: ReadonlySet<string> = new Set<ReasonCode>([
   'rule_off',
   'exit_event_happened',
   'flow_off',
+  'removed_from_flow',
+  'version_stopped',
 ])
 
 /**
@@ -537,7 +542,7 @@ export async function productStatus(
        WHERE product_id = ?1 AND deleted_at IS NULL ORDER BY created_at, id`,
     ),
     of(
-      `SELECT id, name, event_name, channel_id, enabled, revision, tested_at, created_at, updated_at FROM rules
+      `SELECT id, name, event_name, channel_id, enabled, revision, tested_at, created_at, updated_at, retired_at FROM rules
        WHERE product_id = ?1 AND deleted_at IS NULL ORDER BY created_at, id`,
     ),
     of(
@@ -548,7 +553,7 @@ export async function productStatus(
          count(CASE WHEN status = 'sent' THEN delivered_at END) AS delivered,
          count(CASE WHEN status = 'skipped' THEN 1 END) AS skipped,
          count(CASE WHEN status = 'failed' THEN 1 END) AS failed
-       FROM deliveries WHERE product_id = ?1 AND created_at >= ?2`,
+       FROM deliveries WHERE product_id = ?1 AND created_at >= ?2 AND ${isMessage}`,
       now - limits.totalsMs,
     ),
     // By when a message ended, not when it was made: a rule may wait for days.
@@ -561,7 +566,7 @@ export async function productStatus(
          AND created_at >= ?3 - 1000 * (
            SELECT coalesce(max(wait_seconds), 0) FROM rules WHERE product_id = ?1
          )
-         AND status IN ('sent', 'skipped', 'failed')
+         AND status IN ('sent', 'skipped', 'failed') AND ${isMessage}
          AND CASE WHEN status = 'sent' THEN sent_at ELSE updated_at END >= ?2
        GROUP BY rule_id, status, reason, detail`,
       now - limits.attention.windowMs,
@@ -577,19 +582,24 @@ export async function productStatus(
             WHERE t.key = 'channel_id' AND t.type = 'text') AS channel_ids,
          EXISTS (SELECT 1 FROM json_tree(f.draft, '$.steps') t
             WHERE t.key = 'message' AND t.type = 'object' AND t.value <> '{}') AS written
-       FROM flows f LEFT JOIN flow_versions v ON v.id = f.live_version_id
+       FROM flows f LEFT JOIN flow_versions v ON v.id = ${liveVersionOf}
        WHERE f.product_id = ?1 AND f.deleted_at IS NULL ORDER BY f.created_at, f.id`,
     ),
   ])
   const rowsOf = <T>(index: number) => (results[index]?.results ?? []) as T[]
   const names = rowsOf<NameRow>(1)
   const channels = rowsOf<ChannelRow>(2)
-  const rules = rowsOf<RuleRow>(3).map(sourceOfRule)
+  const allRules = rowsOf<RuleRow>(3)
+  const rules = allRules
+    .filter((rule) => rule.retired_at === null)
+    .map(sourceOfRule)
   const flows = rowsOf<FlowRow>(7)
   const flowsOn = previewOn(env, 'flows')
-  // With the switch off a flow does nothing. Its earlier messages keep its name.
-  const everything = [...rules, ...flows.map(sourceOfFlow)]
-  const working = flowsOn ? everything : rules
+  const ofFlows = flows.map(sourceOfFlow)
+  // With the switch off a flow does nothing.
+  const working = flowsOn ? [...rules, ...ofFlows] : rules
+  // Earlier messages keep the name of their flow, or of a rule that became one.
+  const everything = [...allRules.map(sourceOfRule), ...ofFlows]
   const begun = new Set(
     flows
       .filter((flow) => flow.written === 1 || flow.status === 'on')

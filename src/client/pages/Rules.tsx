@@ -14,6 +14,7 @@ import { api, live, unwrap } from '../api'
 import { LastChanged, useAskOnConflict } from '../changes'
 import {
   flowPath,
+  flowPeoplePath,
   flowsQuery,
   type ListedFlow,
   people,
@@ -26,6 +27,7 @@ import {
 } from '../message-editor'
 import { Moved } from '../moved'
 import { messagePath } from '../paths'
+import { useConvertRule } from '../rules/convert'
 import {
   type Channel,
   channelsQuery,
@@ -86,9 +88,12 @@ function Counts({
   productId,
   id,
   counts,
+  ofFlow = false,
 }: {
   productId: string
   id: string
+  /** A flow says who is inside, step by step. */
+  ofFlow?: boolean
   counts: Record<string, SourceCounts> | undefined
 }) {
   if (!counts) return null
@@ -98,7 +103,14 @@ function Counts({
   }
   return (
     <p className="mt-1 text-muted">
-      {people(people_inside)} inside ·{' '}
+      {ofFlow && people_inside > 0 ? (
+        <Link to={flowPeoplePath(productId, id)} className={linkLook}>
+          {people(people_inside)} inside
+        </Link>
+      ) : (
+        `${people(people_inside)} inside`
+      )}{' '}
+      ·{' '}
       {sent_7_days > 0 ? (
         <Link
           to={`${messagePath(productId)}?rule_id=${encodeURIComponent(id)}`}
@@ -165,7 +177,7 @@ function FlowRow({
               'No event starts it yet'
             )}
           </p>
-          <Counts productId={productId} id={flow.id} counts={counts} />
+          <Counts productId={productId} id={flow.id} counts={counts} ofFlow />
           <div className="mt-1">
             <LastChanged
               change={flow.last_change}
@@ -224,6 +236,7 @@ function SourcesPage({ withFlows }: { withFlows: boolean }) {
   })
   const counted = useQuery(countsQuery(productId))
   const toggle = useSwitchRule(productId)
+  const convert = useConvertRule(productId)
   const remove = useMutation({
     mutationFn: (rule: Rule) =>
       askOnConflict(rule, 'Delete', (revision) =>
@@ -326,6 +339,16 @@ function SourcesPage({ withFlows }: { withFlows: boolean }) {
         onSelect: () => toggle.mutate(rule),
       },
       { label: 'Test', to: `${rulePath(productId, rule.id)}/test` },
+      ...(withFlows
+        ? [
+            {
+              label: 'Convert to flow',
+              note: 'Makes a draft. The rule goes on until you turn the flow on',
+              disabled: convert.isPending,
+              onSelect: () => convert.mutate(rule.id),
+            },
+          ]
+        : []),
       {
         label: 'Delete',
         disabled: remove.isPending,
@@ -419,6 +442,7 @@ function SourcesPage({ withFlows }: { withFlows: boolean }) {
       />
       <ErrorLine message={toggle.error?.message} />
       <ErrorLine message={remove.error?.message} />
+      <ErrorLine message={convert.error?.message} />
       {toggle.data?.warning ? (
         <Callout tone="warn" role="status">
           {toggle.data.warning}

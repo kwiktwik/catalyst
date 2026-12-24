@@ -38,18 +38,21 @@ export function invalidQuery(): Refusal {
   return new Refusal(400, 'invalid_query', 'The filters are not valid.')
 }
 
-export function invalidBefore(): Refusal {
+export function invalidBefore(name = 'before'): Refusal {
   return new Refusal(
     400,
-    'invalid_before',
-    'The "before" cursor is not one this list gave out. Load the list again.',
+    `invalid_${name}`,
+    `The "${name}" cursor is not one this list gave out. Load the list again.`,
   )
 }
 
-/** Reads `<ms>.<rest>`, the cursor of the lists that are sorted by time. The number has no dot, so the first one splits. */
-export function timeCursor(raw: string | undefined): [number, string] | null {
+/** Reads `<ms>.<rest>`, the cursor of the lists that are sorted by time. The number has no dot, so the first one splits. `name` is what the address calls it. */
+export function timeCursor(
+  raw: string | undefined,
+  name = 'before',
+): [number, string] | null {
   if (raw === undefined) return null
   const match = /^(\d{1,16})\.(.+)$/s.exec(raw)
-  if (!match?.[1] || !match[2]) throw invalidBefore()
+  if (!match?.[1] || !match[2]) throw invalidBefore(name)
   return [Number(match[1]), match[2]]
 }

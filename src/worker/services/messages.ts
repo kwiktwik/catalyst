@@ -1,4 +1,14 @@
-import { and, desc, eq, gte, lt, or, type SQL } from 'drizzle-orm'
+import {
+  and,
+  desc,
+  eq,
+  getTableName,
+  gte,
+  lt,
+  or,
+  type SQL,
+  sql,
+} from 'drizzle-orm'
 import { z } from 'zod'
 import { getChannel } from '../channels'
 import { getDb } from '../db/client'
@@ -15,11 +25,15 @@ import type { Bindings } from '../env'
 import { deliverySteps } from '../explain'
 import { isoTime } from '../http'
 import { limits } from '../limits'
+import { isMessage } from '../pipeline/converted'
 import { notFound, timeCursor } from './refusal'
 
 /** Reading messages (rows of `deliveries`), for `/api` and `/mcp`. */
 
 type DeliveryRow = typeof deliveries.$inferSelect
+
+/** Not the rows that only keep a rule from using an event its flow used. */
+const shown = sql.raw(`${getTableName(deliveries)}.${isMessage}`)
 
 function parseObject(raw: string | null): Record<string, unknown> | null {
   if (raw == null) return null
@@ -139,7 +153,7 @@ export async function listMessages(
   query: z.output<typeof messageFilters>,
 ) {
   const before = timeCursor(query.before)
-  const where: SQL[] = [eq(deliveries.productId, productId)]
+  const where: SQL[] = [eq(deliveries.productId, productId), shown]
   if (query.status) where.push(eq(deliveries.status, query.status))
   if (query.rule_id) where.push(eq(deliveries.ruleId, query.rule_id))
   if (query.user_id) where.push(eq(deliveries.userId, query.user_id))
@@ -172,7 +186,7 @@ export async function listMessages(
 /** The latest messages of a product, for Home. */
 export async function latestMessages(env: Bindings, productId: string) {
   const rows = await joinedSelect(env)
-    .where(eq(deliveries.productId, productId))
+    .where(and(eq(deliveries.productId, productId), shown))
     .orderBy(desc(deliveries.createdAt), desc(deliveries.id))
     .limit(limits.latestMessages)
   return rows.map(deliveryJson)
@@ -186,7 +200,11 @@ export async function readMessage(
 ) {
   const [row] = await joinedSelect(env)
     .where(
-      and(eq(deliveries.id, deliveryId), eq(deliveries.productId, productId)),
+      and(
+        eq(deliveries.id, deliveryId),
+        eq(deliveries.productId, productId),
+        shown,
+      ),
     )
     .limit(1)
   if (!row) throw notFound('There is no delivery with this id.')

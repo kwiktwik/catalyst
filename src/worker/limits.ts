@@ -52,6 +52,8 @@ export const limits = {
   /** Conditions inside conditions. */
   conditionLevelsPerFlow: 3,
   exitEventsPerFlow: 5,
+  /** What the People view of a flow counts back. An event, and its run, is kept at least this long. */
+  flowPeopleDays: 30,
   /** All waits on one path through a flow. An event is kept for `minRetentionDays`, a day longer. */
   pathWaitSeconds: 30 * 24 * 60 * 60,
   /** `flows.draft` as JSON. */

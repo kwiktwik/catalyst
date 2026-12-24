@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { type ReactNode, useState } from 'react'
 import { ApiError, api, unwrap } from '../api'
 import { useAskOnConflict, useReadAgain } from '../changes'
-import { ConfirmDialog, useConfirm, useToast } from '../ui'
+import { ConfirmDialog, type Question, useConfirm, useToast } from '../ui'
 import type { Autosave } from './autosave'
 import {
   checkQuery,
@@ -11,46 +11,57 @@ import {
   flowsKey,
   type Problem,
   people,
+  ruleMessages,
 } from './model'
 
 /** Turn on, Publish changes, Turn off and Delete: each reads who is inside, asks, and then does it. */
 
-const inside = (count: number) =>
-  `${people(count)} ${count === 1 ? 'is' : 'are'} inside`
+/** Who is inside, and what the rule before the flow still has to send. */
+function insideNow(flow: Flow): string {
+  const count = flow.people_inside
+  const waiting = ruleMessages(flow)
+  const inside =
+    count === 0
+      ? 'Nobody is inside now.'
+      : `${people(count)} ${count === 1 ? 'is' : 'are'} inside.`
+  return waiting === 0
+    ? inside
+    : `${inside} ${ruleWaits(waiting, flow.replaces?.name ?? '')}`
+}
 
-function TurnOffDialog({
-  flow,
+export function ruleWaits(waiting: number, rule: string): string {
+  return waiting === 1
+    ? `1 message of the rule "${rule}" is still waiting.`
+    : `${waiting} messages of the rule "${rule}" are still waiting.`
+}
+
+/** Someone the flow still has something for. */
+const isBusy = (flow: Flow) => flow.people_inside + ruleMessages(flow) > 0
+
+type People = 'stop' | 'finish'
+
+type Ask = {
+  question: Question
+  /** What may happen to the people inside, the usual one first. None: nobody is there to ask about. */
+  choices: { value: People; label: string; note: string }[]
+  /** Without choices, the answer of a yes. */
+  usual: People
+}
+
+function PeopleDialog({
+  ask: { question, choices, usual },
   onAnswer,
 }: {
-  flow: Flow
-  onAnswer: (then: 'stop' | 'finish' | null) => void
+  ask: Ask
+  onAnswer: (then: People | null) => void
 }) {
-  const [then, setThen] = useState<'stop' | 'finish'>('stop')
-  const count = flow.people_inside
-  const choices = [
-    {
-      value: 'stop',
-      label: 'Stop everyone now',
-      note: 'They leave the flow and get nothing more from it.',
-    },
-    {
-      value: 'finish',
-      label: `Let the ${people(count)} inside finish`,
-      note: 'They get the rest of their messages. The flow is off once they are through.',
-    },
-  ] as const
+  const [then, setThen] = useState<People>(usual)
   return (
     <ConfirmDialog
-      question={{
-        title: `Turn off "${flow.name}"?`,
-        body: `From now on nobody new enters. ${
-          count === 0 ? 'Nobody is inside now.' : `${inside(count)}.`
-        }`,
-        confirm: 'Turn off',
-      }}
+      question={question}
       onAnswer={(yes) => onAnswer(yes ? then : null)}
     >
-      {count === 0 ? null : (
+      {choices.length === 0 ? null : (
         <fieldset className="space-y-2 pt-2">
           <legend className="sr-only">What happens to the people inside</legend>
           {choices.map((choice) => (
@@ -72,6 +83,79 @@ function TurnOffDialog({
       )}
     </ConfirmDialog>
   )
+}
+
+function askTurnOff(flow: Flow): Ask {
+  const count = flow.people_inside
+  return {
+    question: {
+      title: `Turn off "${flow.name}"?`,
+      body: `From now on nobody new enters. ${insideNow(flow)}`,
+      confirm: 'Turn off',
+    },
+    usual: 'stop',
+    choices: isBusy(flow)
+      ? [
+          {
+            value: 'stop',
+            label: 'Stop everyone now',
+            note: 'They leave the flow and get nothing more from it.',
+          },
+          {
+            value: 'finish',
+            label:
+              count > 0
+                ? `Let the ${people(count)} inside finish`
+                : 'Let the waiting messages go out',
+            note: 'They get the rest of their messages. The flow is off once they are through.',
+          },
+        ]
+      : [],
+  }
+}
+
+function askPublish(flow: Flow): Ask {
+  const isOn = flow.status === 'on'
+  const { replaces } = flow
+  const takesOver =
+    replaces && !replaces.retired
+      ? ` It takes over from the rule "${replaces.name}", which starts nothing any more.${
+          replaces.messages_waiting > 0
+            ? ` What the rule still has waiting (${replaces.messages_waiting}) goes out.`
+            : ''
+        }`
+      : ''
+  const event = flow.draft.trigger.event
+  // Everyone inside is on the version before this one, and so is what the rule left.
+  const old = flow.people_inside + ruleMessages(flow)
+  return {
+    question: isOn
+      ? {
+          title: `Publish the changes to "${flow.name}"?`,
+          body: `${insideNow(flow)} New people get the new version.`,
+          confirm: 'Publish changes',
+        }
+      : {
+          title: `Turn on "${flow.name}"?`,
+          body: `From now on ${event} starts it, and real messages go out.${takesOver} ${insideNow(flow)}`,
+          confirm: 'Turn on',
+        },
+    usual: 'finish',
+    choices: isBusy(flow)
+      ? [
+          {
+            value: 'finish',
+            label: 'Let them finish',
+            note: 'They finish on the version they started.',
+          },
+          {
+            value: 'stop',
+            label: `Stop everyone on the old version (${old})`,
+            note: 'They leave the flow and get nothing more from it.',
+          },
+        ]
+      : [],
+  }
 }
 
 export function useLive({
@@ -97,9 +181,19 @@ export function useLive({
   const askOnConflict = useAskOnConflict()
   const toast = useToast()
   const [asked, setAsked] = useState<{
-    flow: Flow
-    answer: (then: 'stop' | 'finish' | null) => void
+    ask: Ask
+    answer: (then: People | null) => void
   } | null>(null)
+  const choose = (ask: Ask) =>
+    new Promise<People | null>((resolve) => {
+      setAsked({
+        ask,
+        answer: (chosen) => {
+          setAsked(null)
+          resolve(chosen)
+        },
+      })
+    })
   const param = { id: productId, flowId: flow.id }
   const query = flowQuery(productId, flow.id)
   const onSettled = () =>
@@ -123,33 +217,16 @@ export function useLive({
         return null
       }
       const fresh = await readAgain(query)
-      const count = fresh.people_inside
       const isOn = fresh.status === 'on'
-      const now =
-        count === 0
-          ? 'Nobody is inside now.'
-          : `${inside(count)}. They finish on the version they started.`
-      const yes = await confirm(
-        isOn
-          ? {
-              title: `Publish the changes to "${fresh.name}"?`,
-              body: `${now} New people get the new version.`,
-              confirm: 'Publish changes',
-            }
-          : {
-              title: `Turn on "${fresh.name}"?`,
-              body: `From now on ${fresh.draft.trigger.event} starts it, and real messages go out. ${now}`,
-              confirm: 'Turn on',
-            },
-      )
-      if (!yes) return null
+      const then = await choose(askPublish(fresh))
+      if (!then) return null
       let warnings: string[] = []
       await auto.act(async () => {
         const answered = await unwrap(
           // The revision that was looked at: anything else is refused.
           api.products[':id'].flows[':flowId'].publish.$post({
             param,
-            json: { revision },
+            json: { revision, people: then },
           }),
         )
         warnings = answered.warnings.map((warning) => warning.message)
@@ -173,17 +250,7 @@ export function useLive({
     /** With `then` it was asked already. */
     mutationFn: async (then?: 'stop') => {
       const fresh = await readAgain(query)
-      const people =
-        then ??
-        (await new Promise<'stop' | 'finish' | null>((resolve) => {
-          setAsked({
-            flow: fresh,
-            answer: (chosen) => {
-              setAsked(null)
-              resolve(chosen)
-            },
-          })
-        }))
+      const people = then ?? (await choose(askTurnOff(fresh)))
       if (!people) return
       const answered = await auto.act(
         async () =>
@@ -206,10 +273,9 @@ export function useLive({
   })
 
   const stopAll = async () => {
-    const count = flow.people_inside
     const yes = await confirm({
       title: 'Stop everyone now?',
-      body: `${inside(count)}. They leave the flow and get nothing more from it.`,
+      body: `${insideNow(flow)} They leave the flow and get nothing more from it.`,
       confirm: 'Stop everyone now',
     })
     if (yes) turnOff.mutate('stop')
@@ -218,14 +284,17 @@ export function useLive({
   const remove = useMutation({
     mutationFn: async () => {
       const fresh = await readAgain(query)
-      const count = fresh.people_inside
+      const { replaces } = fresh
+      const stops = isBusy(fresh)
+        ? ' They stop now and get nothing more from it.'
+        : ''
+      const goesOn =
+        replaces && !replaces.retired
+          ? ` The rule "${replaces.name}" stays as it is.`
+          : ''
       const yes = await confirm({
         title: `Delete "${fresh.name}"?`,
-        body: `${
-          count === 0
-            ? 'Nobody is inside now.'
-            : `${inside(count)}. They stop now and get nothing more from it.`
-        } A deleted flow does not come back.`,
+        body: `${insideNow(fresh)}${stops} A deleted flow does not come back.${goesOn}`,
         confirm: 'Delete',
       })
       if (!yes) return false
@@ -254,7 +323,7 @@ export function useLive({
   })
 
   const dialog: ReactNode = asked ? (
-    <TurnOffDialog flow={asked.flow} onAnswer={asked.answer} />
+    <PeopleDialog ask={asked.ask} onAnswer={asked.answer} />
   ) : null
   const latest = [publish, turnOff, remove].reduce((one, other) =>
     other.submittedAt > one.submittedAt ? other : one,
