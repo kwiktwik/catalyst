@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { app } from '../src/worker/app'
 import { prune } from '../src/worker/pipeline/prune'
 import { call, createKeyOk, ping } from './api'
+import { createFlowOk, flowsOn, seedRun } from './flows'
 import { connect, startGraph } from './graph'
 import { eventRows, track } from './ingest'
 import { createAgentKeyOk, mcpFor } from './mcp'
@@ -84,6 +85,7 @@ it('T6: a deleted product leaves the list, its /api routes answer 404 and its ke
     ruleId: rule.id,
     deliveryId: delivery.id,
     approvalId: await askToDelete(setup),
+    flowId: (await createFlowOk(setup)).id,
   }
   const routes = [
     ...new Set(
@@ -106,7 +108,12 @@ it('T6: a deleted product leaves the list, its /api routes answer 404 and its ke
   })
   const answer = async ({ method, path }: (typeof routes)[number]) => {
     const body = method === 'GET' || method === 'DELETE' ? undefined : {}
-    const response = await call(method, path, { session, body })
+    const response = await call(method, path, {
+      session,
+      body,
+      // With every preview feature on, so that all routes are there.
+      env: flowsOn,
+    })
     return `${response.status} ${method} ${path}`
   }
   const reads = routes.filter((route) => route.method === 'GET')
@@ -181,6 +188,7 @@ async function fillProduct(setup: Setup): Promise<void> {
   const body = { user_id: 'u_1', medium: 'email' }
   expect((await v1(setup, 'unsubscribe', body)).status).toBe(200)
   await askToDelete(setup)
+  await seedRun(setup.productId, (await createFlowOk(setup)).id, 'u_1')
 }
 
 it('T7: one prune after a product delete leaves 0 rows of it in every table, and the second product as it was', async () => {

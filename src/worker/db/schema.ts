@@ -280,6 +280,118 @@ export const rules = sqliteTable(
   ],
 )
 
+export const flowStatuses = ['draft', 'on', 'finishing', 'off'] as const
+
+/**
+ * Flows (docs/FLOWS.md): a trigger, nested steps and exit events. Like every
+ * table added since the redesign, the four flow tables have no foreign keys
+ * (see `agent_keys`).
+ */
+export const flows = sqliteTable(
+  'flows',
+  {
+    /** `flow_` + UUID. */
+    id: text('id').primaryKey(),
+    productId: text('product_id').notNull(),
+    name: text('name').notNull(),
+    status: text('status', { enum: flowStatuses }).notNull(),
+    /** JSON object, the definition being edited (`flows/definition.ts`). It may have gaps. */
+    draft: text('draft').notNull(),
+    /** Goes up by one with every edit, a new name included. Test does not change it. */
+    draftRevision: integer('draft_revision', { mode: 'number' })
+      .notNull()
+      .default(1),
+    /** The `flow_versions.id` new people enter. `null` until the first publish. */
+    liveVersionId: text('live_version_id'),
+    /** The rule this flow was converted from. */
+    sourceRuleId: text('source_rule_id'),
+    /** When Test was last run on the draft as it is now. An edit of the draft clears it. */
+    testedAt: integer('tested_at', { mode: 'number' }),
+    createdAt: integer('created_at', { mode: 'number' }).notNull(),
+    updatedAt: integer('updated_at', { mode: 'number' }).notNull(),
+    deletedAt: integer('deleted_at', { mode: 'number' }),
+  },
+  (table) => [index('flows_product_id').on(table.productId)],
+)
+
+/** One row per publish. Never changed afterwards: people inside finish on the version they entered. */
+export const flowVersions = sqliteTable(
+  'flow_versions',
+  {
+    id: text('id').primaryKey(),
+    productId: text('product_id').notNull(),
+    flowId: text('flow_id').notNull(),
+    /** 1 for the first publish of the flow. */
+    number: integer('number', { mode: 'number' }).notNull(),
+    /** JSON object, a definition without gaps. */
+    definition: text('definition').notNull(),
+    createdAt: integer('created_at', { mode: 'number' }).notNull(),
+  },
+  (table) => [
+    index('flow_versions_product_id').on(table.productId),
+    uniqueIndex('flow_versions_flow_number').on(table.flowId, table.number),
+  ],
+)
+
+export const flowEntries = ['once_at_a_time', 'every_time'] as const
+
+export type FlowEntry = (typeof flowEntries)[number]
+
+export const flowRunStatuses = ['active', 'finished', 'ended'] as const
+
+/** One person in one flow. */
+export const flowRuns = sqliteTable(
+  'flow_runs',
+  {
+    /** From SHA-256(`flow_id:event_id`): one flow and one event make one run. */
+    id: text('id').primaryKey(),
+    productId: text('product_id').notNull(),
+    flowId: text('flow_id').notNull(),
+    versionId: text('version_id').notNull(),
+    /** The event that started it. */
+    eventId: text('event_id').notNull(),
+    userId: text('user_id').notNull(),
+    /** Copied from the version, for the unique index below. */
+    entry: text('entry', { enum: flowEntries }).notNull(),
+    /** Where the person is now. `null` before the first step and after the last. */
+    stepId: text('step_id'),
+    /** When a waiting run goes on. */
+    dueAt: integer('due_at', { mode: 'number' }),
+    leaseUntil: integer('lease_until', { mode: 'number' }),
+    /** `finished` came to its end; `ended` was cut short, and `exit_reason` says why. */
+    status: text('status', { enum: flowRunStatuses }).notNull(),
+    exitReason: text('exit_reason'),
+    createdAt: integer('created_at', { mode: 'number' }).notNull(),
+    updatedAt: integer('updated_at', { mode: 'number' }).notNull(),
+  },
+  (table) => [
+    // Of two events at the same moment only one starts a `once_at_a_time` run.
+    uniqueIndex('flow_runs_one_active')
+      .on(table.flowId, table.userId)
+      .where(sql`status = 'active' AND entry = 'once_at_a_time'`),
+    // Deleting one user (`user-data.ts`) and the nightly prune.
+    index('flow_runs_product_user').on(table.productId, table.userId),
+  ],
+)
+
+/** The steps a run passed: when, and with what result. */
+export const flowRunSteps = sqliteTable(
+  'flow_run_steps',
+  {
+    runId: text('run_id').notNull(),
+    stepId: text('step_id').notNull(),
+    productId: text('product_id').notNull(),
+    userId: text('user_id').notNull(),
+    result: text('result').notNull(),
+    createdAt: integer('created_at', { mode: 'number' }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.runId, table.stepId] }),
+    // Deleting one user (`user-data.ts`) and the nightly prune.
+    index('flow_run_steps_product_user').on(table.productId, table.userId),
+  ],
+)
+
 export const actorTypes = ['person', 'agent'] as const
 
 export const changeActions = [
@@ -296,6 +408,7 @@ export const changeActions = [
 export const changeTargets = [
   'product',
   'rule',
+  'flow',
   'channel',
   'write_key',
   'agent_key',
@@ -475,6 +588,9 @@ export const deliveries = sqliteTable(
     readAt: integer('read_at', { mode: 'number' }),
     createdAt: integer('created_at', { mode: 'number' }).notNull(),
     updatedAt: integer('updated_at', { mode: 'number' }).notNull(),
+    /** Both set on a flow's message, whose `rule_id` is then the flow's id. `null` on a rule's. */
+    flowRunId: text('flow_run_id'),
+    flowStepId: text('flow_step_id'),
   },
   (table) => [
     index('deliveries_status_due').on(table.status, table.dueAt),

@@ -27,6 +27,10 @@ const productTables = [
   'agent_keys',
   'approvals',
   'changes',
+  'flow_run_steps',
+  'flow_runs',
+  'flow_versions',
+  'flows',
 ] as const
 
 /**
@@ -38,6 +42,10 @@ const looseTables = [
   'agent_keys',
   'approvals',
   'changes',
+  'flow_run_steps',
+  'flow_runs',
+  'flow_versions',
+  'flows',
 ] as const satisfies readonly (typeof productTables)[number][]
 
 const prunedTables = [...productTables, 'products', 'sessions'] as const

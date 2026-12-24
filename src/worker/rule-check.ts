@@ -104,6 +104,38 @@ export type Stop = {
   fix: Fix | null
 }
 
+function stop(code: ReasonCode, detail: string | null = null): Stop {
+  return {
+    code,
+    sentence: reasons[code].sentence(detail),
+    fix: reasons[code].fix(detail),
+  }
+}
+
+/** What would keep one filled-in message from this person, in the order a send checks it. */
+export async function messageStops(
+  env: Bindings,
+  productId: string,
+  adapter: ChannelAdapter,
+  userId: string,
+  { traits, fields }: { traits: Json; fields: PreviewField[] },
+): Promise<Stop[]> {
+  const stops: Stop[] = []
+  if (adapter.recipientTrait) {
+    if (addressOf(traits, adapter.recipientTrait) === null) {
+      stops.push(stop('no_address', adapter.recipientTrait))
+    }
+    const recipient = { productId, medium: adapter.medium, userId }
+    if (await isSuppressed(env, recipient)) {
+      stops.push(stop('unsubscribed', adapter.medium))
+    }
+  }
+  for (const path of new Set(fields.flatMap((field) => field.missing))) {
+    stops.push(stop('missing_variable', path))
+  }
+  return stops
+}
+
 export type TriedRule = {
   id: string
   conditions: string
@@ -124,11 +156,6 @@ export async function tryRule(
   event: TriedEvent,
 ) {
   const adapter = channel ? getChannel(channel.kind) : null
-  const stop = (code: ReasonCode, detail: string | null = null): Stop => ({
-    code,
-    sentence: reasons[code].sentence(detail),
-    fix: reasons[code].fix(detail),
-  })
   if (!adapter) {
     return {
       traits: {} as Json,
@@ -174,22 +201,12 @@ export async function tryRule(
   ) {
     stops.push(stop('unless_event_happened', rule.unlessEvent))
   }
-  if (adapter.recipientTrait) {
-    if (addressOf(traits, adapter.recipientTrait) === null) {
-      stops.push(stop('no_address', adapter.recipientTrait))
-    }
-    const recipient = {
-      productId,
-      medium: adapter.medium,
-      userId: event.userId,
-    }
-    if (await isSuppressed(env, recipient)) {
-      stops.push(stop('unsubscribed', adapter.medium))
-    }
-  }
-  for (const path of new Set(fields.flatMap((field) => field.missing))) {
-    stops.push(stop('missing_variable', path))
-  }
+  stops.push(
+    ...(await messageStops(env, productId, adapter, event.userId, {
+      traits,
+      fields,
+    })),
+  )
   for (const { error } of fields) {
     if (error === null) continue
     stops.push({

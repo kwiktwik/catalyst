@@ -1,0 +1,185 @@
+import { type ChannelAdapter, getChannel } from '../channels'
+import type { Bindings } from '../env'
+import {
+  conditionSentence,
+  eventConditionSentence,
+  exitEventSentence,
+  type Fix,
+  tooOldForFlowSentence,
+} from '../explain'
+import { laterUnlessEvent } from '../pipeline/dispatch'
+import { type Condition, type MatchInput, tooOld } from '../pipeline/match'
+import type { PreviewField } from '../pipeline/message'
+import { ruleOutcome } from '../pipeline/outcomes'
+import {
+  fillMessage,
+  messageStops,
+  parseObject,
+  type Stop,
+  type TriedEvent,
+} from '../rule-check'
+import type { ChannelRow } from '../services/channels'
+import type { Flow, FlowStep, StepCondition } from './definition'
+
+/**
+ * Test: the way one stored event would take its person through a flow, if
+ * every wait were over now. It sends nothing and makes no delivery and no run.
+ */
+
+type FlowStop = {
+  code: Stop['code'] | 'exit_event_happened'
+  sentence: string
+  fix: Fix | null
+}
+
+/** One condition: whether it holds, and when it does not, why. */
+type Checked = { holds: boolean; sentence: string | null }
+
+export type PathStep =
+  | { step_id: string; type: 'wait'; seconds: number }
+  | {
+      step_id: string
+      type: 'message'
+      channel: { id: string; name: string; kind: string }
+      fields: PreviewField[]
+      /** What would skip this message. The person goes on to the next step all the same. */
+      stops: FlowStop[]
+    }
+  | {
+      step_id: string
+      type: 'condition'
+      took: 'yes' | 'no'
+      checks: Checked[]
+    }
+  | { step_id: string; type: 'end' }
+
+/** `null` when it holds, else why not. */
+function failedValue(condition: Condition, input: MatchInput): string | null {
+  const outcome = ruleOutcome('', [condition], input)
+  return outcome.result === 'condition_failed'
+    ? conditionSentence(outcome)
+    : null
+}
+
+/** A stop as a flow says it: the places a fix links to are a rule's, except the person. */
+function forFlow({ fix, ...stop }: Stop): FlowStop {
+  return {
+    ...stop,
+    fix: fix && {
+      ...fix,
+      link: fix.link?.place === 'person' ? fix.link : null,
+    },
+  }
+}
+
+export async function tryFlow(
+  env: Bindings,
+  productId: string,
+  flow: Flow,
+  /** The channels the flow was checked with. */
+  channels: ReadonlyMap<string, ChannelRow>,
+  event: TriedEvent,
+): Promise<{
+  traits: Record<string, unknown>
+  stops: FlowStop[]
+  path: PathStep[]
+}> {
+  const profile = await env.DB.prepare(
+    'SELECT traits FROM profiles WHERE product_id = ?1 AND user_id = ?2',
+  )
+    .bind(productId, event.userId)
+    .first<{ traits: string }>()
+  const input: MatchInput = {
+    properties: parseObject(event.properties),
+    traits: parseObject(profile?.traits),
+  }
+  const happened = (name: string) =>
+    laterUnlessEvent(env, productId, event.userId, name, event.occurredAt)
+
+  const stops: FlowStop[] = []
+  if (tooOld(event.occurredAt, event.receivedAt)) {
+    stops.push({ code: 'too_old', sentence: tooOldForFlowSentence, fix: null })
+  }
+  for (const condition of flow.trigger.conditions) {
+    const sentence = failedValue(condition, input)
+    if (sentence === null) continue
+    stops.push({
+      code: 'condition_failed',
+      sentence,
+      fix: {
+        text: 'The flow asks for this. Change its trigger if this event should start it.',
+        link: null,
+      },
+    })
+  }
+  for (const name of flow.exit_events) {
+    if (!(await happened(name))) continue
+    stops.push({
+      code: 'exit_event_happened',
+      sentence: exitEventSentence(name),
+      fix: null,
+    })
+  }
+
+  async function check(condition: StepCondition): Promise<Checked> {
+    const sentence = !('event' in condition)
+      ? failedValue(condition, input)
+      : (await happened(condition.event)) === (condition.op === 'happened')
+        ? null
+        : eventConditionSentence(condition)
+    return { holds: sentence === null, sentence }
+  }
+
+  async function message(
+    step: FlowStep & { type: 'message' },
+  ): Promise<PathStep> {
+    const channel = channels.get(step.channel_id) as ChannelRow
+    const adapter = getChannel(channel.kind) as ChannelAdapter
+    const filled = await fillMessage(
+      env,
+      productId,
+      adapter,
+      step.message,
+      event,
+    )
+    const { id, name, kind } = channel
+    return {
+      step_id: step.id,
+      type: 'message',
+      channel: { id, name, kind },
+      fields: filled.fields,
+      stops: (
+        await messageStops(env, productId, adapter, event.userId, filled)
+      ).map(forFlow),
+    }
+  }
+
+  const path: PathStep[] = []
+
+  /** Walks one list; `false` once the person has left at an `end`. */
+  async function walk(steps: FlowStep[]): Promise<boolean> {
+    for (const step of steps) {
+      switch (step.type) {
+        case 'wait':
+          path.push({ step_id: step.id, type: 'wait', seconds: step.seconds })
+          break
+        case 'message':
+          path.push(await message(step))
+          break
+        case 'condition': {
+          const checks = await Promise.all(step.all.map(check))
+          const took = checks.every(({ holds }) => holds) ? 'yes' : 'no'
+          path.push({ step_id: step.id, type: 'condition', took, checks })
+          if (!(await walk(step[took]))) return false
+          break
+        }
+        case 'end':
+          path.push({ step_id: step.id, type: 'end' })
+          return false
+      }
+    }
+    return true
+  }
+  await walk(flow.steps)
+  return { traits: input.traits, stops, path }
+}

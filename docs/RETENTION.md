@@ -29,6 +29,8 @@ At the end it writes `prune_last_run_at` and `prune_last_counts` (JSON, rows per
 
 A new table with a `product_id` must be added to `productTables` in `prune.ts`, or a deleted product keeps its rows there and is never removed. It has no foreign key to `products`, so add it to `looseTables` too: after a rollback, an older Worker removes a product without knowing the table, and the next prune then removes the rows left behind.
 
+The four flow tables (docs/FLOWS.md) are in both lists. Nothing removes a live product's runs by age yet: no run is made while flows cannot be published.
+
 The vars are read by `retention` in `limits.ts`: missing or not a number means 90 (events) and 180 (deliveries), and anything under 31 means 31, so an event always outlives the longest wait (30 days). How to change them: docs/DEPLOY.md.
 
 Once an event and its finished deliveries are gone, the same `event_id` sent again is a new event and can send again.
@@ -41,7 +43,7 @@ curl -X DELETE https://<host>/v1/users/u_42 -H "Authorization: Bearer ck_…"
 # 200 {"ok":true,"user_id":"u_42","deleted":{"profiles":1,"events":12,"deliveries":3}}
 ```
 
-URL-encode the id. It removes the user's profile, events and deliveries in this product, in one batch. A delivery that was waiting has no row left, so it is never sent; one already being sent cannot be called back. A second call answers `200` with zeros.
+URL-encode the id. It removes the user's profile, events, deliveries and places in flows (`flow_runs`, `flow_run_steps`) in this product, in one batch; the answer counts the first three. A delivery that was waiting has no row left, so it is never sent; one already being sent cannot be called back. A second call answers `200` with zeros.
 
 `suppressions` rows stay: a person who unsubscribed is still not messaged if you send them again. What people changed about the user stays in the log, without the user's id or any detail (docs/CHANGES.md). What agents asked about them stays with its status, without the id, the stored action and its result (docs/MCP.md).
 
