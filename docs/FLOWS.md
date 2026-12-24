@@ -1,20 +1,24 @@
 # Flows
 
-A flow takes one person through several steps after an event: wait, message, condition, end. **It is not finished.** Today a flow is a draft that can be edited, checked and tested over the session API. Nothing publishes or runs one, no screen shows one, and every route here answers `404` unless the var `PREVIEW_FEATURES` contains `flows` (docs/DEPLOY.md). Rules (docs/RULES.md) are not touched by any of it.
+A flow takes one person through several steps after an event: wait, message, condition, end. **It is not finished.** A flow can be edited, checked, tested, published and run over the session API, but no screen shows one, and with `flows` missing from the var `PREVIEW_FEATURES` (docs/DEPLOY.md) every route here answers `404` and nothing runs. Rules (docs/RULES.md) work the same either way.
 
 ## Where the code is
 
-| Part                                                    | File                                                                                |
-| ------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| What a flow is; `readDraft`, what a save refuses        | `src/worker/flows/definition.ts`                                                    |
-| `checkFlow`, the full check                             | `src/worker/flows/check.ts`                                                         |
-| `tryFlow`, the walk of Test                             | `src/worker/flows/try.ts`                                                           |
-| List, read, create, edit, check, test, delete           | `src/worker/services/flows.ts`                                                      |
-| Routes                                                  | `src/worker/api/flows.ts`                                                           |
-| The switch                                              | `src/worker/preview.ts`                                                             |
-| Limits                                                  | `src/worker/limits.ts`                                                              |
-| `flows`, `flow_versions`, `flow_runs`, `flow_run_steps` | `src/worker/db/schema.ts`, `migrations/0015_flows.sql`                              |
-| Tests                                                   | `test/flow-drafts.test.ts`, `test/flow-test.test.ts`, `test/flow-retention.test.ts` |
+| Part                                                             | File                                                                                      |
+| ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| What a flow is; `readDraft`, what a save refuses                 | `src/worker/flows/definition.ts`                                                          |
+| `checkFlow`, the full check                                      | `src/worker/flows/check.ts`                                                               |
+| `tryFlow`, the walk of Test                                      | `src/worker/flows/try.ts`                                                                 |
+| List, read, create, edit, check, test, publish, turn off, delete | `src/worker/services/flows.ts`                                                            |
+| `walk`, a person's way from one wait to the next                 | `src/worker/flows/walk.ts`                                                                |
+| `decideFlows`, what an event starts and ends                     | `src/worker/pipeline/flow-events.ts`                                                      |
+| `advanceRun`, `tickRuns`, runs going on                          | `src/worker/pipeline/flow-runs.ts`                                                        |
+| A flow's message before it is sent: `flowMessage`                | `src/worker/pipeline/dispatch.ts`                                                         |
+| Routes                                                           | `src/worker/api/flows.ts`                                                                 |
+| The switch                                                       | `src/worker/preview.ts`                                                                   |
+| Limits                                                           | `src/worker/limits.ts`                                                                    |
+| `flows`, `flow_versions`, `flow_runs`, `flow_run_steps`          | `src/worker/db/schema.ts`, `migrations/0015_flows.sql`, `migrations/0016_flow_engine.sql` |
+| Tests                                                            | `test/flow-*.test.ts`; helpers in `test/flows.ts`                                         |
 
 ## The definition
 
@@ -65,7 +69,7 @@ A flow takes one person through several steps after an event: wait, message, con
 **A save allows gaps.** A missing event, wait, channel, message or condition is stored as it is, and so is a flow over its limits. Refused, with nothing stored:
 
 - `invalid_draft`: a value of the wrong type, a step without an id (1 to 50 letters, digits, `_`, `-`) or of an unknown type, steps nested more than 20 deep, or more than 256 KB. The answer has `step_id` when it is about one step.
-- `repeated_step_id`: two steps with one id, wherever they are. A message's id will come from its step's id.
+- `repeated_step_id`: two steps with one id, wherever they are. A message's id comes from its step's id.
 
 Keys a flow does not have are left out of what is stored.
 
@@ -96,15 +100,17 @@ Keys a flow does not have are left out of what is stored.
 
 All under `/api/products/:id`, with the session cookie.
 
-| Route                      | What it does                                                                                                           |
-| -------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `GET /flows`               | Oldest first, without the drafts                                                                                       |
-| `POST /flows`              | `{ name, draft? }`. Without a draft, an empty one                                                                      |
-| `GET /flows/:flowId`       | With the draft                                                                                                         |
-| `PATCH /flows/:flowId`     | `{ name?, draft?, revision? }`. The draft replaces the stored one whole. `409 changed` as for a rule (docs/CHANGES.md) |
-| `GET /flows/:flowId/check` | The full check. Stores nothing                                                                                         |
-| `POST /flows/:flowId/test` | `{ event_id }`: Test                                                                                                   |
-| `DELETE /flows/:flowId`    | Sets `deleted_at`; `?revision=` as for a rule                                                                          |
+| Route                          | What it does                                                                                                           |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
+| `GET /flows`                   | Oldest first, without the drafts                                                                                       |
+| `POST /flows`                  | `{ name, draft? }`. Without a draft, an empty one                                                                      |
+| `GET /flows/:flowId`           | With the draft                                                                                                         |
+| `PATCH /flows/:flowId`         | `{ name?, draft?, revision? }`. The draft replaces the stored one whole. `409 changed` as for a rule (docs/CHANGES.md) |
+| `GET /flows/:flowId/check`     | The full check. Stores nothing                                                                                         |
+| `POST /flows/:flowId/test`     | `{ event_id }`: Test                                                                                                   |
+| `POST /flows/:flowId/publish`  | `{ revision? }`: the draft goes live and the flow is on. Answers `{ flow, warnings }`                                  |
+| `POST /flows/:flowId/turn-off` | `{ people: "stop" \| "finish" }`, `stop` when left out                                                                 |
+| `DELETE /flows/:flowId`        | Sets `deleted_at` and stops everyone inside; `?revision=` as for a rule                                                |
 
 ## Test
 
@@ -114,15 +120,74 @@ Test takes one stored event of the trigger's name and walks the draft as if ever
 - `stops` beside it says what would keep the event from starting the flow (too old, a trigger condition) or has ended it since (an exit event). The path is shown all the same.
 - A draft with problems answers `409 flow_has_problems` with the `problems` of the check. The provider's template is not looked at here.
 
+## Publishing and turning off
+
+**Publish** runs the full check first: any problem is `409 flow_has_problems` with the `problems`, and a provider that cannot be asked is a warning. Then, in one batch, it stores the checked draft as the next `flow_versions` row, makes that the live version and sets the flow to `on`. Publishing what is live already changes nothing.
+
+| Action             | People already inside                                                          |
+| ------------------ | ------------------------------------------------------------------------------ |
+| Edit               | Nothing changes: an edit goes to the draft                                     |
+| Publish again      | They finish on the version they entered, with its messages and its exit events |
+| Turn off, `stop`   | Everyone stops now, and what they still had waiting is skipped as `flow_off`   |
+| Turn off, `finish` | They go on to the end. The flow is `finishing` and takes nobody new            |
+| Delete             | Everyone stops                                                                 |
+
+A flow is `finishing` until its runs **and their messages** are over; a message can be retried for about 8.6 hours. The cron then sets it to `off`. Publish and turn off raise `revision`, as on and off do for a rule. Turning off takes no revision, because stopping must always work.
+
+`live_version` in an answer is the number of the last published version, and `people_inside` counts the active runs on every version.
+
+## Running
+
+1. **An event: rules first, then flows.** `processEvent` stores and publishes the rules' messages before it looks at flows. An error in the flow part is caught and logged (`event_flows_failed`), and that part goes back on `catalyst-events` by itself as `{ "type": "flow_event", "product_id", "event_id" }`. So it never stops, delays or repeats a rule.
+2. **An event is decided once.** `decideFlows` ends the runs the event is an exit event of, then starts the live flows it is the trigger of, and sets `events.flows_decided_at`, all in one batch. Every statement in it applies only while that column is empty. A crash before the batch loses nothing, and a replay never starts a flow its first copy did not start. An event stored while flows were off, by an older Worker, or as a sample is closed from the beginning.
+3. **A run** is one person in one flow. Its id comes from SHA-256 of `flow_id:event_id`. Starting it puts `{ "type": "run", "id" }` on `catalyst-events`. Of two events at the same moment the index `flow_runs_one_active` lets one start; the other is recorded as `already_in_flow` (docs/EVENTS.md).
+4. **`advanceRun`** reads the version the person entered, goes through the steps in memory up to the next wait, and stores the steps passed, the messages and the new place in one batch. Each statement applies only while the run still stands where it was read, so a message that comes twice moves the run once.
+5. **The cron** publishes the runs whose `due_at` has passed, up to 1000 a tick, and those whose lease (10 minutes) ran out because their message was lost.
+
+The first wait counts from when the event was received, as a rule's does. Waits in a row add up exactly. After a message, the next wait counts from that message.
+
+Two messages with no wait between them may arrive in either order.
+
+### Messages
+
+A flow's message is a row in `deliveries`, so claims, retries, receipts and the unsubscribe check are those of a rule (docs/RULES.md). Its id comes from `run_id:step_id`: one step sends a person at most one message. `rule_id` holds the flow's id, and `flow_run_id` and `flow_step_id` mark it. A webhook receives the flow's id and name in `rule`.
+
+Before every send, retries included, `dispatch` looks at the run, not at the flow's status:
+
+| The run                          | Its message                                                                    |
+| -------------------------------- | ------------------------------------------------------------------------------ |
+| Active, or came to its end       | Goes out, unless an exit event has happened since (`exit_event_happened`)      |
+| Ended by an exit event or a stop | Skipped with that reason: `exit_event_happened`, `flow_off` or `held_too_long` |
+
+Then come the checks of a rule's message: channel, address, unsubscribed, missing value. A skipped message does not end the flow.
+
+Exit events are looked for when they arrive, when a run goes on, and before a send, so the order in which events arrive does not matter.
+
+### The off switch
+
+Take `flows` out of `PREVIEW_FEATURES` and deploy: the consumer and the cron run no flow query, and flow messages are **held**. They are not sent, not skipped, and not counted in `/health`. Rules go on. Events that arrive meanwhile start no flow, also not later.
+
+Switched on again, everything held goes on from where it stood. A step or message more than 24 hours late (`limits.flowLateMs`) ends as `held_too_long`, so nobody gets a stale one.
+
+Prefer the switch to a rollback: a Worker from before flows skips each flow message that falls due as `rule_off`, and it is lost.
+
+### D1 calls
+
+A batch counts as one. An `event` message makes at most 11 calls: 9 as a rule, 2 more when another copy of the same event wrote in between. A `run` message makes 4. So a full batch of 50 stays under 600, and D1 allows 1000 on the Free plan. `test/flow-once.test.ts` counts them.
+
 ## Tables
 
 No foreign keys, so an older Worker can still remove a product (docs/RETENTION.md).
 
-| Table            | Holds                                                                                                                                                                                 |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `flows`          | Name, status, the draft and its revision, the live version, the rule it was converted from, `tested_at`                                                                               |
-| `flow_versions`  | A copy per publish, never changed                                                                                                                                                     |
-| `flow_runs`      | One person in one flow. The unique index `flow_runs_one_active` on `(flow_id, user_id)`, for active `once_at_a_time` runs, lets only one of two events at the same moment start a run |
-| `flow_run_steps` | The steps a run passed: when, and with what result                                                                                                                                    |
+| Table            | Holds                                                                                                                                                       |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `flows`          | Name, status (`draft`, `on`, `finishing`, `off`), the draft and its revision, the live version, the rule it was converted from, `tested_at`                 |
+| `flow_versions`  | A copy per publish, never changed                                                                                                                           |
+| `flow_runs`      | One person in one flow: the version, the wait they are in, `due_at`, the lease, and `active`, `finished` (came to the end) or `ended` with an `exit_reason` |
+| `flow_run_steps` | The steps a run passed: when, and `done`, or `yes` or `no` for a condition. How a message ended is in `deliveries`                                          |
 
-`deliveries.flow_run_id` and `deliveries.flow_step_id` will mark a flow's message; its `rule_id` will hold the flow's id. Only `flows` is written today.
+## When something is wrong
+
+- **An event started no flow.** Its `outcomes` say why (docs/EVENTS.md). Nothing recorded for the flow: it was not on, or flows were switched off, when the event arrived.
+- **People do not go on.** `/health` `oldest_overdue_run_seconds` should stay under a minute or two. Worker logs: `queue_flow_failed` for a run or event that failed, `cron_flows_failed` for the cron. A message that failed 5 times is in `catalyst-dlq`; the cron sends a run's message again.
+- **A flow stays `finishing`.** Someone is still inside (`people_inside`), or a message is still being retried.

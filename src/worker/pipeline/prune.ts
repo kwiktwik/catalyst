@@ -103,12 +103,15 @@ const emptyDeletedProducts = `SELECT p.rowid FROM products p
     )
     .join(' ')}`
 
-/** `?2` is the cutoff. An event stays while an unfinished delivery still needs it. */
+/** `?2` is the cutoff. An event stays while an unfinished delivery or a person inside a flow still needs it. */
 const oldEvents = `SELECT e.rowid FROM products p CROSS JOIN events e ON e.product_id = p.id
   WHERE e.received_at < ?2 AND NOT EXISTS (
     SELECT 1 FROM deliveries d
     WHERE d.product_id = e.product_id AND d.event_id = e.event_id
       AND d.status IN ('scheduled', 'queued', 'sending')
+  ) AND NOT EXISTS (
+    SELECT 1 FROM flow_runs r
+    WHERE r.product_id = e.product_id AND r.event_id = e.event_id AND r.status = 'active'
   )`
 
 /**
@@ -123,6 +126,24 @@ const oldChanges = 'SELECT rowid FROM changes WHERE created_at < ?2'
 
 /** `?2` is the cutoff. Kept as long as the log. */
 const oldApprovals = 'SELECT rowid FROM approvals WHERE created_at < ?2'
+
+/** `?2` is the cutoff. Runs that are over, kept as long as their messages. */
+const oldRuns = `SELECT r.rowid FROM flow_runs r INDEXED BY flow_runs_over_updated
+  WHERE r.status IN ('finished', 'ended') AND r.updated_at < ?2`
+
+/** Runs whose trigger event is gone: nothing can go on or be explained without it. */
+const runsWithoutEvent = `SELECT r.rowid FROM flow_runs r
+  WHERE NOT EXISTS (
+    SELECT 1 FROM events e WHERE e.product_id = r.product_id AND e.event_id = r.event_id
+  )`
+
+/** The steps of the runs one of those two finds. They go first, and a run only once it has none. */
+const stepsOf = (runs: string) =>
+  `SELECT s.rowid FROM flow_runs run CROSS JOIN flow_run_steps s ON s.run_id = run.id
+   WHERE run.rowid IN (${runs})`
+
+const withoutSteps = (runs: string) =>
+  `${runs} AND NOT EXISTS (SELECT 1 FROM flow_run_steps s WHERE s.run_id = r.id)`
 
 /** `?2` is now. */
 const expiredSessions = 'SELECT rowid FROM sessions WHERE expires_at <= ?2'
@@ -166,6 +187,10 @@ export async function prune(
   await remove('changes', oldChanges, now - deliveryDays * dayMs)
   await remove('approvals', oldApprovals, now - deliveryDays * dayMs)
   await remove('events', oldEvents, now - eventDays * dayMs)
+  await remove('flow_run_steps', stepsOf(oldRuns), now - deliveryDays * dayMs)
+  await remove('flow_runs', withoutSteps(oldRuns), now - deliveryDays * dayMs)
+  await remove('flow_run_steps', stepsOf(runsWithoutEvent))
+  await remove('flow_runs', withoutSteps(runsWithoutEvent))
   await remove('sessions', expiredSessions, now)
 
   await writeMeta(env, pruneMeta.lastCounts, now, JSON.stringify(removed))

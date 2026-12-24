@@ -146,6 +146,36 @@ export const reasons = {
         "Look the message up in the provider's own log. If it is not there, reach this person another way.",
       ),
   },
+  exit_event_happened: {
+    sentence: (event) =>
+      `The person did an exit event of the flow${event ? ` (${event})` : ''} after entering it, so nothing was sent.`,
+    fix: () =>
+      at(
+        'person',
+        'Open person',
+        'Nothing is wrong. To send anyway, take the exit event out of the flow.',
+      ),
+  },
+  flow_off: {
+    sentence: () =>
+      'The flow was stopped or deleted before the message went out.',
+    fix: () =>
+      at(
+        'person',
+        'Open person',
+        'Turn the flow on if it should send again. It then starts for new events, not for people who were stopped.',
+      ),
+  },
+  held_too_long: {
+    sentence: () =>
+      'Flows were paused, and this message was more than 24 hours late when they went on, so it was not sent.',
+    fix: () =>
+      at(
+        'person',
+        'Open person',
+        'If the message still matters, reach this person another way.',
+      ),
+  },
 } satisfies Record<string, Explained>
 
 export type ReasonCode = keyof typeof reasons
@@ -416,13 +446,15 @@ export function eventConditionSentence(condition: {
 export const sampleSentence =
   'Nothing. This is a sample event sent from Home, and a sample starts no rule.'
 
-/** One result of an event as a sentence. `rule` is the rule's name. */
+/** One result of an event as a sentence. `rule` is the name of the rule or flow. */
 export function outcomeSentence(outcome: Outcome, rule: string): string {
   switch (outcome.result) {
     case 'matched':
       return `${rule}: matched.`
     case 'condition_failed':
-      return `${rule}: not sent. ${conditionSentence(outcome)}`
+      return `${rule}: ${'flow_id' in outcome ? 'not started' : 'not sent'}. ${conditionSentence(outcome)}`
+    case 'already_in_flow':
+      return `${rule}: not started. The person was already in this flow.`
     case 'too_old':
       return `Nothing was sent. ${tooOldSentence}`
     case 'more':

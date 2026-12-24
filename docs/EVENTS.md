@@ -74,10 +74,14 @@ The consumer also writes `events.outcomes`, a JSON list with one entry per enabl
 | ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
 | `{ "result": "matched", "rule_id" }`                                           | The rule made a message.                                                                                                    |
 | `{ "result": "condition_failed", "rule_id", "path", "op", "found", "needed" }` | The first condition that did not hold. `found` and `needed` are JSON text (`200`, `"200"`); no `found`: there was no value. |
+| `{ "result": "matched", "flow_id" }`                                           | The flow started.                                                                                                           |
+| `{ "result": "condition_failed", "flow_id", … }`                               | The same for a flow's trigger: it did not start.                                                                            |
+| `{ "result": "already_in_flow", "flow_id" }`                                   | The flow takes a person once at a time, and this one was inside.                                                            |
 | `{ "result": "too_old" }`                                                      | The whole event: it happened more than 24 hours before it arrived.                                                          |
 | `{ "result": "more", "count" }`                                                | This many more did not fit.                                                                                                 |
 
-- **An empty list** means no rule listened. **`NULL`** means not recorded: the event is older than this column, or is being processed now.
+- Flows (docs/FLOWS.md) add theirs after the rules, in the batch that starts them, and only for the first copy of an event.
+- **An empty list** means nothing listened. **`NULL`** means not recorded: the event is older than this column, or is being processed now.
 - **At most 4 KB.** `matched` comes first and a value is cut at 100 characters.
 - **The same `event_id` again** may add a rule or turn a result to `matched`, never the reverse. A rule that already made a message for the event stays `matched`, also when it no longer listens. The column is written only if nobody changed it since it was read, else it is merged again, so two runs at once keep both results.
 
@@ -87,7 +91,7 @@ The words for each entry are in `src/worker/explain.ts`.
 
 All need the session and a product of the session's account (`404` otherwise).
 
-- `GET /api/products/:id/events`: newest first by `received_at` (then `event_id`), 50 a page. Filters `name`, `user_id` and `event_id` (exact). `next_before` is the cursor for the next page (`?before=…`), `null` on the last page. Each event has `outcomes` (above, or `null`); an entry with a `rule_id` also has `rule_name` and `delivery` (`{ id, status }`, or `null`). `sample` is `true` for one sent from Home.
+- `GET /api/products/:id/events`: newest first by `received_at` (then `event_id`), 50 a page. Filters `name`, `user_id` and `event_id` (exact). `next_before` is the cursor for the next page (`?before=…`), `null` on the last page. Each event has `outcomes` (above, or `null`); an entry with a `rule_id` also has `rule_name` and `delivery` (`{ id, status }`, or `null`), one with a `flow_id` also `flow_name`. `sample` is `true` for one sent from Home.
 - `GET /api/products/:id/event-names`: each name once with `first_seen_at`, `last_seen_at` and `sample` (only a sample event had this name so far), by name.
 - `GET /api/products/:id/users/:userId`: `profile` (`traits`, `created_at`, `updated_at`, or `null` for an unknown user), that user's latest 50 `events`, `mediums` (those with a per-user address) and `unsubscribed` (`medium`, `source`, `created_at`). An unknown user answers `200` with `profile: null` and no events.
 - `GET /api/products/:id/users`: last updated first by `updated_at`, 50 a page, with `before` as above. `search` keeps the users whose id starts with it (exact case), and those with exactly that address in a trait a channel kind sends to, however it is written. `address_traits` names those traits. An event without traits does not change `updated_at`.

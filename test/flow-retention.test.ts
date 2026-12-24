@@ -4,7 +4,13 @@ import { prune } from '../src/worker/pipeline/prune'
 import { call } from './api'
 import { prune as pruneBefore } from './fixtures/prune-before-flows'
 import { createFlowOk, type Owner, seedRun } from './flows'
-import { insertRow, productCounts, productRows } from './retention'
+import {
+  idsLeft,
+  insertRow,
+  productCounts,
+  productRows,
+  seedEvent,
+} from './retention'
 import { newWebhookSetup } from './rules'
 
 /** KWIK-2174 8.4 (G2, G6): the flow tables in the nightly prune, before and after a rollback, and in delete-a-user. */
@@ -123,4 +129,77 @@ it('8.1: one person has one active run in a flow that takes them once at a time'
   await second('finished', { status: 'finished' })
   await second('repeat_1', { entry: 'every_time' })
   await second('repeat_2', { entry: 'every_time' })
+})
+
+it('9.10: the prune keeps the trigger event of an active run, and removes runs that are long over or have no event', async () => {
+  const setup = await newWebhookSetup()
+  const { productId } = setup
+  const day = 24 * 60 * 60 * 1000
+  const now = Date.now()
+  const run = async (
+    id: string,
+    status: string,
+    updatedAt: number,
+    eventAt: number | null,
+  ) => {
+    const eventId = `evt_${id}`
+    if (eventAt !== null) await seedEvent(productId, eventId, eventAt)
+    await insertRow('flow_runs', {
+      id: `${productId}_${id}`,
+      product_id: productId,
+      flow_id: `flow_${productId}`,
+      version_id: 'v1',
+      event_id: eventId,
+      user_id: 'u_1',
+      entry: 'every_time',
+      status,
+      due_at: status === 'active' ? updatedAt : null,
+      created_at: updatedAt,
+      updated_at: updatedAt,
+    })
+    for (const step of ['s1', 's2']) {
+      await insertRow('flow_run_steps', {
+        run_id: `${productId}_${id}`,
+        step_id: step,
+        product_id: productId,
+        user_id: 'u_1',
+        result: 'done',
+        created_at: updatedAt,
+      })
+    }
+  }
+  // Held since long ago, while flows were off.
+  await run('held', 'active', now - 200 * day, now - 200 * day)
+  await run('recent', 'finished', now - 20 * day, now - 21 * day)
+  await run('old', 'ended', now - 45 * day, now - 1)
+  await run('orphan', 'active', now - day, null)
+  const left = async () => {
+    const rows = await productRows(productId)
+    return {
+      runs: rows.flow_runs?.map((row) => String(row.id).split('_').at(-1)),
+      steps: rows.flow_run_steps?.length,
+    }
+  }
+
+  // At 2 rows a batch and 3 a table, a run never goes before its steps.
+  const vars = { ...env, DELIVERY_RETENTION_DAYS: '40' }
+  await prune(vars, now, { batchRows: 2, rowsPerTable: 3 })
+  expect(await left()).toEqual({ runs: ['held', 'recent', 'orphan'], steps: 5 })
+  await prune(vars, now)
+  expect(await left()).toEqual({ runs: ['held', 'recent'], steps: 4 })
+  expect(await idsLeft('events', productId)).toEqual([
+    'evt_held',
+    'evt_old',
+    'evt_recent',
+  ])
+
+  // Over at last, its event and then the run may go.
+  await env.DB.prepare(
+    "UPDATE flow_runs SET status = 'finished', due_at = NULL, updated_at = ?2 WHERE id = ?1",
+  )
+    .bind(`${productId}_held`, now)
+    .run()
+  await prune(vars, now)
+  expect(await idsLeft('events', productId)).toEqual(['evt_old', 'evt_recent'])
+  expect(await left()).toEqual({ runs: ['recent'], steps: 2 })
 })

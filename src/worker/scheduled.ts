@@ -23,7 +23,7 @@ export async function handleScheduled(
   await env.SENDS.send(ping)
 
   const result = await tick(env, now)
-  if (result.requeued + result.retried + result.ended + result.published > 0) {
+  if (Object.values(result).some((count) => count > 0)) {
     console.log(JSON.stringify({ event: 'cron_tick', ...result }))
   }
 }

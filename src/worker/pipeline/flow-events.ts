@@ -1,0 +1,204 @@
+import { z } from 'zod'
+import { sha256Hex } from '../crypto'
+import type { FlowEntry } from '../db/schema'
+import type { Bindings } from '../env'
+import type { Flow } from '../flows/definition'
+import { limits } from '../limits'
+import { publishRuns } from './flow-runs'
+import { type MatchInput, tooOld } from './match'
+import {
+  type FlowOutcome,
+  flowOutcome,
+  mergeOutcomes,
+  readOutcomes,
+} from './outcomes'
+
+/**
+ * What one stored event does to flows (docs/FLOWS.md, "Running"): it takes
+ * people out of the flows it is an exit event of, then starts the live flows
+ * it is the trigger of. That is decided once per event, in one batch.
+ */
+
+/** The flow part of an event alone, when it failed after the event's rules were done. */
+export const flowEventMessage = z.object({
+  type: z.literal('flow_event'),
+  product_id: z.string().min(1),
+  event_id: z.string().min(1),
+})
+
+export type FlowEventMessage = z.infer<typeof flowEventMessage>
+
+type EventRow = {
+  user_id: string
+  name: string
+  occurred_at: number
+  received_at: number
+  properties: string
+  outcomes: string | null
+  flows_decided_at: number | null
+  traits: string | null
+}
+
+type LiveFlow = {
+  id: string
+  version_id: string
+  trigger: string
+  entry: FlowEntry
+}
+
+/** `run_` + the first 32 hex of SHA-256(`flow_id:event_id`): one flow and one event make one run. */
+async function runId(flowId: string, eventId: string): Promise<string> {
+  return `run_${(await sha256Hex(`${flowId}:${eventId}`)).slice(0, 32)}`
+}
+
+/**
+ * Nobody has decided this event, and its outcomes are as they were read. `?1`
+ * is the product, `?2` the event and `?3` the outcomes. Every statement of the
+ * batch asks for it, so the batch applies whole or not at all.
+ */
+const undecided = `e.product_id = ?1 AND e.event_id = ?2 AND e.flows_decided_at IS NULL AND e.outcomes IS ?3`
+
+/**
+ * Two D1 calls. Throws when another run of the same event wrote in between;
+ * the caller tries again with a message of its own.
+ */
+export async function decideFlows(
+  env: Bindings,
+  { product_id: productId, event_id: eventId }: Omit<FlowEventMessage, 'type'>,
+  now: number,
+): Promise<void> {
+  const ofEvent = (sql: string) => env.DB.prepare(sql).bind(productId, eventId)
+  const [events, flows, started] = await env.DB.batch([
+    ofEvent(
+      `SELECT e.user_id, e.name, e.occurred_at, e.received_at, e.properties, e.outcomes, e.flows_decided_at, u.traits
+       FROM events e
+       JOIN products p ON p.id = e.product_id AND p.deleted_at IS NULL
+       LEFT JOIN profiles u ON u.product_id = e.product_id AND u.user_id = e.user_id
+       WHERE e.product_id = ?1 AND e.event_id = ?2`,
+    ),
+    ofEvent(
+      `SELECT f.id, v.id AS version_id, json_extract(v.definition, '$.trigger') AS trigger,
+         json_extract(v.definition, '$.entry') AS entry
+       FROM events e
+       JOIN flows f ON f.product_id = e.product_id AND f.status = 'on' AND f.deleted_at IS NULL
+       JOIN flow_versions v ON v.id = f.live_version_id
+       WHERE e.product_id = ?1 AND e.event_id = ?2 AND e.flows_decided_at IS NULL
+         AND json_extract(v.definition, '$.trigger.event') = e.name
+       ORDER BY f.created_at, f.id`,
+    ),
+    // Started by an earlier copy of this event, which may have died before it published them.
+    ofEvent(
+      `SELECT id FROM flow_runs
+       WHERE product_id = ?1 AND event_id = ?2 AND status = 'active' AND step_id IS NULL`,
+    ),
+  ])
+  const event = events?.results[0] as EventRow | undefined
+  // Its user or its product was deleted a moment ago.
+  if (!event) return
+  if (event.flows_decided_at !== null) {
+    const rows = (started?.results ?? []) as { id: string }[]
+    await publishRuns(
+      env,
+      rows.map((row) => row.id),
+    )
+    return
+  }
+
+  const input: MatchInput = {
+    properties: JSON.parse(event.properties) as MatchInput['properties'],
+    traits: JSON.parse(event.traits ?? '{}') as MatchInput['traits'],
+  }
+  // An old event (an import of history) starts nothing. It still ends runs, as it stops a rule's "unless".
+  const listening = tooOld(event.occurred_at, event.received_at)
+    ? []
+    : ((flows?.results ?? []) as LiveFlow[])
+  const outcomes: FlowOutcome[] = listening.map((flow) => {
+    const trigger = JSON.parse(flow.trigger) as Flow['trigger']
+    return flowOutcome(flow.id, trigger.conditions, input)
+  })
+  const starting = await Promise.all(
+    listening
+      .filter((_, index) => outcomes[index]?.result === 'matched')
+      .map(async (flow) => ({ ...flow, runId: await runId(flow.id, eventId) })),
+  )
+
+  const write = (sql: string, ...values: unknown[]) =>
+    env.DB.prepare(sql).bind(productId, eventId, event.outcomes, ...values)
+  const results = await env.DB.batch([
+    // Exits come before starts. Each run leaves on the exit events of the version it is on.
+    write(
+      `UPDATE flow_runs SET status = 'ended', exit_reason = 'exit_event_happened', step_id = NULL,
+         due_at = NULL, lease_until = NULL, updated_at = ?7
+       WHERE product_id = ?1 AND user_id = ?4 AND status = 'active'
+         AND EXISTS (SELECT 1 FROM events e WHERE ${undecided})
+         AND EXISTS (
+           SELECT 1 FROM flow_versions v, json_each(v.definition, '$.exit_events') x
+           WHERE v.id = flow_runs.version_id AND x.value = ?5
+         )
+         AND (
+           SELECT t.occurred_at FROM events t
+           WHERE t.product_id = flow_runs.product_id AND t.event_id = flow_runs.event_id
+         ) < ?6`,
+      event.user_id,
+      event.name,
+      event.occurred_at,
+      now,
+    ),
+    // The index `flow_runs_one_active` turns away a person who is inside. It
+    // does not see a run from when the flow took them every time.
+    ...starting.map((flow) =>
+      write(
+        `INSERT INTO flow_runs (id, product_id, flow_id, version_id, event_id, user_id, entry,
+           due_at, lease_until, status, created_at, updated_at)
+         SELECT ?4, e.product_id, f.id, ?6, e.event_id, e.user_id, ?7, ?8, ?9, 'active', ?8, ?8
+         FROM events e JOIN flows f ON f.id = ?5 AND f.status = 'on' AND f.deleted_at IS NULL
+         WHERE ${undecided} AND NOT (?7 = 'once_at_a_time' AND EXISTS (
+           SELECT 1 FROM flow_runs r
+           WHERE r.product_id = e.product_id AND r.user_id = e.user_id AND r.flow_id = f.id
+             AND r.status = 'active' AND r.entry = 'every_time'
+         ))
+         ON CONFLICT DO NOTHING`,
+        flow.runId,
+        flow.id,
+        flow.version_id,
+        flow.entry,
+        now,
+        now + limits.leaseQueuedMs,
+      ),
+    ),
+    // Last: it closes the event. A flow that matched and has no run here found
+    // the person inside, or was turned off a moment ago; then it did nothing.
+    write(
+      `UPDATE events AS e SET flows_decided_at = ?4, outcomes = CASE WHEN ?5 IS NULL THEN e.outcomes ELSE (
+         SELECT json_group_array(json(CASE
+           WHEN o.value->>'flow_id' IS NOT NULL AND o.value->>'result' = 'matched' AND NOT EXISTS (
+             SELECT 1 FROM flow_runs r
+             WHERE r.product_id = ?1 AND r.event_id = ?2 AND r.flow_id = o.value->>'flow_id'
+           ) THEN json_set(o.value, '$.result', 'already_in_flow')
+           ELSE o.value END))
+         FROM json_each(?5) o
+         WHERE o.value->>'flow_id' IS NULL OR o.value->>'result' <> 'matched' OR EXISTS (
+           SELECT 1 FROM flow_runs r
+           WHERE r.product_id = ?1 AND r.user_id = e.user_id AND r.flow_id = o.value->>'flow_id'
+             AND (r.event_id = ?2 OR r.status = 'active')
+         )
+       ) END
+       WHERE ${undecided}`,
+      now,
+      outcomes.length === 0
+        ? null
+        : JSON.stringify(
+            mergeOutcomes(readOutcomes(event.outcomes), [], outcomes),
+          ),
+    ),
+  ])
+  if (results.at(-1)?.meta.changes === 0) {
+    throw new Error('Another run of this event wrote at the same time.')
+  }
+  await publishRuns(
+    env,
+    starting
+      .filter((_, index) => results[index + 1]?.meta.changes === 1)
+      .map((flow) => flow.runId),
+  )
+}

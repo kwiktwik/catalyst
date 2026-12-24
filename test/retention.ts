@@ -69,12 +69,13 @@ export function seedEvent(
   eventId: string,
   receivedAt: number,
   occurredAt = receivedAt,
+  userId = 'u_1',
 ): Promise<void> {
   return insertRow('events', {
     product_id: productId,
     event_id: eventId,
     name: 'signed_up',
-    user_id: 'u_1',
+    user_id: userId,
     occurred_at: occurredAt,
     received_at: receivedAt,
     properties: '{}',

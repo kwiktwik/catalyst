@@ -89,6 +89,8 @@ it('8.2: every flow route answers 404 with the var empty, and then stores nothin
       ['PATCH', `${base}/${flow.id}`, { name: 'Other' }],
       ['GET', `${base}/${flow.id}/check`],
       ['POST', `${base}/${flow.id}/test`, { event_id: 'e1' }],
+      ['POST', `${base}/${flow.id}/publish`, {}],
+      ['POST', `${base}/${flow.id}/turn-off`, {}],
       ['DELETE', `${base}/${flow.id}`],
     ] as const) {
       const response = await call(method, path, {

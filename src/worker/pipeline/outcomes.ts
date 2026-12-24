@@ -10,23 +10,36 @@ import {
 
 /**
  * What an event did, kept in `events.outcomes` (docs/EVENTS.md): one entry per
- * enabled rule on its name. `null` in the column means "not recorded", an
- * empty list means that no rule listened.
+ * enabled rule and per live flow on its name. `null` in the column means "not
+ * recorded", an empty list means that nothing listened.
  */
 
-const outcome = z.discriminatedUnion('result', [
+const failedCondition = {
+  /** The first condition that did not hold. Absent when the rule's conditions cannot be read. */
+  path: z.string().optional(),
+  op: z.enum(conditionOps).optional(),
+  /** The value found, as JSON text, shortened. Absent when there was none. */
+  found: z.string().optional(),
+  /** The value needed, as JSON text, shortened. Absent for `exists` and `not_exists`. */
+  needed: z.string().optional(),
+}
+
+const outcome = z.union([
   z.object({ result: z.literal('matched'), rule_id: z.string() }),
   z.object({
     result: z.literal('condition_failed'),
     rule_id: z.string(),
-    /** The first condition that did not hold. Absent when the rule's conditions cannot be read. */
-    path: z.string().optional(),
-    op: z.enum(conditionOps).optional(),
-    /** The value found, as JSON text, shortened. Absent when there was none. */
-    found: z.string().optional(),
-    /** The value needed, as JSON text, shortened. Absent for `exists` and `not_exists`. */
-    needed: z.string().optional(),
+    ...failedCondition,
   }),
+  /** It started the flow. */
+  z.object({ result: z.literal('matched'), flow_id: z.string() }),
+  z.object({
+    result: z.literal('condition_failed'),
+    flow_id: z.string(),
+    ...failedCondition,
+  }),
+  /** The flow takes a person once at a time, and this one was inside. */
+  z.object({ result: z.literal('already_in_flow'), flow_id: z.string() }),
   /** The whole event: it happened too long before it arrived to start any rule. */
   z.object({ result: z.literal('too_old') }),
   /** What did not fit. */
@@ -36,6 +49,12 @@ const outcome = z.discriminatedUnion('result', [
 export type Outcome = z.infer<typeof outcome>
 
 type RuleOutcome = Extract<Outcome, { rule_id: string }>
+export type FlowOutcome = Extract<Outcome, { flow_id: string }>
+type ListenerOutcome = RuleOutcome | FlowOutcome
+
+function listenerId(item: ListenerOutcome): string {
+  return 'rule_id' in item ? item.rule_id : item.flow_id
+}
 
 const storedOutcomes = z.array(outcome)
 
@@ -64,23 +83,22 @@ function valueText(value: unknown): string {
     : shortened(JSON.stringify(value), max)
 }
 
-/** The result of one rule. `conditions` is `null` when the stored ones cannot be read; such a rule matches nothing. */
-export function ruleOutcome(
-  ruleId: string,
+function outcomeOf<Listener extends { rule_id: string } | { flow_id: string }>(
+  listener: Listener,
   conditions: Condition[] | null,
   input: MatchInput,
-): RuleOutcome {
+) {
   if (conditions === null) {
-    return { result: 'condition_failed', rule_id: ruleId }
+    return { result: 'condition_failed' as const, ...listener }
   }
   const failed = conditions.find(
     (condition) => !conditionHolds(condition, input),
   )
-  if (!failed) return { result: 'matched', rule_id: ruleId }
+  if (!failed) return { result: 'matched' as const, ...listener }
   const found = valueAt(input, failed.path)
   return {
-    result: 'condition_failed',
-    rule_id: ruleId,
+    result: 'condition_failed' as const,
+    ...listener,
     path: shortened(failed.path, limits.outcomeValueChars),
     op: failed.op,
     ...(found === undefined ? {} : { found: valueText(found) }),
@@ -88,10 +106,29 @@ export function ruleOutcome(
   }
 }
 
+/** The result of one rule. `conditions` is `null` when the stored ones cannot be read; such a rule matches nothing. */
+export function ruleOutcome(
+  ruleId: string,
+  conditions: Condition[] | null,
+  input: MatchInput,
+): RuleOutcome {
+  return outcomeOf({ rule_id: ruleId }, conditions, input)
+}
+
+/** The result of one flow's trigger. Whether the person is already inside shows only when the run is stored. */
+export function flowOutcome(
+  flowId: string,
+  conditions: Condition[],
+  input: MatchInput,
+): FlowOutcome {
+  return outcomeOf({ flow_id: flowId }, conditions, input)
+}
+
 /**
  * The outcomes after this run of the consumer. A run may be a redelivery or a
- * replay of the same `event_id`, so it only adds a rule or turns a result to
- * `matched`, never the reverse.
+ * replay of the same `event_id`, so it only adds a listener or turns a result
+ * to `matched`, never the reverse. `now` holds rules or flows; the entries of
+ * the other kind stay.
  *
  * `delivered` names the rules that already made a message for this event. They
  * matched, also when nothing was recorded then or they no longer listen.
@@ -99,33 +136,39 @@ export function ruleOutcome(
 export function mergeOutcomes(
   stored: Outcome[] | null,
   delivered: string[],
-  now: RuleOutcome[] | 'too_old',
+  now: ListenerOutcome[] | 'too_old',
 ): Outcome[] {
-  const rules = new Map<string, RuleOutcome>()
+  const listeners = new Map<string, ListenerOutcome>()
   let unlisted = 0
   for (const item of stored ?? []) {
-    if ('rule_id' in item) rules.set(item.rule_id, item)
+    if ('rule_id' in item || 'flow_id' in item) {
+      listeners.set(listenerId(item), item)
+    }
     if (item.result === 'more') unlisted = item.count
   }
-  const listed = rules.size
+  const rulesListed = () =>
+    [...listeners.values()].filter((item) => 'rule_id' in item).length
+  const listed = rulesListed()
   for (const ruleId of delivered) {
-    rules.set(ruleId, { result: 'matched', rule_id: ruleId })
+    listeners.set(ruleId, { result: 'matched', rule_id: ruleId })
   }
   for (const item of now === 'too_old' ? [] : now) {
-    if (item.result === 'matched' || !rules.has(item.rule_id)) {
-      rules.set(item.rule_id, item)
+    const id = listenerId(item)
+    if (item.result === 'matched' || !listeners.has(id)) {
+      listeners.set(id, item)
     }
   }
-  if (rules.size === 0) {
+  if (listeners.size === 0) {
     const tooOld = stored
       ? stored.some((item) => item.result === 'too_old')
       : now === 'too_old'
     return tooOld ? [{ result: 'too_old' }] : []
   }
   // A rule that was cut off last time and is known again is no longer unlisted.
+  // A flow never was: its result is written once.
   return capped(
-    [...rules.values()],
-    Math.max(0, unlisted - (rules.size - listed)),
+    [...listeners.values()],
+    Math.max(0, unlisted - (rulesListed() - listed)),
   )
 }
 
@@ -134,10 +177,10 @@ function bytes(value: unknown): number {
 }
 
 /** `matched` first, then as many as fit `limits.outcomesBytes`, then how many more there are. */
-function capped(rules: RuleOutcome[], unlisted: number): Outcome[] {
+function capped(items: ListenerOutcome[], unlisted: number): Outcome[] {
   const ordered = [
-    ...rules.filter((item) => item.result === 'matched'),
-    ...rules.filter((item) => item.result !== 'matched'),
+    ...items.filter((item) => item.result === 'matched'),
+    ...items.filter((item) => item.result !== 'matched'),
   ]
   const more = (count: number): Outcome[] =>
     count > 0 ? [{ result: 'more', count }] : []
@@ -147,6 +190,10 @@ function capped(rules: RuleOutcome[], unlisted: number): Outcome[] {
   let used = 0
   for (const item of ordered) {
     used += bytes(item) + 1
+    // It may be stored as `already_in_flow` (`flow-events.ts`), which is longer.
+    if ('flow_id' in item && item.result === 'matched') {
+      used += 'already_in_flow'.length - 'matched'.length
+    }
     if (used > room) break
     kept.push(item)
   }

@@ -19,9 +19,10 @@ The cron `0 3 * * *` (03:00 UTC) removes, in this order:
 
 1. every row of deleted products, then the product itself once no table holds a row of it;
 2. deliveries in `sent`, `skipped` or `failed` whose `updated_at` is older than `DELIVERY_RETENTION_DAYS`;
-3. events whose `received_at` is older than `EVENT_RETENTION_DAYS`, except one that a delivery in `scheduled`, `queued` or `sending` still points to;
-4. the log of changes (docs/CHANGES.md) and approvals (docs/MCP.md), rows older than `DELIVERY_RETENTION_DAYS`;
-5. expired sessions.
+3. events whose `received_at` is older than `EVENT_RETENTION_DAYS`, except one that a delivery in `scheduled`, `queued` or `sending` still points to, or that a person inside a flow entered with;
+4. runs of flows that finished or ended longer ago than `DELIVERY_RETENTION_DAYS`, and runs whose trigger event is gone, each after its steps;
+5. the log of changes (docs/CHANGES.md) and approvals (docs/MCP.md), rows older than `DELIVERY_RETENTION_DAYS`;
+6. expired sessions.
 
 It deletes 1000 rows at a time and at most 100,000 rows per table a run. What is left goes the next night. Profiles, event names and unsubscribes of a live product are never pruned.
 
@@ -29,7 +30,7 @@ At the end it writes `prune_last_run_at` and `prune_last_counts` (JSON, rows per
 
 A new table with a `product_id` must be added to `productTables` in `prune.ts`, or a deleted product keeps its rows there and is never removed. It has no foreign key to `products`, so add it to `looseTables` too: after a rollback, an older Worker removes a product without knowing the table, and the next prune then removes the rows left behind.
 
-The four flow tables (docs/FLOWS.md) are in both lists. Nothing removes a live product's runs by age yet: no run is made while flows cannot be published.
+The four flow tables (docs/FLOWS.md) are in both lists. The versions of a live product's flows are kept.
 
 The vars are read by `retention` in `limits.ts`: missing or not a number means 90 (events) and 180 (deliveries), and anything under 31 means 31, so an event always outlives the longest wait (30 days). How to change them: docs/DEPLOY.md.
 

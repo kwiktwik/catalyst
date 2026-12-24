@@ -7,17 +7,21 @@ import {
   createFlow,
   deleteFlow,
   flowEditBody,
+  flowPublishBody,
   flowTestBody,
+  flowTurnOffBody,
   listFlows,
   newFlowBody,
+  publishFlow,
   readFlow,
   testFlow,
+  turnOffFlow,
   updateFlow,
 } from '../services/flows'
 import { actorOf, ownProduct } from './own-product'
 import { filters } from './query'
 
-/** `/api/products/:id/flows…`, while the preview feature `flows` is on. No route publishes yet. */
+/** `/api/products/:id/flows…`, while the preview feature `flows` is on. */
 export const flowRoutes = new Hono<AppEnv>()
   // Not `*`: these paths are shared with every other route of a product.
   .use('/flows', onlyPreview('flows'))
@@ -67,6 +71,38 @@ export const flowRoutes = new Hono<AppEnv>()
         c.req.valid('json').event_id,
       ),
     ),
+  )
+  /** The draft goes live, and the flow is on. */
+  .post(
+    '/flows/:flowId/publish',
+    ownProduct,
+    jsonBody(flowPublishBody),
+    async (c) =>
+      c.json(
+        await publishFlow(
+          c.env,
+          c.var.productId,
+          actorOf(c),
+          c.req.param('flowId'),
+          c.req.valid('json'),
+        ),
+      ),
+  )
+  /** `{ people: 'stop' | 'finish' }`; without it, everyone inside stops. */
+  .post(
+    '/flows/:flowId/turn-off',
+    ownProduct,
+    jsonBody(flowTurnOffBody),
+    async (c) =>
+      c.json({
+        flow: await turnOffFlow(
+          c.env,
+          c.var.productId,
+          actorOf(c),
+          c.req.param('flowId'),
+          c.req.valid('json'),
+        ),
+      }),
   )
   .delete('/flows/:flowId', ownProduct, filters(revisionQuery), async (c) => {
     const { revision } = c.req.valid('query')

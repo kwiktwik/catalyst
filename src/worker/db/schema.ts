@@ -150,6 +150,12 @@ export const events = sqliteTable(
     outcomes: text('outcomes'),
     /** Sent from Home to try things out, not by the customer's app. It starts no rule. */
     sample: integer('sample', { mode: 'boolean' }).notNull().default(false),
+    /**
+     * When flows were decided for this event (`pipeline/flow-events.ts`).
+     * `null`: not yet, and it still may start one. The default closes the
+     * events of a Worker that knows no flows: a replay of one starts nothing.
+     */
+    flowsDecidedAt: integer('flows_decided_at', { mode: 'number' }).default(0),
   },
   (table) => [
     primaryKey({ columns: [table.productId, table.eventId] }),
@@ -353,10 +359,11 @@ export const flowRuns = sqliteTable(
     userId: text('user_id').notNull(),
     /** Copied from the version, for the unique index below. */
     entry: text('entry', { enum: flowEntries }).notNull(),
-    /** Where the person is now. `null` before the first step and after the last. */
+    /** The wait the person is in. `null` before the first one and once the run is over. */
     stepId: text('step_id'),
-    /** When a waiting run goes on. */
+    /** When a waiting run goes on. The cron never moves it, so it also says how late a run is. */
     dueAt: integer('due_at', { mode: 'number' }),
+    /** Set while a `run` message is on its way; past it, the cron sends another. */
     leaseUntil: integer('lease_until', { mode: 'number' }),
     /** `finished` came to its end; `ended` was cut short, and `exit_reason` says why. */
     status: text('status', { enum: flowRunStatuses }).notNull(),
@@ -371,6 +378,18 @@ export const flowRuns = sqliteTable(
       .where(sql`status = 'active' AND entry = 'once_at_a_time'`),
     // Deleting one user (`user-data.ts`) and the nightly prune.
     index('flow_runs_product_user').on(table.productId, table.userId),
+    // The runs one event started (`flow-events.ts`), and the prune of events.
+    index('flow_runs_product_event').on(table.productId, table.eventId),
+    // The cron (`flow-runs.ts`).
+    index('flow_runs_due').on(table.dueAt).where(sql`status = 'active'`),
+    // The people inside one flow.
+    index('flow_runs_flow_active')
+      .on(table.flowId)
+      .where(sql`status = 'active'`),
+    // The nightly prune (`pipeline/prune.ts`).
+    index('flow_runs_over_updated')
+      .on(table.updatedAt)
+      .where(sql`status IN ('finished', 'ended')`),
   ],
 )
 
@@ -615,5 +634,9 @@ export const deliveries = sqliteTable(
     index('deliveries_finished_updated')
       .on(table.updatedAt)
       .where(sql`status IN ('sent', 'skipped', 'failed')`),
+    // The messages of one flow that are not over (`pipeline/flow-runs.ts`). A rule's message is never in it.
+    index('deliveries_flow_status')
+      .on(table.ruleId, table.status, table.flowRunId)
+      .where(sql`flow_run_id IS NOT NULL`),
   ],
 )

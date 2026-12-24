@@ -1,7 +1,9 @@
 import { listChannels } from '../channels'
 import type { Bindings } from '../env'
 import { limits } from '../limits'
+import { previewOn } from '../preview'
 import type { DeliveryMessage } from './deliveries'
+import { tickRuns } from './flow-runs'
 
 /**
  * The every-minute cron after its heartbeat (PRD section 6, "The cron"):
@@ -19,6 +21,8 @@ export type TickResult = {
   ended: number
   /** Rows claimed and published this tick. */
   published: number
+  /** People in flows whose next step was due (`flow-runs.ts`). */
+  runs: number
 }
 
 const outcomeUnknownDetail =
@@ -32,7 +36,8 @@ const cutOffDetail =
 
 /**
  * 1. Repair. A `queued` row whose lease ran out was never attempted: it goes
- * back to `scheduled`, due now. A `sending` row whose lease ran out may have
+ * back to `scheduled`, due now. A flow's message keeps its `due_at`, which says
+ * how long it has been held while flows were off. A `sending` row whose lease ran out may have
  * reached the provider: for a kind that is `idempotent` (the provider dedupes
  * on the delivery id) it goes back to `scheduled`, due now, unless it has used
  * every attempt; for any other kind it ends `failed: outcome_unknown`.
@@ -44,20 +49,21 @@ const cutOffDetail =
 export async function repairStuck(
   env: Bindings,
   now: number,
-): Promise<Omit<TickResult, 'published'>> {
+): Promise<Omit<TickResult, 'published' | 'runs'>> {
   const idempotentKinds = JSON.stringify(
     listChannels()
       .filter((adapter) => adapter.idempotent)
       .map((adapter) => adapter.kind),
   )
   const idempotent = `channel_id IN (SELECT id FROM channels WHERE kind IN (SELECT value FROM json_each(?3)))`
+  const due = 'due_at = CASE WHEN flow_run_id IS NULL THEN ?1 ELSE due_at END'
   const [requeued, retried, exhausted, unknown] = await env.DB.batch([
     env.DB.prepare(
-      `UPDATE deliveries SET status = 'scheduled', due_at = ?1, lease_until = NULL, updated_at = ?1
+      `UPDATE deliveries SET status = 'scheduled', ${due}, lease_until = NULL, updated_at = ?1
        WHERE status = 'queued' AND lease_until < ?1`,
     ).bind(now),
     env.DB.prepare(
-      `UPDATE deliveries SET status = 'scheduled', due_at = ?1, lease_until = NULL, last_error = ?4, updated_at = ?1
+      `UPDATE deliveries SET status = 'scheduled', ${due}, lease_until = NULL, last_error = ?4, updated_at = ?1
        WHERE status = 'sending' AND lease_until < ?1 AND attempts < ?2 AND ${idempotent}`,
     ).bind(now, limits.sendAttempts, idempotentKinds, cutOffDetail),
     env.DB.prepare(
@@ -86,8 +92,16 @@ export async function repairStuck(
  *
  * If a `sendBatch` fails the rows stay `queued`, and the repair above sends
  * them again once their lease runs out.
+ *
+ * The messages of rules and of flows are claimed apart, 1000 of each, so a
+ * pile of flow messages never makes a rule's message wait.
  */
-export async function claimDue(env: Bindings, now: number): Promise<number> {
+export async function claimDue(
+  env: Bindings,
+  now: number,
+  of: 'rules' | 'flows' = 'rules',
+): Promise<number> {
+  const kind = `flow_run_id IS ${of === 'rules' ? 'NULL' : 'NOT NULL'}`
   const page = limits.dueRowsPerPage
   let published = 0
   while (published < limits.dueRowsPerTick) {
@@ -96,7 +110,7 @@ export async function claimDue(env: Bindings, now: number): Promise<number> {
       `UPDATE deliveries SET status = 'queued', lease_until = ?2, updated_at = ?1
        WHERE status = 'scheduled' AND id IN (
          SELECT id FROM deliveries
-         WHERE status = 'scheduled' AND due_at <= ?1
+         WHERE status = 'scheduled' AND due_at <= ?1 AND ${kind}
          ORDER BY due_at, id
          LIMIT ?3
        )
@@ -121,19 +135,36 @@ export async function claimDue(env: Bindings, now: number): Promise<number> {
 /** The cron's work after the heartbeat. `now` is UTC milliseconds from the caller. */
 export async function tick(env: Bindings, now: number): Promise<TickResult> {
   const repaired = await repairStuck(env, now)
-  const published = await claimDue(env, now)
-  return { ...repaired, published }
+  const result = { ...repaired, published: await claimDue(env, now), runs: 0 }
+  if (!previewOn(env, 'flows')) return result
+  try {
+    result.published += await claimDue(env, now, 'flows')
+    result.runs = await tickRuns(env, now)
+  } catch (error) {
+    // The rules' part is done, and the next tick finds the same rows.
+    console.log(
+      JSON.stringify({
+        event: 'cron_flows_failed',
+        message: error instanceof Error ? error.message : 'unknown',
+      }),
+    )
+  }
+  return result
 }
 
-/** The age in seconds of the oldest `scheduled` row whose `due_at` has passed; `0` when there is none. */
+/**
+ * The age in seconds of the oldest `scheduled` row whose `due_at` has passed;
+ * `0` when there is none. A flow's message that is held is not late.
+ */
 export async function oldestOverdueSeconds(
   env: Bindings,
   now: number,
 ): Promise<number> {
   const row = await env.DB.prepare(
-    `SELECT min(due_at) AS due_at FROM deliveries WHERE status = 'scheduled' AND due_at <= ?1`,
+    `SELECT min(due_at) AS due_at FROM deliveries WHERE status = 'scheduled' AND due_at <= ?1
+       AND (flow_run_id IS NULL OR ?2)`,
   )
-    .bind(now)
+    .bind(now, previewOn(env, 'flows') ? 1 : 0)
     .first<{ due_at: number | null }>()
   if (row?.due_at == null) return 0
   return Math.max(0, Math.floor((now - row.due_at) / 1000))
