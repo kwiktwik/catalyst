@@ -51,6 +51,7 @@ On the screens an editor keeps the revision its form was filled in from:
 | `user_id`                  | The customer's user the write is about, else `null`.                                                                                                                                                              |
 | `details`                  | JSON: the `name`, the `fields` that were edited, the `medium`, and `asked_by`, the agent's name when a person approved its request (docs/MCP.md). Never a value, so no message text, setting or key can be in it. |
 
+- Publishing a flow is `turned_on`, or `edited` with the field `published version` when it was on already (docs/FLOWS.md).
 - The row is written in the same D1 batch as the write, right after it, and only when that write changed a row (`changes() > 0`). A refused write or a second revoke leaves none.
 - Not in the log: calls of the customer's own app on `/v1`, unsubscribe links and replies, sample events, Test, and test messages. They change no set-up, or no person or agent made them.
 - Deleting a user, on the screen or through `/v1`, keeps the rows about them and clears `user_id` and `details`. The delete itself is logged without saying who was deleted.

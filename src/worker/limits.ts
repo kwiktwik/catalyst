@@ -56,6 +56,8 @@ export const limits = {
   pathWaitSeconds: 30 * 24 * 60 * 60,
   /** `flows.draft` as JSON. */
   flowDraftBytes: 256 * 1024,
+  /** A flow's step or message this late, because flows were switched off or the cron stood still, is given up. */
+  flowLateMs: 24 * 60 * 60 * 1000,
   eventAgeThatMayStartRuleMs: 24 * 60 * 60 * 1000,
   sendTimeoutMs: 10_000,
   retryDelaysMs: [

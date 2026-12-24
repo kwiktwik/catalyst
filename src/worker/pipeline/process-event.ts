@@ -1,7 +1,9 @@
 import type { Bindings } from '../env'
 import { limits } from '../limits'
+import { previewOn } from '../preview'
 import { type DeliveryMessage, deliveryId } from './deliveries'
 import { type EventMessage, eventTimes } from './event-message'
+import { decideFlows, type FlowEventMessage } from './flow-events'
 import { storedConditions, tooOld } from './match'
 import { mergeOutcomes, readOutcomes, ruleOutcome } from './outcomes'
 import { upsertProfile } from './profiles'
@@ -18,14 +20,17 @@ export async function storeEvent(
   /** `true` only for the event Home sends (`api/status.ts`): it is stored and never matched. */
   sample = false,
 ): Promise<void> {
+  // Closed for flows when it can start none. Otherwise a replay, once flows
+  // are on, would start what this first copy did not.
+  const flowsDecidedAt = previewOn(env, 'flows') && !sample ? null : now
   const { occurredAt, receivedAt } = eventTimes(
     event.occurred_at,
     event.received_at,
   )
   await env.DB.batch([
     env.DB.prepare(
-      `INSERT INTO events (product_id, event_id, name, user_id, occurred_at, received_at, properties, sample)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+      `INSERT INTO events (product_id, event_id, name, user_id, occurred_at, received_at, properties, sample, flows_decided_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
        ON CONFLICT (product_id, event_id) DO NOTHING`,
     ).bind(
       event.product_id,
@@ -36,6 +41,7 @@ export async function storeEvent(
       receivedAt,
       JSON.stringify(event.properties),
       sample ? 1 : 0,
+      flowsDecidedAt,
     ),
     upsertProfile(env, event.product_id, event.user_id, event.traits, now),
     // Read from the stored row, not the message: a replay of the same
@@ -60,6 +66,10 @@ export async function storeEvent(
 /**
  * The events consumer for one `event` message. Throws on any error, so the
  * caller retries the message; after `max_retries` it goes to `catalyst-dlq`.
+ *
+ * Rules come first and are stored and published before flows are looked at. A
+ * flow error is caught, and the flow part goes back on the queue by itself, so
+ * it never stops or repeats a rule.
  */
 export async function processEvent(
   env: Bindings,
@@ -77,6 +87,27 @@ export async function processEvent(
   if (!product) return
   await storeEvent(env, event, now)
   await matchRules(env, event, now)
+  if (!previewOn(env, 'flows')) return
+  try {
+    await decideFlows(env, event, now)
+  } catch (error) {
+    console.log(
+      JSON.stringify({
+        event: 'event_flows_failed',
+        product_id: event.product_id,
+        event_id: event.event_id,
+        message: error instanceof Error ? error.message : 'unknown',
+      }),
+    )
+    await env.EVENTS.send(
+      {
+        type: 'flow_event',
+        product_id: event.product_id,
+        event_id: event.event_id,
+      } satisfies FlowEventMessage,
+      { contentType: 'json' },
+    )
+  }
 }
 
 function parseObject(raw: string | null | undefined): Record<string, unknown> {
@@ -98,8 +129,12 @@ type RuleRow = {
   channel_id: string
 }
 
-/** How often a write of `outcomes` is tried again because another run of the same event wrote in between. */
-const outcomeTries = 5
+/**
+ * How often `outcomes` is written, when another run of the same event wrote in
+ * between. Two D1 calls each: an event makes at most 11, its flows included
+ * (docs/FLOWS.md, "D1 calls").
+ */
+const outcomeTries = 2
 
 /**
  * Writes the deliveries this run makes and what the event did, in one batch.
@@ -118,7 +153,8 @@ async function writeMatches(
   for (let tries = 0; tries < outcomeTries; tries++) {
     const row = await env.DB.prepare(
       `SELECT outcomes, (
-         SELECT json_group_array(rule_id) FROM deliveries WHERE product_id = ?1 AND event_id = ?2
+         SELECT json_group_array(rule_id) FROM deliveries
+         WHERE product_id = ?1 AND event_id = ?2 AND flow_run_id IS NULL
        ) AS delivered
        FROM events WHERE product_id = ?1 AND event_id = ?2`,
     )
@@ -240,7 +276,8 @@ export async function matchRules(
 
   // 5. Publish every queued delivery of this event, also one an earlier run inserted and died before publishing.
   const { results: queued } = await env.DB.prepare(
-    `SELECT id FROM deliveries WHERE product_id = ?1 AND event_id = ?2 AND status = 'queued'`,
+    `SELECT id FROM deliveries
+     WHERE product_id = ?1 AND event_id = ?2 AND status = 'queued' AND flow_run_id IS NULL`,
   )
     .bind(event.product_id, event.event_id)
     .all<{ id: string }>()

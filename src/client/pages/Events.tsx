@@ -63,6 +63,7 @@ export type EventItem = {
 
 type OutcomeItem = Outcome & {
   rule_name?: string | null
+  flow_name?: string | null
   delivery?: { id: string; status: Status } | null
 }
 
@@ -98,10 +99,22 @@ function WhatItDid({
   return (
     <ul aria-label="What this event did" className="space-y-2">
       {outcomes.map((item) => (
-        <li key={'rule_id' in item ? item.rule_id : item.result}>
+        <li
+          key={
+            'rule_id' in item
+              ? item.rule_id
+              : 'flow_id' in item
+                ? item.flow_id
+                : item.result
+          }
+        >
           {outcomeSentence(
             item,
-            item.rule_name ?? ('rule_id' in item ? item.rule_id : ''),
+            'rule_id' in item
+              ? (item.rule_name ?? item.rule_id)
+              : 'flow_id' in item
+                ? (item.flow_name ?? item.flow_id)
+                : '',
           )}{' '}
           {item.delivery ? (
             <Link
@@ -110,7 +123,7 @@ function WhatItDid({
             >
               Message: {statusLabels[item.delivery.status].toLowerCase()}
             </Link>
-          ) : item.result === 'condition_failed' ? (
+          ) : item.result === 'condition_failed' && 'rule_id' in item ? (
             <Link to={rulePath(productId, item.rule_id)} className={linkLook}>
               Open rule
             </Link>

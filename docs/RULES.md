@@ -112,7 +112,7 @@ The every-minute cron (`* * * * *`) writes its heartbeat, pings both queues, the
    - a `sending` row whose `lease_until` has passed may have reached the provider. When its channel's kind is `idempotent` (the provider dedupes on the delivery id; `webhook` is) it goes back to `scheduled`, `due_at = now`, or ends `failed: retries_exhausted` when it already used all 6 attempts. For any other kind, or a kind no file registers any more, it ends `failed: outcome_unknown`: Catalyst prefers one missed message to a duplicate.
 2. **Claim due rows**: `status = 'scheduled' AND due_at <= now`, oldest `due_at` first, pages of 100, at most 1000 a tick. Each page is one conditional `UPDATE … RETURNING` to `queued` with a 10 minute lease, then one `sendBatch` to `catalyst-sends`. Only rows the update returned are published, so two ticks at once never publish the same row, and a row published twice is still sent once by the claim in `dispatch`. If a `sendBatch` fails the rows stay `queued` and step 1 picks them up once their lease runs out.
 
-A tick that changed anything logs `cron_tick` with `requeued`, `retried`, `ended` and `published`. Locally the cron does not fire by itself: `curl "http://localhost:5173/cdn-cgi/handler/scheduled?cron=*+*+*+*+*"` (docs/DEPLOY.md).
+Messages of flows are claimed after those of rules, with a 1000 of their own, and keep their `due_at` in a repair (docs/FLOWS.md). A tick that changed anything logs `cron_tick` with `requeued`, `retried`, `ended`, `published` and `runs`. Locally the cron does not fire by itself: `curl "http://localhost:5173/cdn-cgi/handler/scheduled?cron=*+*+*+*+*"` (docs/DEPLOY.md).
 
 `/health` `oldest_overdue_seconds` is the age of the oldest `scheduled` row whose `due_at` has passed, `0` when there is none. With the cron running it stays under a minute; when ticks stop it grows.
 
@@ -173,20 +173,21 @@ For a channel with provider templates the message is a picker with one input per
 
 Every sentence and its fix are in `src/worker/explain.ts`, the one place: screens and anything else that explains a message read them there. A code that is not in its `reasons` fails `test/explain.test.ts`, so add a new code there first. A `reason` that is not a code is a sentence already, the channel's own or one of `failures` in the same file, and is shown as it is.
 
-| `reason`                | Written when                                                             | The fix opens |
-| ----------------------- | ------------------------------------------------------------------------ | ------------- |
-| `rule_off`              | The rule is off or deleted                                               | the rule      |
-| `channel_removed`       | The rule's channel was removed                                           | the rule      |
-| `unless_event_happened` | The user did the "unless" event since                                    | the rule      |
-| `no_address`            | The user has no value for the kind's trait                               | the person    |
-| `unsubscribed`          | The person unsubscribed from the medium                                  | the person    |
-| `missing_variable`      | A variable has no value and no default                                   | the rule      |
-| `invalid_address`       | The provider says the address is not valid                               | the person    |
-| `provider_rejected`     | The provider refused the message (no built-in kind writes it)            | the rule      |
-| `provider_unavailable`  | The provider could not be reached (no built-in kind writes it)           | the channel   |
-| `retries_exhausted`     | The sixth attempt failed                                                 | the channel   |
-| `outcome_unknown`       | A send was cut off, and the kind cannot tell a repeat from a new message | the person    |
-| anything else           | The provider's own answer                                                | the channel   |
+| `reason`                                           | Written when                                                             | The fix opens |
+| -------------------------------------------------- | ------------------------------------------------------------------------ | ------------- |
+| `rule_off`                                         | The rule is off or deleted                                               | the rule      |
+| `channel_removed`                                  | The rule's channel was removed                                           | the rule      |
+| `unless_event_happened`                            | The user did the "unless" event since                                    | the rule      |
+| `no_address`                                       | The user has no value for the kind's trait                               | the person    |
+| `unsubscribed`                                     | The person unsubscribed from the medium                                  | the person    |
+| `missing_variable`                                 | A variable has no value and no default                                   | the rule      |
+| `invalid_address`                                  | The provider says the address is not valid                               | the person    |
+| `provider_rejected`                                | The provider refused the message (no built-in kind writes it)            | the rule      |
+| `provider_unavailable`                             | The provider could not be reached (no built-in kind writes it)           | the channel   |
+| `retries_exhausted`                                | The sixth attempt failed                                                 | the channel   |
+| `outcome_unknown`                                  | A send was cut off, and the kind cannot tell a repeat from a new message | the person    |
+| `exit_event_happened`, `flow_off`, `held_too_long` | Only on a flow's message (docs/FLOWS.md)                                 | the person    |
+| anything else                                      | The provider's own answer                                                | the channel   |
 
 A fix never points at something that is gone: a removed channel's fix opens the rule, and a deleted rule's fix offers a new one.
 

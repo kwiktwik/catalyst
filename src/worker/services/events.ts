@@ -27,7 +27,11 @@ type Listener = {
   delivery: { id: string; status: DeliveryStatus } | null
 }
 
-type OutcomeJson<T = Outcome> = T extends { rule_id: string } ? T & Listener : T
+type OutcomeJson<T = Outcome> = T extends { rule_id: string }
+  ? T & Listener
+  : T extends { flow_id: string }
+    ? T & { flow_name: string | null }
+    : T
 
 function eventJson(row: EventRow, outcomes: OutcomeJson[] | null) {
   return {
@@ -39,7 +43,7 @@ function eventJson(row: EventRow, outcomes: OutcomeJson[] | null) {
     properties: parseObject(row.properties),
     /** Sent from Home to try things out. It started no rule. */
     sample: row.sample,
-    /** What the event did, per rule. `null`: not recorded. Empty: no rule listened. */
+    /** What the event did, per rule and flow. `null`: not recorded. Empty: nothing listened. */
     outcomes,
   }
 }
@@ -55,25 +59,30 @@ export async function eventsJson(
     outcomes: readOutcomes(row.outcomes),
   }))
   const ruleIds = new Set<string>()
+  const flowIds = new Set<string>()
   const matchedEvents: string[] = []
   for (const { row, outcomes } of read) {
     for (const item of outcomes ?? []) {
       if ('rule_id' in item) ruleIds.add(item.rule_id)
+      if ('flow_id' in item) flowIds.add(item.flow_id)
     }
     if (outcomes?.some((item) => item.result === 'matched')) {
       matchedEvents.push(row.eventId)
     }
   }
-  const [names, made] = await Promise.all([
-    ruleIds.size === 0
+  const namesOf = async (table: 'rules' | 'flows', ids: Set<string>) =>
+    ids.size === 0
       ? []
       : env.DB.prepare(
-          `SELECT id, name FROM rules
+          `SELECT id, name FROM ${table}
            WHERE product_id = ?1 AND id IN (SELECT value FROM json_each(?2))`,
         )
-          .bind(productId, JSON.stringify([...ruleIds]))
+          .bind(productId, JSON.stringify([...ids]))
           .all<{ id: string; name: string }>()
-          .then((answer) => answer.results),
+          .then((answer) => answer.results)
+  const [ruleNames, flowNames, made] = await Promise.all([
+    namesOf('rules', ruleIds),
+    namesOf('flows', flowIds),
     matchedEvents.length === 0
       ? []
       : env.DB.prepare(
@@ -89,7 +98,9 @@ export async function eventsJson(
           }>()
           .then((answer) => answer.results),
   ])
-  const nameOf = new Map(names.map((rule) => [rule.id, rule.name]))
+  const nameOf = new Map(
+    [...ruleNames, ...flowNames].map(({ id, name }) => [id, name]),
+  )
   const key = (ruleId: string, eventId: string) => `${ruleId}\n${eventId}`
   const messageOf = new Map(
     made.map(({ id, status, rule_id, event_id }) => [
@@ -108,7 +119,9 @@ export async function eventsJson(
                 rule_name: nameOf.get(item.rule_id) ?? null,
                 delivery: messageOf.get(key(item.rule_id, row.eventId)) ?? null,
               }
-            : item,
+            : 'flow_id' in item
+              ? { ...item, flow_name: nameOf.get(item.flow_id) ?? null }
+              : item,
       ) ?? null,
     ),
   )

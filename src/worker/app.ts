@@ -21,6 +21,7 @@ import { type AppEnv, apiError, appOrigin } from './http'
 import { ingestRoutes } from './ingest'
 import { llmsText } from './mcp/llms'
 import { mcpRoutes } from './mcp/routes'
+import { oldestOverdueRunSeconds } from './pipeline/flow-runs'
 import { pruneMeta } from './pipeline/prune'
 import { oldestOverdueSeconds } from './pipeline/tick'
 import { Refusal } from './services/refusal'
@@ -51,9 +52,10 @@ function ageSeconds(now: number, raw: string | undefined): number | null {
 app.get('/health', async (c) => {
   const now = Date.now()
   try {
-    const [rows, overdue] = await Promise.all([
+    const [rows, overdue, overdueRun] = await Promise.all([
       readMeta(c.env),
       oldestOverdueSeconds(c.env, now),
+      oldestOverdueRunSeconds(c.env, now),
     ])
     return c.json({
       ok: true,
@@ -69,6 +71,7 @@ app.get('/health', async (c) => {
         rows.get('queue_sends_last_ping_at'),
       ),
       oldest_overdue_seconds: overdue,
+      oldest_overdue_run_seconds: overdueRun,
       prune_age_seconds: ageSeconds(now, rows.get(pruneMeta.lastRunAt)),
     })
   } catch (error) {
@@ -87,6 +90,7 @@ app.get('/health', async (c) => {
         queue_events_age_seconds: null,
         queue_sends_age_seconds: null,
         oldest_overdue_seconds: null,
+        oldest_overdue_run_seconds: null,
         prune_age_seconds: null,
       },
       503,

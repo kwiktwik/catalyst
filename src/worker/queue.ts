@@ -3,10 +3,15 @@ import type { Bindings } from './env'
 import { deliveryMessage } from './pipeline/deliveries'
 import { dispatch } from './pipeline/dispatch'
 import { eventMessage } from './pipeline/event-message'
+import { decideFlows, flowEventMessage } from './pipeline/flow-events'
+import { advanceRun, runMessage } from './pipeline/flow-runs'
 import { writeMeta } from './pipeline/heartbeat'
 import { pingMessage, pingMetaKey } from './pipeline/ping'
 import { processEvent } from './pipeline/process-event'
 import { applyReceipts, receiptsMessage } from './pipeline/receipts'
+import { previewOn } from './preview'
+
+const flowWork = z.discriminatedUnion('type', [flowEventMessage, runMessage])
 
 const typedMessage = z.object({ type: z.string() })
 
@@ -56,6 +61,34 @@ export async function handleQueue(
             event: 'queue_event_failed',
             product_id: event.data.product_id,
             event_id: event.data.event_id,
+            attempts: message.attempts,
+            message: error instanceof Error ? error.message : 'unknown',
+          }),
+        )
+        message.retry()
+        continue
+      }
+      message.ack()
+      continue
+    }
+
+    const flow = flowWork.safeParse(message.body)
+    if (flow.success) {
+      // With flows off nothing is looked at: the cron finds the run again once they are on.
+      if (!previewOn(env, 'flows')) {
+        message.ack()
+        continue
+      }
+      const { data } = flow
+      try {
+        if (data.type === 'run') await advanceRun(env, data.id, Date.now())
+        else await decideFlows(env, data, Date.now())
+      } catch (error) {
+        // Redelivery is safe: an event is decided once, and a run leaves each step once.
+        console.log(
+          JSON.stringify({
+            ...data,
+            event: 'queue_flow_failed',
             attempts: message.attempts,
             message: error instanceof Error ? error.message : 'unknown',
           }),

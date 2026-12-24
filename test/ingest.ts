@@ -4,6 +4,7 @@ import {
   env,
   getQueueResult,
 } from 'cloudflare:test'
+import { previewOn } from '../src/worker/preview'
 import { call, createKeyOk, createProduct, login } from './api'
 import worker from './worker-entry'
 
@@ -39,10 +40,50 @@ export type Ingest = {
 }
 
 /** A new account with one product, one live write key and a recording queue. */
+/**
+ * In the project `flows-live` of `vitest.config.ts` the send-once and queue
+ * suites run once more, each product with flows live on the same events as its
+ * rules. People go through them, and they send nothing the suites would count.
+ */
+async function publishFlows(session: string, productId: string) {
+  const flowsPath = `/api/products/${productId}/flows`
+  for (const event of ['signed_up', 'cart_abandoned', 'order_paid']) {
+    const created = await call('POST', flowsPath, {
+      session,
+      body: {
+        name: event,
+        draft: {
+          trigger: { event },
+          entry: 'every_time',
+          exit_events: ['app_opened'],
+          steps: [
+            { id: 's1', type: 'wait', seconds: 60 },
+            {
+              id: 's2',
+              type: 'condition',
+              all: [{ path: 'traits.plan', op: 'exists' }],
+              yes: [{ id: 's3', type: 'end' }],
+            },
+          ],
+        },
+      },
+    })
+    const { flow } = (await created.json()) as { flow: { id: string } }
+    const published = await call('POST', `${flowsPath}/${flow.id}/publish`, {
+      session,
+      body: {},
+    })
+    if (published.status !== 200) {
+      throw new Error(`publish answered ${published.status}`)
+    }
+  }
+}
+
 export async function newIngest(): Promise<Ingest> {
   const { session } = await login()
   const productId = await createProduct(session)
   const key = await createKeyOk(session, productId)
+  if (previewOn(env, 'flows')) await publishFlows(session, productId)
   const queue = new RecordingQueue()
   return {
     session,

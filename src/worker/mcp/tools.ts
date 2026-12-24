@@ -151,7 +151,11 @@ function eventJson(
       : (event.outcomes ?? []).map((outcome) => {
           const ruleId = 'rule_id' in outcome ? outcome.rule_id : null
           const name =
-            ('rule_name' in outcome ? outcome.rule_name : null) ?? ruleId ?? ''
+            'flow_id' in outcome
+              ? (outcome.flow_name ?? outcome.flow_id)
+              : (('rule_name' in outcome ? outcome.rule_name : null) ??
+                ruleId ??
+                '')
           const delivery = 'delivery' in outcome ? outcome.delivery : null
           return {
             rule_id: ruleId,

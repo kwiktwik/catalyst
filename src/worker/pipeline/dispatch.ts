@@ -7,10 +7,14 @@ import {
 import { decryptString } from '../crypto'
 import type { Bindings } from '../env'
 import { failures, type ReasonCode } from '../explain'
+import type { Flow } from '../flows/definition'
+import { findMessage } from '../flows/walk'
 import { limits } from '../limits'
+import { previewOn } from '../preview'
 import { isSuppressed } from '../suppressions'
 import type { TemplateValues } from '../template'
 import { unsubscribeUrlFor } from '../unsubscribe/token'
+import { eventsSince, isLate, type RunEnd } from './flow-runs'
 import { cappedJson, renderMessage } from './message'
 
 /**
@@ -31,6 +35,7 @@ export type SkipReason = Extract<
   | 'no_address'
   | 'unsubscribed'
   | 'missing_variable'
+  | Exclude<RunEnd, 'event_gone'>
 >
 
 type DeliveryRow = {
@@ -41,6 +46,10 @@ type DeliveryRow = {
   user_id: string
   channel_id: string
   attempts: number
+  due_at: number
+  /** Both set on a flow's message. */
+  flow_run_id: string | null
+  flow_step_id: string | null
 }
 
 type RuleRow = {
@@ -241,33 +250,108 @@ function resultUpdate(
   ).bind(row.id, result.reason, result.detail ?? null, now)
 }
 
+/**
+ * A flow's message as the rule it would be, or why it is not sent. Its run
+ * decides that, not the flow: a message of a run that is active or came to its
+ * end goes out also when the flow is off. The message is the one of the version
+ * the person entered, whatever was published since.
+ */
+async function flowMessage(
+  env: Bindings,
+  row: DeliveryRow & { flow_run_id: string },
+  now: number,
+): Promise<RuleRow | { skip: SkipReason; detail: string | null } | 'gone'> {
+  const run = await env.DB.prepare(
+    `SELECT f.id, f.name, r.status, r.exit_reason, v.definition, e.occurred_at AS entered_at
+     FROM flow_runs r
+     JOIN products p ON p.id = r.product_id AND p.deleted_at IS NULL
+     JOIN flows f ON f.id = r.flow_id
+     JOIN flow_versions v ON v.id = r.version_id
+     LEFT JOIN events e ON e.product_id = r.product_id AND e.event_id = r.event_id
+     WHERE r.id = ?1 AND r.product_id = ?2`,
+  )
+    .bind(row.flow_run_id, row.product_id)
+    .first<{
+      id: string
+      name: string
+      status: 'active' | 'finished' | 'ended'
+      exit_reason: RunEnd | null
+      definition: string
+      entered_at: number | null
+    }>()
+  if (!run) return { skip: 'flow_off', detail: null }
+  if (run.entered_at === null || run.exit_reason === 'event_gone') return 'gone'
+  const flow = JSON.parse(run.definition) as Flow
+
+  // Read now, so the order the events arrived in does not matter. Also for an
+  // ended run: the reason then names the event.
+  const happened = await eventsSince(
+    env,
+    row.product_id,
+    row.user_id,
+    flow.exit_events,
+    run.entered_at,
+  )
+  const exit = flow.exit_events.find((name) => happened.has(name))
+  if (exit !== undefined) return { skip: 'exit_event_happened', detail: exit }
+  if (run.status === 'ended') {
+    return { skip: run.exit_reason ?? 'flow_off', detail: null }
+  }
+  if (isLate(row.due_at, now)) return { skip: 'held_too_long', detail: null }
+
+  const step = findMessage(flow.steps, row.flow_step_id ?? '')
+  if (!step) return { skip: 'flow_off', detail: null }
+  return {
+    id: run.id,
+    name: run.name,
+    unless_event: null,
+    channel_id: step.channel_id,
+    message: JSON.stringify(step.message),
+    enabled: 1,
+    deleted_at: null,
+  }
+}
+
 export async function dispatch(
   env: Bindings,
   id: string,
   now: number,
 ): Promise<void> {
-  // 1. Claim: only a `queued` row, and only one consumer gets it.
+  // 1. Claim: only a `queued` row, and only one consumer gets it. While flows
+  // are off their messages are held: the row stays as it is, and the cron
+  // publishes it again once they are on.
   const row = await env.DB.prepare(
     `UPDATE deliveries SET status = 'sending', attempts = attempts + 1, lease_until = ?2, updated_at = ?3
-     WHERE id = ?1 AND status = 'queued'
-     RETURNING id, product_id, rule_id, event_id, user_id, channel_id, attempts`,
+     WHERE id = ?1 AND status = 'queued' AND (flow_run_id IS NULL OR ?4)
+     RETURNING id, product_id, rule_id, event_id, user_id, channel_id, attempts, due_at, flow_run_id, flow_step_id`,
   )
-    .bind(id, now + limits.leaseSendingMs, now)
+    .bind(id, now + limits.leaseSendingMs, now, previewOn(env, 'flows') ? 1 : 0)
     .first<DeliveryRow>()
   if (!row) return
   const writer: Writer = { env, row, now }
 
   // 2. Checks, in order, on the state at this moment.
-  // A deleted product has no live rule: its waiting deliveries end here.
-  const rule = await env.DB.prepare(
-    `SELECT r.id, r.name, r.unless_event, r.channel_id, r.message, r.enabled, r.deleted_at
-     FROM rules r JOIN products p ON p.id = r.product_id AND p.deleted_at IS NULL
-     WHERE r.id = ?1 AND r.product_id = ?2`,
-  )
-    .bind(row.rule_id, row.product_id)
-    .first<RuleRow>()
-  if (!rule || rule.deleted_at !== null || rule.enabled !== 1) {
-    return skip(writer, 'rule_off', null)
+  const { flow_run_id } = row
+  let rule: RuleRow | null
+  if (flow_run_id !== null) {
+    const found = await flowMessage(env, { ...row, flow_run_id }, now)
+    if (found === 'gone') {
+      return fail(writer, failures.sourceGone.sentence, null, row.channel_id)
+    }
+    if ('skip' in found) return skip(writer, found.skip, found.detail)
+    rule = found
+  } else {
+    // A deleted product has no live rule: its waiting deliveries end here.
+    rule = await env.DB.prepare(
+      `SELECT r.id, r.name, r.unless_event, r.channel_id, r.message, r.enabled, r.deleted_at
+       FROM rules r JOIN products p ON p.id = r.product_id AND p.deleted_at IS NULL
+       WHERE r.id = ?1 AND r.product_id = ?2`,
+    )
+      .bind(row.rule_id, row.product_id)
+      .first<RuleRow>()
+    if (!rule || rule.deleted_at !== null || rule.enabled !== 1) {
+      return skip(writer, 'rule_off', null)
+    }
   }
 
   // The rule's channel now, not when the event arrived.
