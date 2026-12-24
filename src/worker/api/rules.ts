@@ -1,4 +1,4 @@
-import { and, asc, eq, isNull, sql } from 'drizzle-orm'
+import { and, eq, isNull, sql } from 'drizzle-orm'
 import type { Context } from 'hono'
 import { Hono } from 'hono'
 import { z } from 'zod'
@@ -9,22 +9,29 @@ import {
   templateProblem,
 } from '../channels/templates'
 import { getDb } from '../db/client'
-import { channels, events, rules } from '../db/schema'
+import { type channels, events, rules } from '../db/schema'
 import { type AppEnv, apiError, isoTime, jsonBody } from '../http'
 import { limits } from '../limits'
-import {
-  type Condition,
-  conditionOps,
-  conditionPath,
-  storedConditions,
-} from '../pipeline/match'
+import { type Condition, conditionOps, conditionPath } from '../pipeline/match'
 import { messageTemplateProblem } from '../pipeline/message'
-import { fillMessage, parseObject, ruleReach, tryRule } from '../rule-check'
+import { parseObject, ruleReach, tryRule } from '../rule-check'
 import {
-  checkFields,
   configUnreadableProblem,
+  findChannel,
   openConfigOrNull,
-} from './channels'
+} from '../services/channels'
+import {
+  conditionsOf,
+  findRule,
+  listRules,
+  previewBody,
+  previewMessage,
+  type RuleRow,
+  readRule,
+  ruleJson,
+  withChannel,
+} from '../services/rules'
+import { checkFields } from './channels'
 import { ownProduct } from './own-product'
 
 /**
@@ -35,40 +42,7 @@ import { ownProduct } from './own-product'
  * on is also checked against the provider's template, for a kind that lists them.
  */
 
-type RuleRow = typeof rules.$inferSelect
 type Json = Record<string, unknown>
-
-function conditionsOf(raw: string): Condition[] {
-  try {
-    const parsed = storedConditions.safeParse(JSON.parse(raw))
-    return parsed.success ? parsed.data : []
-  } catch {
-    return []
-  }
-}
-
-function ruleJson(
-  row: RuleRow,
-  channel: { name: string; kind: string } | null,
-) {
-  return {
-    id: row.id,
-    name: row.name,
-    event_name: row.eventName,
-    conditions: conditionsOf(row.conditions),
-    wait_seconds: row.waitSeconds,
-    unless_event: row.unlessEvent,
-    channel_id: row.channelId,
-    /** `null` when the channel was removed. */
-    channel: channel ? { name: channel.name, kind: channel.kind } : null,
-    message: parseObject(row.message),
-    enabled: row.enabled,
-    /** When Test was last run on the rule as it is now; `null` after an edit. */
-    tested_at: isoTime(row.testedAt),
-    created_at: isoTime(row.createdAt),
-    updated_at: isoTime(row.updatedAt),
-  }
-}
 
 const values = z.record(z.string(), z.unknown(), {
   error: 'Send the message as a JSON object.',
@@ -104,12 +78,6 @@ const editBody = z.object({
 
 const testBody = z.object({
   event_id: z.string({ error: 'Choose an event.' }).max(limits.eventId.max),
-})
-
-const previewBody = z.object({
-  event_name: z.string({ error: 'Enter the event that starts the rule.' }),
-  channel_id: z.string({ error: 'Choose a channel.' }),
-  message: values,
 })
 
 type Problem = { code: string; message: string }
@@ -320,21 +288,6 @@ function checkBasics(draft: Draft): Checked {
   }
 }
 
-async function findChannel(c: Context<AppEnv>, channelId: string) {
-  const [row] = await getDb(c.env)
-    .select()
-    .from(channels)
-    .where(
-      and(
-        eq(channels.id, channelId),
-        eq(channels.productId, c.var.productId),
-        isNull(channels.deletedAt),
-      ),
-    )
-    .limit(1)
-  return row ?? null
-}
-
 /**
  * The message against the provider's template of now. A provider that cannot be
  * asked does not stop the save: the rule is kept with a `warning`.
@@ -349,7 +302,7 @@ async function checkTemplate(
   | { ok: false; problem: Problem }
 > {
   if (!adapter.listTemplates) return { ok: true, message, warning: null }
-  const config = await openConfigOrNull(c, channel)
+  const config = await openConfigOrNull(c.env, channel)
   const list = config
     ? await adapter.listTemplates(config, message)
     : { ok: false as const, problem: configUnreadableProblem }
@@ -400,7 +353,7 @@ async function checkChannelAndMessage(
       problem: { code: 'invalid_channel_id', message: 'Choose a channel.' },
     }
   }
-  const channel = await findChannel(c, channelId)
+  const channel = await findChannel(c.env, c.var.productId, channelId)
   if (!channel) {
     return {
       ok: false,
@@ -460,53 +413,11 @@ function ruleNotFound(c: Context<AppEnv>) {
 
 const ruleLimitMessage = `A product can have ${limits.rulesPerProduct} rules. Delete one before you add another.`
 
-async function findRule(c: Context<AppEnv>, ruleId: string) {
-  const [row] = await getDb(c.env)
-    .select()
-    .from(rules)
-    .where(
-      and(
-        eq(rules.id, ruleId),
-        eq(rules.productId, c.var.productId),
-        isNull(rules.deletedAt),
-      ),
-    )
-    .limit(1)
-  return row ?? null
-}
-
-async function channelSummary(c: Context<AppEnv>, channelId: string) {
-  const channel = await findChannel(c, channelId)
-  return channel ? { name: channel.name, kind: channel.kind } : null
-}
-
 export const ruleRoutes = new Hono<AppEnv>()
   /** Oldest first; deleted rules left out. */
-  .get('/rules', ownProduct, async (c) => {
-    const rows = await getDb(c.env)
-      .select({
-        rule: rules,
-        channelName: channels.name,
-        channelKind: channels.kind,
-      })
-      .from(rules)
-      .leftJoin(
-        channels,
-        and(eq(channels.id, rules.channelId), isNull(channels.deletedAt)),
-      )
-      .where(and(eq(rules.productId, c.var.productId), isNull(rules.deletedAt)))
-      .orderBy(asc(rules.createdAt))
-    return c.json({
-      rules: rows.map((row) =>
-        ruleJson(
-          row.rule,
-          row.channelName != null && row.channelKind != null
-            ? { name: row.channelName, kind: row.channelKind }
-            : null,
-        ),
-      ),
-    })
-  })
+  .get('/rules', ownProduct, async (c) =>
+    c.json({ rules: await listRules(c.env, c.var.productId) }),
+  )
   .post('/rules', ownProduct, jsonBody(createBody), async (c) => {
     const body = c.req.valid('json')
     const basics = checkBasics(body)
@@ -563,52 +474,14 @@ export const ruleRoutes = new Hono<AppEnv>()
    * The preview under the message: rendered with the latest stored event of
    * that name and its user's profile now. `event: null` when there is none yet.
    */
-  .post('/rules/preview', ownProduct, jsonBody(previewBody), async (c) => {
-    const body = c.req.valid('json')
-    const channel = await findChannel(c, body.channel_id)
-    const adapter = channel ? getChannel(channel.kind) : null
-    if (!adapter) {
-      return apiError(c, 400, 'invalid_channel_id', 'Choose a channel.')
-    }
-    const [event] = await getDb(c.env)
-      .select()
-      .from(events)
-      .where(
-        and(
-          eq(events.productId, c.var.productId),
-          eq(events.name, body.event_name.trim()),
-        ),
-      )
-      .orderBy(sql`${events.receivedAt} DESC`, sql`${events.eventId} DESC`)
-      .limit(1)
-    if (!event) return c.json({ event: null, user: null, fields: null })
-    const { properties, traits, fields } = await fillMessage(
-      c.env,
-      c.var.productId,
-      adapter,
-      body.message,
-      event,
-    )
-    return c.json({
-      event: {
-        event_id: event.eventId,
-        name: event.name,
-        user_id: event.userId,
-        occurred_at: isoTime(event.occurredAt),
-        received_at: isoTime(event.receivedAt),
-        properties,
-      },
-      user: { id: event.userId, traits },
-      fields,
-    })
-  })
-  .get('/rules/:ruleId', ownProduct, async (c) => {
-    const row = await findRule(c, c.req.param('ruleId'))
-    if (!row) return ruleNotFound(c)
-    return c.json({
-      rule: ruleJson(row, await channelSummary(c, row.channelId)),
-    })
-  })
+  .post('/rules/preview', ownProduct, jsonBody(previewBody), async (c) =>
+    c.json(await previewMessage(c.env, c.var.productId, c.req.valid('json'))),
+  )
+  .get('/rules/:ruleId', ownProduct, async (c) =>
+    c.json({
+      rule: await readRule(c.env, c.var.productId, c.req.param('ruleId')),
+    }),
+  )
   /**
    * Any of the fields; the rule is checked again as a whole. A rename or
    * turning a rule off needs no channel, so a rule whose channel was removed
@@ -616,7 +489,7 @@ export const ruleRoutes = new Hono<AppEnv>()
    */
   .patch('/rules/:ruleId', ownProduct, jsonBody(editBody), async (c) => {
     const body = c.req.valid('json')
-    const row = await findRule(c, c.req.param('ruleId'))
+    const row = await findRule(c.env, c.var.productId, c.req.param('ruleId'))
     if (!row) return ruleNotFound(c)
     const draft: Draft = {
       name: body.name ?? row.name,
@@ -681,7 +554,7 @@ export const ruleRoutes = new Hono<AppEnv>()
       .returning()
     if (!saved) return ruleNotFound(c)
     return c.json({
-      rule: ruleJson(saved, await channelSummary(c, saved.channelId)),
+      rule: await withChannel(c.env, c.var.productId, saved),
       warning,
     })
   })
@@ -690,7 +563,7 @@ export const ruleRoutes = new Hono<AppEnv>()
    * sends nothing and makes no delivery; it keeps only `tested_at`.
    */
   .post('/rules/:ruleId/test', ownProduct, jsonBody(testBody), async (c) => {
-    const row = await findRule(c, c.req.param('ruleId'))
+    const row = await findRule(c.env, c.var.productId, c.req.param('ruleId'))
     if (!row) return ruleNotFound(c)
     const [event] = await getDb(c.env)
       .select()
@@ -715,7 +588,7 @@ export const ruleRoutes = new Hono<AppEnv>()
       c.env,
       c.var.productId,
       row,
-      await findChannel(c, row.channelId),
+      await findChannel(c.env, c.var.productId, row.channelId),
       event,
     )
     const now = Date.now()
@@ -746,7 +619,7 @@ export const ruleRoutes = new Hono<AppEnv>()
   })
   /** What a person is shown before the rule is turned on. */
   .get('/rules/:ruleId/reach', ownProduct, async (c) => {
-    const row = await findRule(c, c.req.param('ruleId'))
+    const row = await findRule(c.env, c.var.productId, c.req.param('ruleId'))
     if (!row) return ruleNotFound(c)
     return c.json({
       event_name: row.eventName,
@@ -755,7 +628,7 @@ export const ruleRoutes = new Hono<AppEnv>()
   })
   /** Sets `deleted_at`. Deliveries not yet sent end as `skipped: rule_off`. */
   .delete('/rules/:ruleId', ownProduct, async (c) => {
-    const row = await findRule(c, c.req.param('ruleId'))
+    const row = await findRule(c.env, c.var.productId, c.req.param('ruleId'))
     if (!row) return ruleNotFound(c)
     const now = Date.now()
     await getDb(c.env)

@@ -17,6 +17,7 @@ import { type AppEnv, apiError } from './http'
 import { ingestRoutes } from './ingest'
 import { pruneMeta } from './pipeline/prune'
 import { oldestOverdueSeconds } from './pipeline/tick'
+import { Refusal } from './services/refusal'
 import { gitSha } from './sha'
 import { unsubscribeRoutes } from './unsubscribe/routes'
 
@@ -145,6 +146,9 @@ app.all('/u/*', notFound)
 app.notFound(notFound)
 
 app.onError((error, c) => {
+  if (error instanceof Refusal) {
+    return apiError(c, error.status, error.code, error.message)
+  }
   if (error instanceof HTTPException && error.status === 400) {
     return apiError(
       c,

@@ -1,3 +1,5 @@
 allowBuilds:
+  # Its script only prints a request for donations.
+  core-js-pure: false
   esbuild: true
   workerd: true

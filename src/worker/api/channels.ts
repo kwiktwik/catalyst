@@ -1,4 +1,4 @@
-import { and, asc, eq, isNull, sql } from 'drizzle-orm'
+import { and, eq, isNull, sql } from 'drizzle-orm'
 import type { Context } from 'hono'
 import { Hono } from 'hono'
 import { z } from 'zod'
@@ -6,17 +6,26 @@ import {
   type ChannelAdapter,
   type Field,
   getChannel,
-  listChannels,
   messagesName,
   type SendResult,
-  type TemplateListProblem,
 } from '../channels'
-import { callbackToken, decryptString, encryptString } from '../crypto'
+import { callbackToken, encryptString } from '../crypto'
 import { getDb } from '../db/client'
 import { channels, products } from '../db/schema'
-import { failures } from '../explain'
 import { type AppEnv, apiError, isoTime, jsonBody } from '../http'
 import { limits } from '../limits'
+import {
+  type ChannelRow,
+  type Config,
+  channelCallback,
+  channelJson,
+  configUnreadableMessage,
+  findChannel,
+  listChannelKinds,
+  listChannels,
+  listTemplates,
+  openConfigOrNull,
+} from '../services/channels'
 import { unsubscribedAt } from '../suppressions'
 import { unsubscribeUrlFor } from '../unsubscribe/token'
 import { ownProduct } from './own-product'
@@ -25,31 +34,6 @@ import { ownProduct } from './own-product'
  * `/api/channel-kinds` and `/api/products/:id/channels…`. Nothing here names a
  * kind: every form, check and send goes through the adapter the registry holds.
  */
-
-type ChannelRow = typeof channels.$inferSelect
-type Config = Record<string, unknown>
-
-function kindJson(adapter: ChannelAdapter) {
-  return {
-    kind: adapter.kind,
-    label: adapter.label,
-    medium: adapter.medium,
-    recipientTrait: adapter.recipientTrait,
-    configFields: adapter.configFields,
-    messageFields: adapter.messageFields,
-    // Only on kinds that have them, so the screens know what to offer.
-    ...(adapter.setup ? { setup: adapter.setup } : {}),
-    ...(adapter.listTemplates ? { templates: true } : {}),
-    ...(adapter.callback ? { callback: true } : {}),
-  }
-}
-
-function parseObject(raw: string): Config {
-  const value: unknown = JSON.parse(raw)
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-    ? (value as Config)
-    : {}
-}
 
 /** The fields that are not `secret`: what `config_public` holds and `/api` may return. */
 function publicPart(fields: Field[], config: Config): Config {
@@ -60,56 +44,6 @@ function publicPart(fields: Field[], config: Config): Config {
     }
   }
   return out
-}
-
-/** The last 4 characters of each stored secret, for the screen. Never the secret itself. */
-function secretLast4(fields: Field[], config: Config | null) {
-  const out: Record<string, string> = {}
-  if (!config) return out
-  for (const field of fields) {
-    const value = config[field.key]
-    if (field.type === 'secret' && typeof value === 'string' && value) {
-      out[field.key] = value.slice(-4)
-    }
-  }
-  return out
-}
-
-function channelJson(row: ChannelRow, config: Config | null) {
-  const adapter = getChannel(row.kind)
-  return {
-    id: row.id,
-    kind: row.kind,
-    kind_label: adapter?.label ?? row.kind,
-    name: row.name,
-    status: row.status,
-    status_reason: row.statusReason,
-    config: parseObject(row.configPublic),
-    secret_last4: secretLast4(adapter?.configFields ?? [], config),
-    created_at: isoTime(row.createdAt),
-    updated_at: isoTime(row.updatedAt),
-  }
-}
-
-async function openConfig(
-  c: Context<AppEnv>,
-  row: ChannelRow,
-): Promise<Config> {
-  return parseObject(
-    await decryptString(c.env.ENCRYPTION_KEY, row.configEnc, row.id),
-  )
-}
-
-/** For lists: a value that no longer opens (a lost `ENCRYPTION_KEY`) shows no hint instead of failing the list. */
-export async function openConfigOrNull(
-  c: Context<AppEnv>,
-  row: ChannelRow,
-): Promise<Config | null> {
-  try {
-    return await openConfig(c, row)
-  } catch {
-    return null
-  }
 }
 
 type Checked =
@@ -236,16 +170,6 @@ function kindUnavailable(c: Context<AppEnv>) {
   )
 }
 
-/** The stored config no longer opens: `ENCRYPTION_KEY` changed or was lost. Only typing every field again helps. */
-const configUnreadableMessage = failures.configUnreadable.sentence
-
-export const configUnreadableProblem: TemplateListProblem = {
-  title: "This channel's saved credentials can no longer be read.",
-  next: ['Edit the channel and enter every field again, secrets included.'],
-  action: 'edit_channel',
-  detail: null,
-}
-
 const channelLimitMessage = `A product can have ${limits.channelsPerProduct} channels. Remove one before you connect another.`
 
 const name = z
@@ -302,21 +226,6 @@ async function verify(
   }
 }
 
-async function findChannel(c: Context<AppEnv>, channelId: string) {
-  const [row] = await getDb(c.env)
-    .select()
-    .from(channels)
-    .where(
-      and(
-        eq(channels.id, channelId),
-        eq(channels.productId, c.var.productId),
-        isNull(channels.deletedAt),
-      ),
-    )
-    .limit(1)
-  return row ?? null
-}
-
 async function activeChannelCount(c: Context<AppEnv>): Promise<number> {
   const [row] = await getDb(c.env)
     .select({ count: sql<number>`count(*)` })
@@ -329,30 +238,14 @@ async function activeChannelCount(c: Context<AppEnv>): Promise<number> {
 
 export const channelKindRoutes = new Hono<AppEnv>()
   /** Every registered kind with the fields its forms are drawn from. */
-  .get('/', (c) => c.json({ kinds: listChannels().map(kindJson) }))
+  .get('/', (c) => c.json({ kinds: listChannelKinds() }))
 
 export const channelRoutes = new Hono<AppEnv>()
   .get('/channels', ownProduct, async (c) => {
-    const rows = await getDb(c.env)
-      .select({
-        channel: channels,
-        lastSentAt: sql<number | null>`(
-          SELECT max(d.sent_at) FROM deliveries d
-          WHERE d.product_id = ${c.var.productId} AND d.channel_id = "channels"."id"
-            AND d.sent_at IS NOT NULL
-        )`,
-      })
-      .from(channels)
-      .where(
-        and(
-          eq(channels.productId, c.var.productId),
-          isNull(channels.deletedAt),
-        ),
-      )
-      .orderBy(asc(channels.createdAt))
+    const rows = await listChannels(c.env, c.var.productId)
     const list = await Promise.all(
       rows.map(async ({ channel, lastSentAt }) => ({
-        ...channelJson(channel, await openConfigOrNull(c, channel)),
+        ...channelJson(channel, await openConfigOrNull(c.env, channel)),
         /** `null`: no message of a rule went out through it yet. */
         last_sent_at: isoTime(lastSentAt),
       })),
@@ -422,7 +315,11 @@ export const channelRoutes = new Hono<AppEnv>()
    */
   .patch('/channels/:channelId', ownProduct, jsonBody(editBody), async (c) => {
     const body = c.req.valid('json')
-    const row = await findChannel(c, c.req.param('channelId'))
+    const row = await findChannel(
+      c.env,
+      c.var.productId,
+      c.req.param('channelId'),
+    )
     if (!row) return channelNotFound(c)
     const now = Date.now()
     const next: ChannelRow = { ...row, updatedAt: now }
@@ -432,7 +329,7 @@ export const channelRoutes = new Hono<AppEnv>()
       const adapter = getChannel(row.kind)
       if (!adapter) return kindUnavailable(c)
       // A config that no longer opens keeps nothing: every field must be typed again.
-      const stored = await openConfigOrNull(c, row)
+      const stored = await openConfigOrNull(c.env, row)
       const checked = checkFields(adapter.configFields, body.config, stored)
       if (!checked.ok) return fieldError(c, 'config', checked)
       const verified = await verify(adapter, checked.values)
@@ -463,12 +360,19 @@ export const channelRoutes = new Hono<AppEnv>()
       .returning()
     if (!saved) return channelNotFound(c)
     return c.json({
-      channel: channelJson(saved, config ?? (await openConfigOrNull(c, saved))),
+      channel: channelJson(
+        saved,
+        config ?? (await openConfigOrNull(c.env, saved)),
+      ),
     })
   })
   /** Sets `deleted_at`; the channel leaves the list. */
   .delete('/channels/:channelId', ownProduct, async (c) => {
-    const row = await findChannel(c, c.req.param('channelId'))
+    const row = await findChannel(
+      c.env,
+      c.var.productId,
+      c.req.param('channelId'),
+    )
     if (!row) return channelNotFound(c)
     const now = Date.now()
     await getDb(c.env)
@@ -482,60 +386,17 @@ export const channelRoutes = new Hono<AppEnv>()
    * empty and `problem` says why and what to do, which the screens show as it is.
    */
   .get('/channels/:channelId/templates', ownProduct, async (c) => {
-    const row = await findChannel(c, c.req.param('channelId'))
-    if (!row) return channelNotFound(c)
-    const adapter = getChannel(row.kind)
-    if (!adapter) return kindUnavailable(c)
-    if (!adapter.listTemplates) {
-      return apiError(c, 404, 'not_found', 'This channel has no templates.')
-    }
-    const config = await openConfigOrNull(c, row)
-    const list = config
-      ? await adapter.listTemplates(config)
-      : { ok: false as const, problem: configUnreadableProblem }
     return c.json(
-      list.ok
-        ? {
-            templates: list.templates,
-            truncated: list.truncated,
-            manage_url: list.manageUrl,
-            problem: null,
-          }
-        : {
-            templates: [],
-            truncated: false,
-            manage_url: null,
-            problem: list.problem,
-          },
+      await listTemplates(c.env, c.var.productId, c.req.param('channelId')),
     )
   })
   /** What to paste at the provider so it reports deliveries and replies (`src/worker/callbacks.ts` receives them). */
   .get('/channels/:channelId/callback', ownProduct, async (c) => {
-    const row = await findChannel(c, c.req.param('channelId'))
-    if (!row) return channelNotFound(c)
-    const adapter = getChannel(row.kind)
-    if (!adapter) return kindUnavailable(c)
-    if (!adapter.callback) {
-      return apiError(c, 404, 'not_found', 'This channel takes no updates.')
-    }
-    if (!URL.canParse(c.env.PUBLIC_URL)) {
-      return apiError(
-        c,
-        500,
-        'public_url_invalid',
-        'The var PUBLIC_URL is not the address of this app, so there is no callback URL. Set it and deploy.',
-      )
-    }
-    const config = await openConfigOrNull(c, row)
+    const channelId = c.req.param('channelId')
+    const setup = await channelCallback(c.env, c.var.productId, channelId)
     return c.json({
-      url: new URL(`/v1/callbacks/${row.id}`, c.env.PUBLIC_URL).href,
-      token: await callbackToken(c.env.ENCRYPTION_KEY, row.id),
-      steps: adapter.callback.steps,
-      if_silent: adapter.callback.ifSilent,
-      missing: config
-        ? adapter.callback.missing(config)
-        : configUnreadableMessage,
-      last_received_at: isoTime(row.lastCallbackAt),
+      ...setup,
+      token: await callbackToken(c.env.ENCRYPTION_KEY, channelId),
     })
   })
   /**
@@ -548,7 +409,11 @@ export const channelRoutes = new Hono<AppEnv>()
     jsonBody(testBody),
     async (c) => {
       const body = c.req.valid('json')
-      const row = await findChannel(c, c.req.param('channelId'))
+      const row = await findChannel(
+        c.env,
+        c.var.productId,
+        c.req.param('channelId'),
+      )
       if (!row) return channelNotFound(c)
       const adapter = getChannel(row.kind)
       if (!adapter) return kindUnavailable(c)
@@ -579,7 +444,7 @@ export const channelRoutes = new Hono<AppEnv>()
         .select({ id: products.id, name: products.name })
         .from(products)
         .where(eq(products.id, c.var.productId))
-      const config = await openConfigOrNull(c, row)
+      const config = await openConfigOrNull(c.env, row)
       if (!config) {
         // Shown on the list with Reconnect, like a broken channel. Nothing is sent.
         await getDb(c.env)

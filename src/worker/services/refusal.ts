@@ -1,0 +1,42 @@
+import type { ContentfulStatusCode } from 'hono/utils/http-status'
+
+/**
+ * A request a service function says no to. `/api` answers it as
+ * `{ error: { code, message } }` with `status` (`app.ts`), and `/mcp` as a tool
+ * error with the same code and sentence and what to do next (`mcp/tool.ts`).
+ */
+export class Refusal extends Error {
+  readonly status: ContentfulStatusCode
+  readonly code: string
+
+  constructor(status: ContentfulStatusCode, code: string, message: string) {
+    super(message)
+    this.status = status
+    this.code = code
+  }
+}
+
+export function notFound(message: string): Refusal {
+  return new Refusal(404, 'not_found', message)
+}
+
+/** Filters that do not have the shape the list takes. */
+export function invalidQuery(): Refusal {
+  return new Refusal(400, 'invalid_query', 'The filters are not valid.')
+}
+
+export function invalidBefore(): Refusal {
+  return new Refusal(
+    400,
+    'invalid_before',
+    'The "before" cursor is not one this list gave out. Load the list again.',
+  )
+}
+
+/** Reads `<ms>.<rest>`, the cursor of the lists that are sorted by time. The number has no dot, so the first one splits. */
+export function timeCursor(raw: string | undefined): [number, string] | null {
+  if (raw === undefined) return null
+  const match = /^(\d{1,16})\.(.+)$/s.exec(raw)
+  if (!match?.[1] || !match[2]) throw invalidBefore()
+  return [Number(match[1]), match[2]]
+}

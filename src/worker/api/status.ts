@@ -1,11 +1,8 @@
-import { desc, eq } from 'drizzle-orm'
 import { Hono } from 'hono'
-import { deliveries } from '../db/schema'
 import { type AppEnv, apiError, isoTime } from '../http'
-import { limits } from '../limits'
 import { storeEvent } from '../pipeline/process-event'
+import { latestMessages } from '../services/messages'
 import { productStatus } from '../status'
-import { deliveryJson, joinedSelect } from './deliveries'
 import { ownProduct } from './own-product'
 
 /** What the sample says. A person who tries things out sees a name and a value they can use. */
@@ -21,12 +18,9 @@ export const statusRoutes = new Hono<AppEnv>()
   .get('/status', ownProduct, async (c) => {
     const [status, latest] = await Promise.all([
       productStatus(c.env, c.var.productId, Date.now()),
-      joinedSelect(c.env)
-        .where(eq(deliveries.productId, c.var.productId))
-        .orderBy(desc(deliveries.createdAt), desc(deliveries.id))
-        .limit(limits.latestMessages),
+      latestMessages(c.env, c.var.productId),
     ])
-    return c.json({ ...status, latest_messages: latest.map(deliveryJson) })
+    return c.json({ ...status, latest_messages: latest })
   })
   /**
    * Stores one event marked `sample`. It does not go on the queue, so no
