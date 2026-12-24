@@ -78,7 +78,7 @@ it.each<[string, FlowDraft, string[]]>([
     [
       'Starts on: cart_abandoned > cart_left',
       'Only when: Every time > properties.total is more than 5',
-      'Same person: Once at a time > Every time',
+      'One person starts it: Once at a time > Every time',
       'Ends early on: order_paid > Nothing',
     ],
   ],

@@ -54,7 +54,12 @@ export function flowDifferences(
     next.trigger.conditions,
     (list) => list.map(conditionText).join('\n') || 'Every time',
   )
-  compare('Same person', live.entry, next.entry, (entry) => entryLabels[entry])
+  compare(
+    'One person starts it',
+    live.entry,
+    next.entry,
+    (entry) => entryLabels[entry],
+  )
   compare(
     'Ends early on',
     live.exit_events,

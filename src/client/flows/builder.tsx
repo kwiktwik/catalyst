@@ -515,8 +515,15 @@ export function FlowBuilder({
   const count = flow.people_inside
   const { replaces } = flow
   const ruleWaiting = ruleMessages(flow)
-  const problem = (
-    <SaveProblem productId={productId} flowId={flow.id} auto={auto} />
+  const { changedBy } = auto
+  // Said at the top, and in the settings when they cover it.
+  const notices = (
+    <>
+      <SaveProblem productId={productId} flowId={flow.id} auto={auto} />
+      {changedBy ? (
+        <ChangedByOther what="flow" change={changedBy} onSeen={auto.seen} />
+      ) : null}
+    </>
   )
 
   const editor = (
@@ -564,7 +571,7 @@ export function FlowBuilder({
           <p className="text-xs text-muted">
             <SaveState auto={auto} />
           </p>
-          {problem}
+          {notices}
           {body}
         </Drawer>
       ) : null}
@@ -653,14 +660,7 @@ export function FlowBuilder({
       <p aria-live="polite" className="sr-only">
         {said}
       </p>
-      {problem}
-      {auto.changedBy ? (
-        <ChangedByOther
-          what="flow"
-          change={auto.changedBy}
-          onSeen={auto.seen}
-        />
-      ) : null}
+      {notices}
       <ErrorLine message={live.error ? sentenceOf(live.error) : undefined} />
       <ErrorLine
         message={copying.error ? sentenceOf(copying.error) : undefined}

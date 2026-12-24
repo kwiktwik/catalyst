@@ -187,7 +187,9 @@ export function FlowDetails({
               {next.trigger.conditions.map(conditionText).join(' and ') ||
                 'Every time'}
             </Detail>
-            <Detail label="Same person">{entryLabels[next.entry]}</Detail>
+            <Detail label="One person starts it">
+              {entryLabels[next.entry]}
+            </Detail>
             <Detail label="Ends early on">
               {next.exit_events.join(' or ') || 'Nothing'}
             </Detail>
