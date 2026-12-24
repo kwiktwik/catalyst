@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test'
-import { chooseMore, expect, test } from './helpers'
+import { chooseMore, confirmTurnOn, expect, test } from './helpers'
 import { waitForStored } from './ingest'
 import {
   api,
@@ -68,6 +68,7 @@ test('T1: the empty Rules screen says what a rule is; a rule is created, edited,
   await expect(page.getByText('This rule is off.')).toBeVisible()
   expect((await listRules(page, productId))[0]?.enabled).toBe(false)
   await page.getByRole('button', { name: 'Turn on' }).click()
+  await confirmTurnOn(page)
   await expect(page.getByText('This rule is on.')).toBeVisible()
   await expect(
     page.getByRole('button', { name: 'Save and apply now' }),
@@ -111,6 +112,7 @@ test('T1: the empty Rules screen says what a rule is; a rule is created, edited,
   await expect(edited.getByText('Off', { exact: true })).toBeVisible()
   expect((await listRules(page, productId))[0]?.enabled).toBe(false)
   await chooseMore(page, 'Welcome pro', 'Turn on')
+  await confirmTurnOn(page)
   await expect(edited.getByText('On', { exact: true })).toBeVisible()
   expect((await listRules(page, productId))[0]?.enabled).toBe(true)
 

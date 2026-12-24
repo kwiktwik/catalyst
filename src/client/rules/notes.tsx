@@ -1,6 +1,6 @@
 import { Link } from 'react-router'
-import { Button, Callout, ErrorLine, linkLook } from '../ui'
-import { type Rule, useSwitchRule } from './model'
+import { Button, ButtonLink, Callout, ErrorLine, linkLook } from '../ui'
+import { type Rule, rulePath, useSwitchRule } from './model'
 
 /** Whether the rule is on, what that means for a save, and the button that changes it. */
 export function OnOff({
@@ -19,14 +19,19 @@ export function OnOff({
         tone={rule.enabled ? 'good' : 'idle'}
         role="status"
         action={
-          <Button
-            // The next step for a rule that is off and saved; Save is it otherwise.
-            variant={rule.enabled || dirty ? 'quiet' : 'primary'}
-            disabled={turn.isPending || (dirty && !rule.enabled)}
-            onClick={() => turn.mutate(rule)}
-          >
-            {rule.enabled ? 'Turn off' : 'Turn on'}
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <ButtonLink to={`${rulePath(productId, rule.id)}/test`}>
+              Test
+            </ButtonLink>
+            <Button
+              // The next step for a rule that is off and saved; Save is it otherwise.
+              variant={rule.enabled || dirty ? 'quiet' : 'primary'}
+              disabled={turn.isPending || (dirty && !rule.enabled)}
+              onClick={() => turn.mutate(rule)}
+            >
+              {rule.enabled ? 'Turn off' : 'Turn on'}
+            </Button>
+          </div>
         }
       >
         {rule.enabled

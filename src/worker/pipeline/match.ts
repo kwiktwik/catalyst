@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { limits } from '../limits'
 
 /**
  * Rule conditions (PRD section 6, "Rules"). All must hold.
@@ -44,6 +45,11 @@ export const storedConditions = z.array(
     value: z.union([z.string(), z.number(), z.boolean()]).optional(),
   }),
 )
+
+/** An event that happened this long before it arrived (an import of history) starts no rule. */
+export function tooOld(occurredAt: number, receivedAt: number): boolean {
+  return receivedAt - occurredAt > limits.eventAgeThatMayStartRuleMs
+}
 
 export type MatchInput = {
   properties: Record<string, unknown>

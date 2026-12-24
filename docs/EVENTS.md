@@ -62,7 +62,7 @@ A message for a deleted product is dropped (docs/RETENTION.md). For every other 
 
 - insert-or-ignore the `events` row on `(product_id, event_id)`;
 - upsert the profile and merge `traits` when the event carried any;
-- upsert `event_names` from the stored event row: `first_seen_at` is the smallest and `last_seen_at` the largest `received_at`, so a replay changes neither.
+- upsert `event_names` from the stored event row: `first_seen_at` is the smallest and `last_seen_at` the largest `received_at`, so a replay changes neither. A real event takes over a name only a sample had (docs/HOME.md, "The sample event").
 
 Every statement is safe to run twice. On an error the message is retried (not acked); after `max_retries` (5, `wrangler.jsonc`) Cloudflare moves it to `catalyst-dlq`. A message that is not a valid `event` is logged and acked. After the store, `processEvent` matches the product's rules and publishes deliveries (docs/RULES.md); an event more than 24 hours old starts no rule.
 
@@ -87,8 +87,8 @@ The words for each entry are in `src/worker/explain.ts`.
 
 All need the session and a product of the session's account (`404` otherwise).
 
-- `GET /api/products/:id/events`: newest first by `received_at` (then `event_id`), 50 a page. Filters `name`, `user_id` and `event_id` (exact). `next_before` is the cursor for the next page (`?before=…`), `null` on the last page. Each event has `outcomes` (above, or `null`); an entry with a `rule_id` also has `rule_name` and `delivery` (`{ id, status }`, or `null`).
-- `GET /api/products/:id/event-names`: each name once with `first_seen_at` and `last_seen_at`, by name.
+- `GET /api/products/:id/events`: newest first by `received_at` (then `event_id`), 50 a page. Filters `name`, `user_id` and `event_id` (exact). `next_before` is the cursor for the next page (`?before=…`), `null` on the last page. Each event has `outcomes` (above, or `null`); an entry with a `rule_id` also has `rule_name` and `delivery` (`{ id, status }`, or `null`). `sample` is `true` for one sent from Home.
+- `GET /api/products/:id/event-names`: each name once with `first_seen_at`, `last_seen_at` and `sample` (only a sample event had this name so far), by name.
 - `GET /api/products/:id/users/:userId`: `profile` (`traits`, `created_at`, `updated_at`, or `null` for an unknown user), that user's latest 50 `events`, `mediums` (those with a per-user address) and `unsubscribed` (`medium`, `source`, `created_at`). An unknown user answers `200` with `profile: null` and no events.
 - `GET /api/products/:id/users`: last updated first by `updated_at`, 50 a page, with `before` as above. `search` keeps the users whose id starts with it (exact case), and those with exactly that address in a trait a channel kind sends to, however it is written. `address_traits` names those traits. An event without traits does not change `updated_at`.
 - `GET /api/products/:id/users/:userId/timeline`: that user's events, messages and unsubscribes together, newest first, 50 a page: `{ type: "event", at, event }`, `{ type: "message", at, delivery }`, `{ type: "unsubscribe", at, medium, source }`. An unsubscribe that was undone is gone.
@@ -99,7 +99,7 @@ All need the session and a product of the session's account (`404` otherwise).
 
 How every screen is built: docs/SCREENS.md.
 
-**Home** (default product screen): one-click **Create key & copy prompt** creates a write key and embeds it once inside a complete agent setup prompt (host, product id, key, `/v1/ping`, `/v1/track`, `/v1/identify`, required traits from connected channels, and events/properties/traits from active rules). It also shows live setup status for keys, events, channels, and rules, plus a collapsible manual `curl`.
+**Home**: docs/HOME.md.
 
 **Events** (product menu): received time, event name and user id; a row opens a drawer with `event_id`, both times, the properties and **What this event did**: one line per rule, like "Big spender: not sent. properties.total was 200, needs at least 1000.", with a link to the message or the rule. With no listener it offers to create a rule for that event. Filter by event name and user id (kept in the URL), **Older** loads the next 50. The list updates every 5 seconds while the tab is visible, and an open drawer stays open. With no events it offers the same one-click **Create key & copy prompt** flow and ready `curl` for this host.
 

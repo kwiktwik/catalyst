@@ -429,6 +429,35 @@ export const whatsappCloud: ChannelAdapter = {
   label: 'WhatsApp',
   recipientTrait: 'phone',
   idempotent: false,
+  setup: [
+    {
+      need: 'A Meta app with a WhatsApp number',
+      where:
+        'Meta for Developers → My Apps → your app → WhatsApp. Its free test number is enough to try things out; it can message only the numbers you add there.',
+      url: 'https://developers.facebook.com/apps',
+    },
+    {
+      need: 'The phone number ID and the WhatsApp Business Account ID',
+      where:
+        'In that app, WhatsApp → API Setup, under the sending number. Neither is the phone number itself.',
+    },
+    {
+      need: 'An access token that does not expire',
+      where:
+        'Business Settings → Users → System users: add one, give it the app and the WhatsApp account, and generate a token with whatsapp_business_messaging and whatsapp_business_management.',
+      url: 'https://business.facebook.com/settings/system-users',
+    },
+    {
+      need: 'An approved template',
+      where:
+        'WhatsApp Manager → Message templates. Meta lets a business start a chat only with a template it approved.',
+      url: 'https://business.facebook.com/wa/manage/message-templates',
+    },
+    {
+      need: 'The app secret, if you want delivery updates and STOP replies',
+      where: 'In the same app, App settings → Basic. You can add it later.',
+    },
+  ],
   configFields: [
     {
       key: 'phone_number_id',

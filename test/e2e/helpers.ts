@@ -43,20 +43,31 @@ export function countAccounts(email: string): number {
   return n
 }
 
+/** `/products`: the list, or the first login's one question. */
+const productsHeading = /^(Products|What is your product called\?)$/
+
 /** Logs in with the `dev` provider (.dev.vars: LOGIN_PROVIDERS=dev). */
 export async function fillLogin(page: Page, email: string): Promise<void> {
   await page.getByLabel('Email').fill(email)
   await page.getByRole('button', { name: 'Continue' }).click()
 }
 
-/** Logs in through the screen (the first login makes the account) and waits for Products. */
+/** Logs in through the screen (the first login makes the account) and waits for Products, or for the question that a first login gets instead. */
 export async function logIn(page: Page, email = newEmail()): Promise<string> {
   await page.goto('/login')
   await fillLogin(page, email)
   await expect(
-    page.getByRole('heading', { name: 'Products', exact: true }),
+    page.getByRole('heading', { name: productsHeading }),
   ).toBeVisible()
   return email
+}
+
+/** Answers the question that comes before a rule is turned on. */
+export async function confirmTurnOn(page: Page): Promise<void> {
+  await page
+    .getByRole('alertdialog')
+    .getByRole('button', { name: 'Turn on' })
+    .click()
 }
 
 /** Opens the `⋯` menu of a row or card and chooses one of its actions. */
@@ -72,8 +83,15 @@ export async function chooseMore(
 /** Creates a product from the Products screen and returns its id from the URL. */
 export async function createProduct(page: Page, name: string): Promise<string> {
   await page.goto('/products')
-  await page.getByRole('button', { name: 'Create product' }).click()
-  await page.getByLabel('Product name').fill(name)
+  await expect(
+    page.getByRole('heading', { name: productsHeading }),
+  ).toBeVisible()
+  // With no product yet, the form is already there.
+  const field = page.getByLabel('Product name')
+  if ((await field.count()) === 0) {
+    await page.getByRole('button', { name: 'Create product' }).click()
+  }
+  await field.fill(name)
   await page.getByRole('button', { name: 'Create product' }).click()
   await expect(page).toHaveURL(/\/products\/prod_[^/]+\/home$/)
   const match = /\/products\/(prod_[^/]+)\//.exec(page.url())

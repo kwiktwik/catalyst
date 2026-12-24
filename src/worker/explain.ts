@@ -348,28 +348,40 @@ function needWords(op: string | undefined, needed: string): string {
   }
 }
 
+/** "properties.total was 200, needs at least 1000." */
+export function conditionSentence(
+  outcome: Extract<Outcome, { result: 'condition_failed' }>,
+): string {
+  const { path, op, found, needed } = outcome
+  if (path === undefined) {
+    return 'Its conditions cannot be read. Open the rule and save it again.'
+  }
+  const was =
+    found === undefined || found === 'null'
+      ? 'was not set'
+      : `was ${valueWords(found, needed)}`
+  const need = needWords(
+    op,
+    needed === undefined ? '' : valueWords(needed, found),
+  )
+  return `${path} ${was}, ${need}.`
+}
+
+export const tooOldSentence =
+  'This event happened more than 24 hours before it reached Catalyst, and an event that old starts no rule.'
+
+export const sampleSentence =
+  'Nothing. This is a sample event sent from Home, and a sample starts no rule.'
+
 /** One result of an event as a sentence. `rule` is the rule's name. */
 export function outcomeSentence(outcome: Outcome, rule: string): string {
   switch (outcome.result) {
     case 'matched':
       return `${rule}: matched.`
-    case 'condition_failed': {
-      const { path, op, found, needed } = outcome
-      if (path === undefined) {
-        return `${rule}: not sent. Its conditions cannot be read. Open the rule and save it again.`
-      }
-      const was =
-        found === undefined || found === 'null'
-          ? 'was not set'
-          : `was ${valueWords(found, needed)}`
-      const need = needWords(
-        op,
-        needed === undefined ? '' : valueWords(needed, found),
-      )
-      return `${rule}: not sent. ${path} ${was}, ${need}.`
-    }
+    case 'condition_failed':
+      return `${rule}: not sent. ${conditionSentence(outcome)}`
     case 'too_old':
-      return 'Nothing was sent. This event happened more than 24 hours before it reached Catalyst, and an event that old starts no rule.'
+      return `Nothing was sent. ${tooOldSentence}`
     case 'more':
       return `and ${outcome.count} more`
   }

@@ -63,6 +63,8 @@ Set the var `ALLOW_SIGNUP` in `wrangler.jsonc` to `"false"` (any value but `"tru
 
 ## Products
 
+With no product yet, `/products` asks one question, the product's name, and opens the new product's Home (docs/HOME.md).
+
 `GET /api/products`, `POST /api/products` (`name`), `GET /api/products/:id`, `PATCH /api/products/:id` (rename). A product belongs to the account that created it. Every `/api/products/:id/…` route first checks that the product belongs to the session's account and has no `deleted_at`; anything else answers `404 not_found`, so another account cannot tell the product exists. `DELETE /api/products/:id` sets `deleted_at`, and `GET /api/products/:id/settings` is what the Settings screen shows: docs/RETENTION.md. The menu, the addresses and the shared parts of the screens: docs/SCREENS.md.
 
 ## Write keys

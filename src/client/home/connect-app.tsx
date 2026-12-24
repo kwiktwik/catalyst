@@ -1,0 +1,124 @@
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { limits } from '../../worker/limits'
+import { api, unwrap } from '../api'
+import {
+  Button,
+  Callout,
+  CodeBlock,
+  CopyButton,
+  ErrorLine,
+  errorFor,
+} from '../ui'
+import { statusKey } from './model'
+import type { SetupPrompt } from './setup-prompt'
+
+/** One event without any code, marked as a sample, so the next steps have something to show. */
+function SampleEvent({ productId }: { productId: string }) {
+  const queryClient = useQueryClient()
+  const send = useMutation({
+    mutationFn: () =>
+      unwrap(
+        api.products[':id']['sample-event'].$post({ param: { id: productId } }),
+      ),
+    onSettled: () =>
+      Promise.all(
+        [statusKey(productId), ['event-names', productId]].map((queryKey) =>
+          queryClient.invalidateQueries({ queryKey }),
+        ),
+      ),
+  })
+  return (
+    <div className="space-y-3">
+      <h3 className="font-semibold">No code at hand?</h3>
+      <p className="text-muted">
+        Send a sample event to try the next steps. It starts no rule, and this
+        step still waits for an event from your app.
+      </p>
+      <Button
+        variant="quiet"
+        disabled={send.isPending}
+        onClick={() => send.mutate()}
+      >
+        {send.isPending ? 'Sending…' : 'Send a sample event'}
+      </Button>
+      <ErrorLine message={errorFor(send.error, null)} />
+      {send.data ? (
+        <Callout tone="good" role="status">
+          Sample {send.data.event.name} received. You can go on with the next
+          steps and connect your app later.
+        </Callout>
+      ) : null}
+    </div>
+  )
+}
+
+/** What step 1 holds: the prompt for an agent, one call to make by hand, and a sample event. */
+export function ConnectApp({
+  productId,
+  setup,
+  sample,
+}: {
+  productId: string
+  setup: SetupPrompt
+  /** A sample event may be sent: no rule is on. */
+  sample: boolean
+}) {
+  const { freshKey, autoCopied, prompt, curl, atKeyLimit, create } = setup
+  return (
+    <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
+      <div className="min-w-0 space-y-3">
+        <h3 className="font-semibold">With your coding agent</h3>
+        <p className="text-muted">
+          {freshKey ? (
+            <>
+              {autoCopied
+                ? 'Prompt copied with your new write key'
+                : 'Your setup prompt is ready'}
+              . Key <code className="font-mono">ck_…{freshKey.slice(-4)}</code>{' '}
+              is in the prompt below. It is shown only once: after you leave or
+              reload, only the last 4 characters remain.
+            </>
+          ) : atKeyLimit ? (
+            `This product already has ${limits.activeWriteKeysPerProduct} active keys. Revoke one under Settings → Write keys to create another here, or copy the prompt below.`
+          ) : (
+            'Creates a write key and copies one prompt that holds it. Paste it into your agent.'
+          )}
+        </p>
+        <div className="flex flex-wrap gap-2">
+          {freshKey ? (
+            <>
+              <CopyButton text={prompt} label="Copy prompt" />
+              <CopyButton
+                text={freshKey}
+                label="Copy key only"
+                variant="quiet"
+              />
+            </>
+          ) : (
+            <>
+              <Button
+                disabled={atKeyLimit || create.isPending}
+                onClick={() => create.mutate()}
+              >
+                {create.isPending ? 'Creating…' : 'Create key & copy prompt'}
+              </Button>
+              <CopyButton text={prompt} label="Copy prompt" variant="quiet" />
+            </>
+          )}
+        </div>
+        <ErrorLine message={errorFor(create.error, null)} />
+        <CodeBlock label="Prompt for your agent" tall>
+          {prompt}
+        </CodeBlock>
+      </div>
+      <div className="min-w-0 space-y-6">
+        <div className="space-y-3">
+          <h3 className="font-semibold">Or make the call yourself</h3>
+          <CodeBlock label="Command to send an event">{curl}</CodeBlock>
+          <CopyButton text={curl} label="Copy call" variant="quiet" />
+        </div>
+        {sample ? <SampleEvent productId={productId} /> : null}
+      </div>
+    </div>
+  )
+}

@@ -1,7 +1,14 @@
 import { createHmac } from 'node:crypto'
 import type { Page } from '@playwright/test'
 import { accountId, phoneNumberId } from '../fixtures/whatsapp-templates'
-import { chooseMore, createProduct, expect, logIn, test } from './helpers'
+import {
+  chooseMore,
+  confirmTurnOn,
+  createProduct,
+  expect,
+  logIn,
+  test,
+} from './helpers'
 import { api, listRules, writeKey } from './rules-setup'
 
 /** The template list, the picker and delivery updates, against the fake Graph API of `channels-worker.ts`. */
@@ -220,6 +227,7 @@ test('without the account id the name is typed as before; a rule whose template 
   await expect(page.getByLabel(/^Button values/)).toHaveCount(0)
   await page.getByRole('button', { name: 'Create rule' }).click()
   await page.getByRole('button', { name: 'Turn on' }).click()
+  await confirmTurnOn(page)
   await expect(page.getByRole('button', { name: 'Turn off' })).toBeVisible()
   await page.getByRole('link', { name: 'Back to rules' }).click()
   await expect(page.getByRole('link', { name: 'Edit' })).toBeVisible()

@@ -8,6 +8,7 @@ import { eventRoutes } from './api/events'
 import { peopleRoutes } from './api/people'
 import { productRoutes } from './api/products'
 import { ruleRoutes } from './api/rules'
+import { statusRoutes } from './api/status'
 import { authRoutes } from './auth/routes'
 import { requireSession } from './auth/session'
 import { callbackRoutes } from './callbacks'
@@ -128,6 +129,7 @@ const api = new Hono<AppEnv>()
   .route('/products/:id', channelRoutes)
   .route('/products/:id', ruleRoutes)
   .route('/products/:id', deliveryRoutes)
+  .route('/products/:id', statusRoutes)
   .route('/channel-kinds', channelKindRoutes)
 
 api.all('*', notFound)

@@ -52,6 +52,21 @@ export const limits = {
   /** One page of the People screen, and of one person's timeline. */
   peoplePerPage: 50,
   timelinePerPage: 50,
+  /** Before a rule is turned on: the days its event is counted over, and the latest events its conditions are tried on. */
+  reachDays: 7,
+  reachEvents: 500,
+  /** Home, "Needs attention" (`src/worker/status.ts`). */
+  attention: {
+    /** A live rule whose event has not arrived for this long. */
+    silentMs: 7 * 24 * 60 * 60 * 1000,
+    /** Of at least `messages` in `windowMs`, more than `share` skipped or failed for one reason. */
+    windowMs: 24 * 60 * 60 * 1000,
+    messages: 20,
+    share: 0.1,
+  },
+  /** The totals on Home. */
+  totalsMs: 7 * 24 * 60 * 60 * 1000,
+  latestMessages: 5,
   leaseQueuedMs: 10 * 60_000,
   leaseSendingMs: 2 * 60_000,
   dueRowsPerTick: 1000,

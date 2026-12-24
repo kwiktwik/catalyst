@@ -41,6 +41,8 @@ function eventJson(row: EventRow, outcomes: OutcomeJson[] | null) {
     occurred_at: isoTime(row.occurredAt),
     received_at: isoTime(row.receivedAt),
     properties: parseObject(row.properties),
+    /** Sent from Home to try things out. It started no rule. */
+    sample: row.sample,
     /** What the event did, per rule. `null`: not recorded. Empty: no rule listened. */
     outcomes,
   }
@@ -214,6 +216,8 @@ export const eventRoutes = new Hono<AppEnv>()
         name: row.name,
         first_seen_at: isoTime(row.firstSeenAt),
         last_seen_at: isoTime(row.lastSeenAt),
+        /** Only sample events had this name so far. */
+        sample: row.sample,
       })),
     })
   })

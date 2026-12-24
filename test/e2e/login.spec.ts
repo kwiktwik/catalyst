@@ -10,7 +10,7 @@ test('R2: log out, then log in again as the same account', async ({ page }) => {
 
   await fillLogin(page, email.toUpperCase())
   await expect(
-    page.getByRole('heading', { name: 'Products', exact: true }),
+    page.getByRole('heading', { name: 'What is your product called?' }),
   ).toBeVisible()
   await expect(page.getByText(email)).toBeVisible()
   expect(countAccounts(email)).toBe(1)
