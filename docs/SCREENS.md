@@ -1,6 +1,6 @@
 # Screens
 
-How the app a person logs in to is put together. What each screen shows is with its subject: [ACCOUNTS.md](ACCOUNTS.md), [HOME.md](HOME.md), [EVENTS.md](EVENTS.md), [CHANNELS.md](CHANNELS.md), [RULES.md](RULES.md), [MCP.md](MCP.md), [CHANGES.md](CHANGES.md), [RETENTION.md](RETENTION.md).
+How the app a person logs in to is put together. What each screen shows is with its subject: [ACCOUNTS.md](ACCOUNTS.md), [HOME.md](HOME.md), [EVENTS.md](EVENTS.md), [CHANNELS.md](CHANNELS.md), [RULES.md](RULES.md), [FLOWS.md](FLOWS.md), [MCP.md](MCP.md), [CHANGES.md](CHANGES.md), [RETENTION.md](RETENTION.md).
 
 ## Where the code is
 
@@ -11,16 +11,17 @@ How the app a person logs in to is put together. What each screen shows is with 
 | Colours, type and spacing              | `src/client/styles.css`                 |
 | The shared parts                       | `src/client/ui/`, imported from `../ui` |
 | One file per screen                    | `src/client/pages/`                     |
-| The checks every screen has to pass    | `test/e2e/screens.spec.ts`              |
+| The checks every screen has to pass    | `check` in `test/e2e/screen-check.ts`   |
 
 ## Menu and addresses
 
-All under `/products/:productId`. The menu has only screens that exist.
+All under `/products/:productId`. The menu has only screens that exist, and Flows only while its preview feature is on (docs/DEPLOY.md): `GET /api/products/:id` answers `preview`, the list of what is on. Without it, its addresses are unknown ones.
 
 | Menu     | Address                                                                            |
 | -------- | ---------------------------------------------------------------------------------- |
 | Home     | `/home`                                                                            |
 | Rules    | `/rules`, `/rules/new`, `/rules/:ruleId`, `/rules/:ruleId/test`                    |
+| Flows    | `/flows`, `/flows/new`, `/flows/:flowId`                                           |
 | Messages | `/messages`, `/messages/:deliveryId` (the list with that message open)             |
 | People   | `/people`, `/people/:userId`                                                       |
 | Events   | `/events`                                                                          |
@@ -63,6 +64,8 @@ A button on Home passes `state={fromHome}` (`src/client/paths.ts`). The screen i
 
 An editor renders `<UnsavedGuard dirty={…} />` (`src/client/unsaved.tsx`). While `dirty` is true, a link, Back, Forward and **Log out** ask "Leave without saving?", and closing or reloading the tab shows the browser's own question. The rule editor compares the form with what was last saved, so a change that is undone does not ask. An editor that goes to another screen after a save sets `dirty` to false first, inside `flushSync`.
 
+An editor that saves by itself, like the flow builder, also passes `save`: leaving then saves first, and asks only when that fails.
+
 An editor of something that has a `revision` keeps the one its form was filled in from and sends it with the save (docs/CHANGES.md).
 
 ## Lists that update by themselves
@@ -71,7 +74,7 @@ Spread `live` (`src/client/api.ts`) into a query to ask again every 5 seconds wh
 
 ## Checks
 
-`test/e2e/screens.spec.ts` opens every screen empty and filled, at 1280 and 390 pixels wide, with names and ids as long as a customer may make them. On each one: axe finds nothing serious or critical, the page does not scroll sideways, and every link, button and input is inside the screen. It also follows every old address and uses a drawer, a menu and a question by keyboard alone. Add a new screen, drawer or dialog there. It leaves a picture of each in `test-results/screens/`.
+`test/e2e/screens.spec.ts` opens every screen empty and filled, at 1280 and 390 pixels wide, with names and ids as long as a customer may make them. On each one: axe finds nothing serious or critical, the page does not scroll sideways, and every link, button and input is inside the screen. It also follows every old address and uses a drawer, a menu and a question by keyboard alone. Add a new screen, drawer or dialog there; those of flows are in `flows.spec.ts`, on the dev server that has them on. It leaves a picture of each in `test-results/screens/`.
 
 ```sh
 pnpm exec playwright test screens.spec.ts

@@ -10,6 +10,7 @@ import {
   type FlowStep,
   readDraft,
 } from '../flows/definition'
+import { isSame } from '../flows/same'
 import { tryFlow } from '../flows/try'
 import { isoTime } from '../http'
 import { limits } from '../limits'
@@ -79,20 +80,27 @@ function checkName(raw: string): string {
 }
 
 /** The version new people enter, and how many people are in the flow, on any version. */
-type Standing = { version: number | null; inside: number }
+type Standing = {
+  version: { number: number; definition: string } | null
+  inside: number
+}
 
 const neverPublished: Standing = { version: null, inside: 0 }
 
 function flowJson(row: FlowRow, { version, inside }: Standing) {
+  // Written by `readDraft` and `publishFlow` only.
+  const draft = JSON.parse(row.draft) as FlowDraft
   return {
     id: row.id,
     name: row.name,
     status: row.status,
     /** The number of the last published version, `null` before the first. */
-    live_version: version,
+    live_version: version?.number ?? null,
+    /** The draft is not what was last published. `false` before the first time. */
+    unpublished_changes:
+      version !== null && !isSame(draft, JSON.parse(version.definition)),
     people_inside: inside,
-    // Written by `readDraft` only.
-    draft: JSON.parse(row.draft) as FlowDraft,
+    draft,
     /** When Test was last run on the draft as it is now; `null` after an edit of it. */
     tested_at: isoTime(row.testedAt),
     created_at: isoTime(row.createdAt),
@@ -107,7 +115,10 @@ async function withStanding(env: Bindings, row: FlowRow) {
   const db = getDb(env)
   const [[version], [people]] = await db.batch([
     db
-      .select({ number: flowVersions.number })
+      .select({
+        number: flowVersions.number,
+        definition: flowVersions.definition,
+      })
       .from(flowVersions)
       .where(eq(flowVersions.id, row.liveVersionId)),
     db
@@ -116,7 +127,7 @@ async function withStanding(env: Bindings, row: FlowRow) {
       .where(and(eq(flowRuns.flowId, row.id), sql`status = 'active'`)),
   ])
   return flowJson(row, {
-    version: version?.number ?? null,
+    version: version ?? null,
     inside: people?.inside ?? 0,
   })
 }
@@ -169,13 +180,17 @@ async function findFlow(
   return row ?? null
 }
 
-async function requireFlow(env: Bindings, productId: string, flowId: string) {
+export async function requireFlow(
+  env: Bindings,
+  productId: string,
+  flowId: string,
+) {
   const row = await findFlow(env, productId, flowId)
   if (!row) throw notFound('There is no flow with this id.')
   return row
 }
 
-function changedFlow(env: Bindings, row: FlowRow): Promise<Refusal> {
+export function changedFlow(env: Bindings, row: FlowRow): Promise<Refusal> {
   return changedRefusal(env, 'flow', { ...row, revision: row.draftRevision })
 }
 
@@ -448,8 +463,16 @@ function withMessages(
 }
 
 /** The whole check: the draft by itself, and its messages against the providers' templates of now. */
-async function checkWhole(env: Bindings, productId: string, row: FlowRow) {
-  const { problems, flow, messages } = await checkDraft(env, productId, row)
+export async function checkWhole(
+  env: Bindings,
+  productId: string,
+  row: FlowRow,
+) {
+  const { problems, warnings, flow, messages, channels } = await checkDraft(
+    env,
+    productId,
+    row,
+  )
   const compared = await Promise.all(
     // A draft with more messages than a flow has steps is refused as it is.
     messages
@@ -460,6 +483,7 @@ async function checkWhole(env: Bindings, productId: string, row: FlowRow) {
       })),
   )
   return {
+    channels,
     /** Empty: the draft is a whole flow. */
     problems: [
       ...problems,
@@ -475,16 +499,19 @@ async function checkWhole(env: Bindings, productId: string, row: FlowRow) {
           : [],
       ),
     ],
-    warnings: compared.flatMap(({ stepId, unchecked }) =>
-      unchecked === null
-        ? []
-        : [
-            {
-              step_id: stepId,
-              message: `The template could not be checked. ${unchecked}`,
-            },
-          ],
-    ),
+    warnings: [
+      ...warnings,
+      ...compared.flatMap(({ stepId, unchecked }) =>
+        unchecked === null
+          ? []
+          : [
+              {
+                step_id: stepId,
+                message: `The template could not be checked. ${unchecked}`,
+              },
+            ],
+      ),
+    ],
     /** Each message completed from its template, as when a rule is turned on. */
     flow:
       flow &&
@@ -498,15 +525,22 @@ async function checkWhole(env: Bindings, productId: string, row: FlowRow) {
 /**
  * Everything that is missing or wrong in the draft, all at once, each with its
  * step. It also asks the providers for the templates the messages use; one that
- * cannot be asked is a warning, not a problem. It stores nothing.
+ * cannot be asked is a warning, not a problem. Without `templates` it asks
+ * nobody: the builder checks after every save, and holds the list itself. It
+ * stores nothing.
  */
 export async function checkFlowDraft(
   env: Bindings,
   productId: string,
   flowId: string,
+  { templates }: { templates: boolean },
 ) {
   const row = await requireFlow(env, productId, flowId)
-  const { problems, warnings } = await checkWhole(env, productId, row)
+  const { problems, warnings } = await (templates ? checkWhole : checkDraft)(
+    env,
+    productId,
+    row,
+  )
   return {
     problems,
     warnings,
@@ -515,7 +549,7 @@ export async function checkFlowDraft(
   }
 }
 
-function unfinished(problems: FlowProblem[], then: string): Refusal {
+export function unfinished(problems: FlowProblem[], then: string): Refusal {
   return new Refusal(
     409,
     'flow_has_problems',
@@ -568,10 +602,12 @@ export async function publishFlow(
            (SELECT coalesce(max(number), 0) + 1 FROM flow_versions WHERE flow_id = ?1), ?4, ?5
          FROM flows WHERE ${stillChecked}`,
       ).bind(row.id, row.draftRevision, versionId, definition, now),
+      // The draft becomes what was published, completed from its templates, so
+      // the two are the same until the next edit.
       env.DB.prepare(
-        `UPDATE flows SET status = 'on', live_version_id = ?3, updated_at = ?4, draft_revision = draft_revision + 1
+        `UPDATE flows SET status = 'on', live_version_id = ?3, updated_at = ?4, draft = ?5, draft_revision = draft_revision + 1
          WHERE ${stillChecked}`,
-      ).bind(row.id, row.draftRevision, versionId, now),
+      ).bind(row.id, row.draftRevision, versionId, now, definition),
       plain(
         env,
         recordChange(env, {
@@ -596,21 +632,14 @@ export async function publishFlow(
   return { flow: await readFlow(env, productId, flowId), warnings }
 }
 
-/**
- * Test: the way one stored event of the trigger's name would take its person
- * through the draft, waits skipped. It sends nothing; it keeps only `tested_at`.
- */
-export async function testFlow(
+/** The stored event a flow is tried with. */
+export async function triggerEvent(
   env: Bindings,
   productId: string,
-  flowId: string,
+  flow: Flow,
   eventId: string,
 ) {
-  const row = await requireFlow(env, productId, flowId)
-  const { problems, flow, channels } = await checkDraft(env, productId, row)
-  if (!flow) throw unfinished(problems, 'test it')
-  const db = getDb(env)
-  const [event] = await db
+  const [event] = await getDb(env)
     .select()
     .from(events)
     .where(
@@ -627,10 +656,27 @@ export async function testFlow(
       `There is no ${flow.trigger.event} event with this id. Choose another one.`,
     )
   }
+  return event
+}
+
+/**
+ * Test: the way one stored event of the trigger's name would take its person
+ * through the draft, waits skipped. It sends nothing; it keeps only `tested_at`.
+ */
+export async function testFlow(
+  env: Bindings,
+  productId: string,
+  flowId: string,
+  eventId: string,
+) {
+  const row = await requireFlow(env, productId, flowId)
+  const { problems, flow, channels } = await checkDraft(env, productId, row)
+  if (!flow) throw unfinished(problems, 'test it')
+  const event = await triggerEvent(env, productId, flow, eventId)
   const tried = await tryFlow(env, productId, flow, channels, event)
   const now = Date.now()
   // An edit saved meanwhile is not what was tested.
-  await db
+  await getDb(env)
     .update(flows)
     .set({ testedAt: now })
     .where(
@@ -653,5 +699,7 @@ export async function testFlow(
     /** The steps the person passes, in order. */
     path: tried.path,
     tested_at: isoTime(now),
+    /** The revision that was tested. */
+    revision: row.draftRevision,
   }
 }

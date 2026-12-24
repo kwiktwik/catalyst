@@ -89,6 +89,11 @@ it('8.2: every flow route answers 404 with the var empty, and then stores nothin
       ['PATCH', `${base}/${flow.id}`, { name: 'Other' }],
       ['GET', `${base}/${flow.id}/check`],
       ['POST', `${base}/${flow.id}/test`, { event_id: 'e1' }],
+      [
+        'POST',
+        `${base}/${flow.id}/send`,
+        { event_id: 'e1', trait: 'phone', to: '1' },
+      ],
       ['POST', `${base}/${flow.id}/publish`, {}],
       ['POST', `${base}/${flow.id}/turn-off`, {}],
       ['DELETE', `${base}/${flow.id}`],
@@ -447,7 +452,7 @@ it("8.1: the check holds each message against the provider's template, and warns
   })
   const flow = await createFlowOk(
     owner,
-    around([step('s1', 'nothing_like_it'), step('s2', 'nor_this')]),
+    around([step('s1', 'nothing_like_it'), wait('w'), step('s2', 'nor_this')]),
   )
   const checked = await checkOk(owner, flow.id)
   expect(checked.warnings).toEqual([])
@@ -460,6 +465,10 @@ it("8.1: the check holds each message against the provider's template, and warns
   const unchecked = await checkOk(owner, flow.id)
   expect(unchecked.problems).toEqual([])
   expect(unchecked.warnings.map((w) => w.step_id)).toEqual(['s1', 's2'])
+
+  // The builder's check after each save does not ask the provider at all.
+  const quick = await flowCall(owner, 'GET', `/${flow.id}/check?templates=skip`)
+  expect(await quick.json()).toMatchObject({ problems: [], warnings: [] })
 })
 
 it('8.2: a write leaves one row in the log, a check none', async () => {

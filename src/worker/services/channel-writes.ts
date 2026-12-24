@@ -374,6 +374,9 @@ export async function checkTestSend(
   return { row, adapter, message, to }
 }
 
+/** Whom a test message is written to, whoever's address it goes to. */
+export const testUserId = 'catalyst_test_user'
+
 /**
  * Calls the adapter's `send` once with a sample event and user, and records
  * no delivery. `channelBroken` sets the channel to `error`; a success sets it
@@ -419,7 +422,7 @@ export async function testChannel(
 
   const now = Date.now()
   const at = new Date(now).toISOString()
-  const userId = 'catalyst_test_user'
+  const userId = testUserId
   const traits: Config =
     adapter.recipientTrait && to ? { [adapter.recipientTrait]: to } : {}
   const result = await adapter

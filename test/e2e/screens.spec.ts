@@ -1,5 +1,3 @@
-/// <reference lib="dom" />
-import AxeBuilder from '@axe-core/playwright'
 import type { Page } from '@playwright/test'
 import { accountId, phoneNumberId } from '../fixtures/whatsapp-templates'
 import { createProduct, expect, logIn, test } from './helpers'
@@ -13,6 +11,7 @@ import {
   startLocalReceiver,
   writeKey,
 } from './rules-setup'
+import { check, sizes } from './screen-check'
 
 /**
  * KWIK-2167: every screen at a laptop's and a phone's width. On each one an
@@ -30,57 +29,9 @@ test.afterAll(async () => {
   await receiver.close()
 })
 
-const sizes = [
-  { name: 'laptop', width: 1280, height: 800 },
-  { name: 'phone', width: 390, height: 844 },
-]
-
 /** Names and ids as long as a customer may make them. */
 const longName = `Reminder for ${'a_very_long_name_without_a_break_'.repeat(2)}`
 const longUser = `user_${'0123456789abcdef'.repeat(4)}`
-
-async function check(page: Page, screen: string, size: string) {
-  await expect(page.locator('.animate-pulse')).toHaveCount(0)
-  await page.screenshot({
-    path: `test-results/screens/${size}-${screen.replaceAll(' ', '-')}.png`,
-    // A full-page picture resizes the page, which closes an open menu.
-    fullPage: (await page.getByRole('menu').count()) === 0,
-  })
-  const found = await page.evaluate(() => {
-    const root = document.documentElement
-    const modal = document.querySelector('dialog[open]')
-    const wide = [root, ...(modal ? [modal] : [])]
-      .filter((element) => element.scrollWidth > element.clientWidth)
-      .map((element) => `${element.tagName} scrolls sideways`)
-    if (wide.length > 0) {
-      const last = [...document.querySelectorAll('body *')]
-        .filter((el) => el.getBoundingClientRect().right > root.clientWidth + 1)
-        .at(-1)
-      wide.push(`because of: ${last?.outerHTML.slice(0, 300)}`)
-    }
-    const outside = [
-      ...(modal ?? document).querySelectorAll(
-        'a, button, input, select, textarea',
-      ),
-    ]
-      .filter((element) => element.checkVisibility())
-      .filter((element) => {
-        const box = element.getBoundingClientRect()
-        return box.left < 0 || box.right > root.clientWidth + 0.5
-      })
-      .map((element) => `outside the screen: ${element.outerHTML}`)
-    return [...wide, ...outside]
-  })
-  expect(found, screen).toEqual([])
-
-  const { violations } = await new AxeBuilder({ page }).analyze()
-  expect(
-    violations
-      .filter(({ impact }) => impact === 'serious' || impact === 'critical')
-      .map(({ id, nodes }) => `${id}: ${nodes.map((n) => n.html).join('\n')}`),
-    screen,
-  ).toEqual([])
-}
 
 async function connect(page: Page, productId: string, body: unknown) {
   const made = await api<{ channel: { id: string } }>(
@@ -186,6 +137,13 @@ for (const { name: size, width, height } of sizes) {
         await page.goto(`/products/${productId}/${path}`)
         await expect(page.getByRole('heading', { name: heading })).toBeVisible()
         await check(page, `${path.replaceAll('/', ' ')} empty`, size)
+      }
+
+      // Flows are not finished: without the preview feature nothing leads there.
+      await expect(page.getByRole('link', { name: 'Flows' })).toHaveCount(0)
+      for (const path of ['flows', 'flows/new', 'flows/flow_1']) {
+        await page.goto(`/products/${productId}/${path}`)
+        await expect(page).toHaveURL(/\/products$/)
       }
     })
 

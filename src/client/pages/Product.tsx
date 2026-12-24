@@ -4,10 +4,11 @@ import { api, unwrap } from '../api'
 import { ErrorState, Menu, type MenuItem } from '../ui'
 import { productsKey } from './Products'
 
-/** One entry per screen of a product. */
-const menu = [
+/** One entry per screen of a product. `preview`: only while that part is on. */
+const menu: { to: string; label: string; preview?: 'flows' }[] = [
   { to: 'home', label: 'Home' },
   { to: 'rules', label: 'Rules' },
+  { to: 'flows', label: 'Flows', preview: 'flows' },
   { to: 'messages', label: 'Messages' },
   { to: 'people', label: 'People' },
   { to: 'events', label: 'Events' },
@@ -20,11 +21,23 @@ export function productKey(id: string) {
   return ['product', id] as const
 }
 
+/** The product, and which unfinished parts are on in this installation. */
+export function productQuery(id: string) {
+  return {
+    queryKey: productKey(id),
+    queryFn: () => unwrap(api.products[':id'].$get({ param: { id } })),
+  }
+}
+
 export function useProductId(): string {
   return useParams().productId ?? ''
 }
 
 function ProductMenu({ productId }: { productId: string }) {
+  const product = useQuery(productQuery(productId))
+  const shown = menu.filter(
+    ({ preview }) => !preview || product.data?.preview.includes(preview),
+  )
   const eventNames = useQuery({
     queryKey: ['event-names', productId],
     queryFn: () =>
@@ -58,7 +71,7 @@ function ProductMenu({ productId }: { productId: string }) {
 
   return (
     <ul className="grid grid-cols-3 gap-1 sm:flex lg:flex-col">
-      {menu.map((item) => {
+      {shown.map((item) => {
         const badge = badgeFor[item.to]
         return (
           <li key={item.to}>
@@ -122,10 +135,7 @@ function ProductSwitcher({ id, name }: { id: string; name: string }) {
 
 export function ProductLayout() {
   const id = useProductId()
-  const product = useQuery({
-    queryKey: productKey(id),
-    queryFn: () => unwrap(api.products[':id'].$get({ param: { id } })),
-  })
+  const product = useQuery(productQuery(id))
 
   if (product.isError) {
     return (

@@ -30,6 +30,8 @@ export type FlowProblem = {
   message: string
 }
 
+export type FlowWarning = { step_id: string; message: string }
+
 /** A message step whose channel and fields are right, to be held against the provider's template. */
 export type CheckedMessage = {
   stepId: string
@@ -41,6 +43,8 @@ export type CheckedMessage = {
 export type CheckedFlow = {
   /** In reading order. */
   problems: FlowProblem[]
+  /** What a person should know, and may leave as it is. */
+  warnings: FlowWarning[]
   /** `null` while there are problems. */
   flow: Flow | null
   messages: CheckedMessage[]
@@ -100,6 +104,40 @@ function* allSteps(steps: DraftStep[]): Generator<DraftStep> {
     yield* allSteps(step.yes)
     yield* allSteps(step.no)
   }
+}
+
+/**
+ * The messages a person can reach right after another one, with no wait
+ * between: the two are sent at the same moment.
+ */
+function unorderedMessages(steps: DraftStep[]): string[] {
+  const found: string[] = []
+  /** `after`: a message was passed since the last wait. Answers it for the way out, `null` when nobody comes out. */
+  const pass = (list: DraftStep[], start: boolean): boolean | null => {
+    let after = start
+    for (const step of list) {
+      switch (step.type) {
+        case 'wait':
+          after = false
+          break
+        case 'message':
+          if (after) found.push(step.id)
+          after = true
+          break
+        case 'condition': {
+          const ways = [pass(step.yes, after), pass(step.no, after)]
+          if (ways.every((way) => way === null)) return null
+          after = ways.includes(true)
+          break
+        }
+        case 'end':
+          return null
+      }
+    }
+    return after
+  }
+  pass(steps, false)
+  return found
 }
 
 export function checkFlow(
@@ -294,6 +332,11 @@ export function checkFlow(
 
   return {
     problems,
+    warnings: unorderedMessages(draft.steps).map((step_id) => ({
+      step_id,
+      message:
+        'There is no wait between this message and the one before it, so they may arrive in either order. Add a wait between them if the order matters.',
+    })),
     flow:
       problems.length > 0
         ? null

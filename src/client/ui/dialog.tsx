@@ -115,9 +115,12 @@ export type Question = {
 export function ConfirmDialog({
   question,
   onAnswer,
+  children,
 }: {
   question: Question
   onAnswer: (yes: boolean) => void
+  /** What the person chooses besides yes or no. */
+  children?: ReactNode
 }) {
   const titleId = useId()
   const bodyId = useId()
@@ -139,6 +142,7 @@ export function ConfirmDialog({
         <p id={bodyId} className="text-muted">
           {question.body}
         </p>
+        {children}
         {/* Cancel is first, so it has the focus when this opens. */}
         <div className="flex flex-wrap justify-end gap-2 pt-4">
           <Button variant="quiet" onClick={() => onAnswer(false)}>
