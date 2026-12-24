@@ -1,22 +1,14 @@
-import type { Context } from 'hono'
 import { Hono } from 'hono'
-import { listMediums } from '../channels'
-import { type AppEnv, apiError } from '../http'
+import type { AppEnv } from '../http'
 import { eventFilters, listEventNames, listEvents } from '../services/events'
-import { latestEventsOf, readPerson } from '../services/people'
-import { suppress, unsuppress } from '../suppressions'
-import { deleteUser } from '../user-data'
-import { ownProduct } from './own-product'
+import {
+  deletePerson,
+  latestEventsOf,
+  readPerson,
+  setSubscription,
+} from '../services/people'
+import { actorOf, ownProduct } from './own-product'
 import { filters } from './query'
-
-function unknownMedium(c: Context<AppEnv>) {
-  return apiError(
-    c,
-    400,
-    'invalid_medium',
-    `The medium must be one of: ${listMediums().join(', ')}.`,
-  )
-}
 
 /** `/api/products/:id/…`: what the events consumer stored, and each user's unsubscribes. */
 export const eventRoutes = new Hono<AppEnv>()
@@ -39,27 +31,31 @@ export const eventRoutes = new Hono<AppEnv>()
   })
   /** Removes the user's profile, events and deliveries, like `DELETE /v1/users/:user_id`. */
   .delete('/users/:userId', ownProduct, async (c) => {
-    const deleted = await deleteUser(
+    const deleted = await deletePerson(
       c.env,
       c.var.productId,
+      actorOf(c),
       c.req.param('userId'),
     )
     return c.json({ ok: true as const, deleted })
   })
   .post('/users/:userId/suppressions/:medium', ownProduct, async (c) => {
-    const { userId, medium } = c.req.param()
-    if (!listMediums().includes(medium)) return unknownMedium(c)
-    await suppress(
+    await setSubscription(
       c.env,
-      { productId: c.var.productId, medium, userId },
-      'dashboard',
-      Date.now(),
+      c.var.productId,
+      actorOf(c),
+      c.req.param(),
+      'unsubscribed',
     )
     return c.json({ ok: true as const })
   })
   .delete('/users/:userId/suppressions/:medium', ownProduct, async (c) => {
-    const { userId, medium } = c.req.param()
-    if (!listMediums().includes(medium)) return unknownMedium(c)
-    await unsuppress(c.env, { productId: c.var.productId, medium, userId })
+    await setSubscription(
+      c.env,
+      c.var.productId,
+      actorOf(c),
+      c.req.param(),
+      'resubscribed',
+    )
     return c.json({ ok: true as const })
   })

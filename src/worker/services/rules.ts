@@ -10,7 +10,7 @@ import { fillMessage, parseObject } from '../rule-check'
 import { findChannel } from './channels'
 import { notFound, Refusal } from './refusal'
 
-/** Reading rules, for `/api` and `/mcp`. */
+/** Reading rules, for `/api` and `/mcp`; `rule-writes.ts` changes them. */
 
 export type RuleRow = typeof rules.$inferSelect
 
@@ -43,8 +43,12 @@ export function ruleJson(
     tested_at: isoTime(row.testedAt),
     created_at: isoTime(row.createdAt),
     updated_at: isoTime(row.updatedAt),
+    /** Send it back with an edit, to be told when someone else was faster. */
+    revision: row.revision,
   }
 }
+
+export type RuleJson = ReturnType<typeof ruleJson>
 
 /** Oldest first; deleted rules left out. */
 export async function listRules(env: Bindings, productId: string) {

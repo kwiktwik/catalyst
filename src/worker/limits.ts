@@ -61,6 +61,8 @@ export const limits = {
   /** One page of the People screen, and of one person's timeline. */
   peoplePerPage: 50,
   timelinePerPage: 50,
+  /** One page of "Recent changes" on the Agents screen. */
+  changesPerPage: 50,
   /** Before a rule is turned on: the days its event is counted over, and the latest events its conditions are tried on. */
   reachDays: 7,
   reachEvents: 500,

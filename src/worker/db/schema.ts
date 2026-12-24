@@ -221,6 +221,8 @@ export const channels = sqliteTable(
     createdAt: integer('created_at', { mode: 'number' }).notNull(),
     updatedAt: integer('updated_at', { mode: 'number' }).notNull(),
     deletedAt: integer('deleted_at', { mode: 'number' }),
+    /** Goes up by one with every edit, not when a send changes `status`. */
+    revision: integer('revision', { mode: 'number' }).notNull().default(1),
   },
   (table) => [index('channels_product_id').on(table.productId)],
 )
@@ -255,9 +257,69 @@ export const rules = sqliteTable(
     createdAt: integer('created_at', { mode: 'number' }).notNull(),
     updatedAt: integer('updated_at', { mode: 'number' }).notNull(),
     deletedAt: integer('deleted_at', { mode: 'number' }),
+    /** Goes up by one with every edit, also on and off. Test does not change it. */
+    revision: integer('revision', { mode: 'number' }).notNull().default(1),
   },
   (table) => [
     index('rules_product_event').on(table.productId, table.eventName),
+  ],
+)
+
+export const actorTypes = ['person', 'agent'] as const
+
+export const changeActions = [
+  'created',
+  'edited',
+  'turned_on',
+  'turned_off',
+  'deleted',
+  'revoked',
+  'unsubscribed',
+  'resubscribed',
+] as const
+
+export const changeTargets = [
+  'product',
+  'rule',
+  'channel',
+  'write_key',
+  'agent_key',
+  'user',
+] as const
+
+/**
+ * Who changed what, and when: one row per write by a person or an agent
+ * (`src/worker/services/changes.ts`). It names what changed, never the values,
+ * so no secret can be in it. No foreign keys, as in `agent_keys`.
+ */
+export const changes = sqliteTable(
+  'changes',
+  {
+    id: text('id').primaryKey(),
+    productId: text('product_id').notNull(),
+    actorType: text('actor_type', { enum: actorTypes }).notNull(),
+    /** An `accounts.id` or an `agent_keys.id`. */
+    actorId: text('actor_id').notNull(),
+    action: text('action', { enum: changeActions }).notNull(),
+    targetType: text('target_type', { enum: changeTargets }).notNull(),
+    /** `null` for a user: that id is only in `user_id`. */
+    targetId: text('target_id'),
+    /** The customer's user a write is about. Deleting the user clears it and `details`. */
+    userId: text('user_id'),
+    /** JSON object: `{ name?, fields?, medium? }`. */
+    details: text('details'),
+    createdAt: integer('created_at', { mode: 'number' }).notNull(),
+  },
+  (table) => [
+    index('changes_product_created').on(table.productId, table.createdAt),
+    // The last change of one rule or channel.
+    index('changes_product_target').on(table.productId, table.targetId),
+    // Deleting one user (`user-data.ts`).
+    index('changes_product_user')
+      .on(table.productId, table.userId)
+      .where(sql`user_id IS NOT NULL`),
+    // The nightly prune.
+    index('changes_created').on(table.createdAt),
   ],
 )
 

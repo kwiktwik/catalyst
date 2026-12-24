@@ -3,6 +3,7 @@ import { limits } from '../../worker/limits'
 import { productTask } from '../agent-block'
 import { AgentBlock, agentKeysQuery } from '../agent-key'
 import { api, live, unwrap } from '../api'
+import { RecentChanges } from '../changes'
 import {
   Button,
   type Column,
@@ -164,6 +165,7 @@ export function AgentsPage() {
         />
       </section>
       <AgentKeys productId={productId} />
+      <RecentChanges productId={productId} />
     </section>
   )
 }

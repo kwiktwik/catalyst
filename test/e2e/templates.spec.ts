@@ -123,7 +123,10 @@ test('Delivery updates says what to set up, and a STOP reply shows on the page o
   await expect(page.getByText(/^Last update received/)).toBeVisible()
 
   await page.goto(`/products/${productId}/people/u_1`)
-  await expect(page.getByText(/by replying to a message/)).toBeVisible()
+  // The timeline below says it too, once it is read.
+  await expect(
+    page.getByText(/^Unsubscribed .* by replying to a message/),
+  ).toBeVisible()
   const gets = page.getByRole('switch', { name: 'Gets whatsapp messages' })
   await expect(gets).not.toBeChecked()
   await gets.click()

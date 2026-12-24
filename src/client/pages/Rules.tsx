@@ -7,6 +7,7 @@ import {
 import { buildRulePrompt } from '../../worker/agent-prompt'
 import { templateOf, templateProblem } from '../../worker/channels/templates'
 import { api, unwrap } from '../api'
+import { LastChanged, useAskOnConflict } from '../changes'
 import {
   missingKindItem,
   TemplateNudge,
@@ -56,6 +57,7 @@ export function RulesPage() {
   const productId = useProductId()
   const queryClient = useQueryClient()
   const confirm = useConfirm()
+  const askOnConflict = useAskOnConflict()
   const toast = useToast()
   const list = useQuery(rulesQuery(productId))
   const channelList = useQuery(channelsQuery(productId))
@@ -63,13 +65,18 @@ export function RulesPage() {
   const eventNames = useQuery(eventNamesQuery(productId))
   const toggle = useSwitchRule(productId)
   const remove = useMutation({
-    mutationFn: (ruleId: string) =>
-      unwrap(
-        api.products[':id'].rules[':ruleId'].$delete({
-          param: { id: productId, ruleId },
-        }),
+    mutationFn: (rule: Rule) =>
+      askOnConflict(rule, 'Delete', (revision) =>
+        unwrap(
+          api.products[':id'].rules[':ruleId'].$delete({
+            param: { id: productId, ruleId: rule.id },
+            query: { revision: String(revision) },
+          }),
+        ),
       ),
-    onSuccess: () => toast('Rule deleted'),
+    onSuccess: (done) => {
+      if (done) toast('Rule deleted')
+    },
     onSettled: () =>
       queryClient.invalidateQueries({ queryKey: rulesKey(productId) }),
   })
@@ -109,7 +116,7 @@ export function RulesPage() {
       body: 'Messages it has not sent yet will be skipped.',
       confirm: 'Delete',
     })
-    if (yes) remove.mutate(rule.id)
+    if (yes) remove.mutate(rule)
   }
   const newButton = noChannels ? (
     <Button disabled>New rule</Button>
@@ -334,6 +341,12 @@ export function RulesPage() {
                         <span className="font-mono">{trait}</span>
                       </p>
                     ) : null}
+                    <div className="mt-1">
+                      <LastChanged
+                        change={rule.last_change}
+                        updatedAt={rule.updated_at}
+                      />
+                    </div>
                   </div>
                   <div className="flex gap-2">
                     <ButtonLink to={rulePath(productId, rule.id)}>

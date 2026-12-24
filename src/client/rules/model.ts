@@ -1,7 +1,9 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import type { Field } from '../../worker/channels/types'
 import { limits } from '../../worker/limits'
+import type { LastChange } from '../../worker/services/changes'
 import { api, unwrap } from '../api'
+import { useAskOnConflict } from '../changes'
 import { statusKey } from '../home/model'
 import { useConfirm, useToast } from '../ui'
 
@@ -61,6 +63,10 @@ export type Rule = {
   channel: { name: string; kind: string } | null
   message: Record<string, unknown>
   enabled: boolean
+  updated_at: string
+  /** Sent back with an edit, so an edit made meanwhile is not lost. */
+  revision: number
+  last_change: LastChange | null
 }
 
 export type ValueType = 'text' | 'number' | 'true' | 'false'
@@ -212,6 +218,23 @@ export function rulesQuery(productId: string) {
   }
 }
 
+/**
+ * Puts a rule a save answered with into the list the screens show. Until the
+ * list is read again, its older revision would make the next click a conflict
+ * with the person's own save.
+ */
+export function useKeepRule(productId: string) {
+  const queryClient = useQueryClient()
+  return (saved: Rule) =>
+    queryClient.setQueryData(
+      rulesKey(productId),
+      (old: { rules: Rule[] } | undefined) =>
+        old && {
+          rules: old.rules.map((rule) => (rule.id === saved.id ? saved : rule)),
+        },
+    )
+}
+
 export function channelsQuery(productId: string) {
   return {
     queryKey: ['channels', productId] as const,
@@ -270,20 +293,42 @@ function reachSentence({ event_name, arrived, tried, matched }: Reach): string {
  * match, and does nothing until the person says yes. Its answer may carry a
  * `warning` to show.
  */
-export function useSwitchRule(productId: string) {
+export function useSwitchRule(
+  productId: string,
+  /** The rule went from one revision to the next, and only its switch changed. */
+  onSwitched?: (from: number, to: number) => void,
+) {
   const queryClient = useQueryClient()
   const toast = useToast()
   const confirm = useConfirm()
+  const askOnConflict = useAskOnConflict()
+  const keepRule = useKeepRule(productId)
   const save = useMutation({
-    mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) =>
-      unwrap(
-        api.products[':id'].rules[':ruleId'].$patch({
-          param: { id: productId, ruleId: id },
-          json: { enabled },
+    mutationFn: ({
+      enabled,
+      ...rule
+    }: {
+      id: string
+      name: string
+      revision: number
+      enabled: boolean
+    }) =>
+      askOnConflict(rule, enabled ? 'Turn on' : 'Turn off', (revision) =>
+        unwrap(
+          api.products[':id'].rules[':ruleId'].$patch({
+            param: { id: productId, ruleId: rule.id },
+            json: { enabled, revision },
+          }),
+        ).then((data) => {
+          onSwitched?.(revision, data.rule.revision)
+          return data
         }),
       ),
-    onSuccess: ({ rule }) =>
-      toast(`${rule.name} is ${rule.enabled ? 'on' : 'off'}`),
+    onSuccess: (data) => {
+      if (!data) return
+      keepRule(data.rule)
+      toast(`${data.rule.name} is ${data.rule.enabled ? 'on' : 'off'}`)
+    },
     onSettled: () =>
       Promise.all([
         queryClient.invalidateQueries({ queryKey: rulesKey(productId) }),
@@ -304,7 +349,12 @@ export function useSwitchRule(productId: string) {
     error: reach.error ?? save.error,
     data: save.data,
     /** `rule.enabled` is what it is now. */
-    mutate: async (rule: { id: string; name: string; enabled: boolean }) => {
+    mutate: async (rule: {
+      id: string
+      name: string
+      revision: number
+      enabled: boolean
+    }) => {
       if (reach.isPending) return
       save.reset()
       if (!rule.enabled) {
@@ -318,7 +368,12 @@ export function useSwitchRule(productId: string) {
         })
         if (!yes) return
       }
-      save.mutate({ id: rule.id, enabled: !rule.enabled })
+      save.mutate({
+        id: rule.id,
+        name: rule.name,
+        revision: rule.revision,
+        enabled: !rule.enabled,
+      })
     },
   }
 }

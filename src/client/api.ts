@@ -14,11 +14,14 @@ export const live = {
 export class ApiError extends Error {
   readonly status: number
   readonly code: string
+  /** The whole `error` of the answer: `409 changed` says more than its sentence. */
+  readonly body: object
 
-  constructor(status: number, code: string, message: string) {
+  constructor(status: number, code: string, message: string, body = {}) {
     super(message)
     this.status = status
     this.code = code
+    this.body = body
   }
 }
 
@@ -34,7 +37,7 @@ function errorFrom(status: number, body: unknown): ApiError {
     typeof body.error.code === 'string' &&
     typeof body.error.message === 'string'
   ) {
-    return new ApiError(status, body.error.code, body.error.message)
+    return new ApiError(status, body.error.code, body.error.message, body.error)
   }
   return new ApiError(
     status,

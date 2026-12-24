@@ -64,24 +64,24 @@ export async function unsubscribedAt(
   return row?.user_id ?? null
 }
 
-/** Repeating it keeps the first row, so the person's page shows when the person first unsubscribed and how. */
-export async function suppress(
+/**
+ * The statement: `await` it, or put it in a batch. Repeating it keeps the
+ * first row, so the person's page shows when the person first unsubscribed and how.
+ */
+export function suppress(
   env: Bindings,
   recipient: Recipient,
   source: SuppressionSource,
   now: number,
-): Promise<void> {
-  await getDb(env)
+) {
+  return getDb(env)
     .insert(suppressions)
     .values({ ...recipient, source, createdAt: now })
     .onConflictDoNothing()
 }
 
-export async function unsuppress(
-  env: Bindings,
-  recipient: Recipient,
-): Promise<void> {
-  await getDb(env).delete(suppressions).where(rowOf(recipient))
+export function unsuppress(env: Bindings, recipient: Recipient) {
+  return getDb(env).delete(suppressions).where(rowOf(recipient))
 }
 
 /**

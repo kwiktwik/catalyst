@@ -8,7 +8,7 @@ const closedPort = 5174
 const closedURL = `http://127.0.0.1:${closedPort}`
 
 // A third, whose Worker also holds the fake channel kind and routes the specs'
-// local webhook receiver (channels, rules, messages, unsubscribe, settings, screens, why and home specs).
+// local webhook receiver (channels, rules, conflict, messages, unsubscribe, settings, screens, why and home specs).
 const channelsPort = 5175
 const channelsURL = `http://127.0.0.1:${channelsPort}`
 const channelsState = '.wrangler/e2e-channels'
@@ -31,6 +31,7 @@ export default defineConfig({
         'channels.spec.ts',
         'rules.spec.ts',
         'rule-pages.spec.ts',
+        'conflict.spec.ts',
         'messages.spec.ts',
         'rule-wait.spec.ts',
         'messages-wait.spec.ts',
@@ -54,6 +55,7 @@ export default defineConfig({
         'channels.spec.ts',
         'rules.spec.ts',
         'rule-pages.spec.ts',
+        'conflict.spec.ts',
         'messages.spec.ts',
         'rule-wait.spec.ts',
         'messages-wait.spec.ts',

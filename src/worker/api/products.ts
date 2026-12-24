@@ -1,14 +1,19 @@
 import { and, desc, eq, isNull, sql } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { z } from 'zod'
-import { newWriteKey } from '../auth/write-keys'
-import { sha256Hex } from '../crypto'
 import { getDb } from '../db/client'
-import { products, writeKeys } from '../db/schema'
-import { type AppEnv, apiError, isoTime, jsonBody } from '../http'
+import { products } from '../db/schema'
+import { type AppEnv, isoTime, jsonBody } from '../http'
 import { limits, retention } from '../limits'
 import { readLastPrune } from '../pipeline/prune'
-import { ownProduct, productNotFound } from './own-product'
+import { recordChange } from '../services/changes'
+import {
+  createWriteKey,
+  listWriteKeys,
+  newWriteKeyBody,
+  revokeWriteKey,
+} from '../services/write-keys'
+import { actorOf, ownProduct, productNotFound } from './own-product'
 
 const productBody = z.object({
   name: z
@@ -20,18 +25,7 @@ const productBody = z.object({
     }),
 })
 
-const keyBody = z.object({
-  name: z
-    .string({ error: 'Enter a name for the key.' })
-    .trim()
-    .min(limits.writeKeyName.min, { error: 'Enter a name for the key.' })
-    .max(limits.writeKeyName.max, {
-      error: `Use a name of at most ${limits.writeKeyName.max} characters.`,
-    }),
-})
-
 type ProductRow = typeof products.$inferSelect
-type WriteKeyRow = typeof writeKeys.$inferSelect
 
 function productJson(row: ProductRow) {
   return {
@@ -39,16 +33,6 @@ function productJson(row: ProductRow) {
     name: row.name,
     created_at: isoTime(row.createdAt),
     updated_at: isoTime(row.updatedAt),
-  }
-}
-
-function keyJson(row: WriteKeyRow) {
-  return {
-    id: row.id,
-    name: row.name,
-    last4: row.last4,
-    created_at: isoTime(row.createdAt),
-    revoked_at: isoTime(row.revokedAt),
   }
 }
 
@@ -76,7 +60,18 @@ export const productRoutes = new Hono<AppEnv>()
       updatedAt: now,
       deletedAt: null,
     }
-    await getDb(c.env).insert(products).values(row)
+    await getDb(c.env).batch([
+      getDb(c.env).insert(products).values(row),
+      recordChange(c.env, {
+        productId: row.id,
+        actor: actorOf(c),
+        action: 'created',
+        target: 'product',
+        targetId: row.id,
+        details: { name: row.name },
+        now,
+      }),
+    ])
     return c.json({ product: productJson(row) }, 201)
   })
   .get('/:id', ownProduct, async (c) => {
@@ -88,11 +83,31 @@ export const productRoutes = new Hono<AppEnv>()
     return c.json({ product: productJson(row) })
   })
   .patch('/:id', ownProduct, jsonBody(productBody), async (c) => {
-    const [row] = await getDb(c.env)
-      .update(products)
-      .set({ name: c.req.valid('json').name, updatedAt: Date.now() })
-      .where(eq(products.id, c.var.productId))
-      .returning()
+    const { name } = c.req.valid('json')
+    const { productId } = c.var
+    const now = Date.now()
+    const db = getDb(c.env)
+    const [, [row]] = await db.batch([
+      recordChange(
+        c.env,
+        {
+          productId,
+          actor: actorOf(c),
+          action: 'edited',
+          target: 'product',
+          targetId: productId,
+          details: { name, fields: ['name'] },
+          now,
+        },
+        // Asked before the name is written: the same one again is no change.
+        sql`EXISTS (SELECT 1 FROM products WHERE id = ${productId} AND name <> ${name})`,
+      ),
+      db
+        .update(products)
+        .set({ name, updatedAt: now })
+        .where(eq(products.id, productId))
+        .returning(),
+    ])
     if (!row) return productNotFound(c)
     return c.json({ product: productJson(row) })
   })
@@ -102,11 +117,23 @@ export const productRoutes = new Hono<AppEnv>()
    * end `skipped: rule_off`. The next prune removes the rows.
    */
   .delete('/:id', ownProduct, async (c) => {
+    const { productId } = c.var
     const now = Date.now()
-    await getDb(c.env)
-      .update(products)
-      .set({ deletedAt: now, updatedAt: now })
-      .where(and(eq(products.id, c.var.productId), isNull(products.deletedAt)))
+    const db = getDb(c.env)
+    await db.batch([
+      db
+        .update(products)
+        .set({ deletedAt: now, updatedAt: now })
+        .where(and(eq(products.id, productId), isNull(products.deletedAt))),
+      recordChange(c.env, {
+        productId,
+        actor: actorOf(c),
+        action: 'deleted',
+        target: 'product',
+        targetId: productId,
+        now,
+      }),
+    ])
     return c.json({ ok: true as const })
   })
   /**
@@ -121,58 +148,27 @@ export const productRoutes = new Hono<AppEnv>()
       last_prune: last && { ran_at: isoTime(last.ranAt) },
     })
   })
-  .get('/:id/keys', ownProduct, async (c) => {
-    const rows = await getDb(c.env)
-      .select()
-      .from(writeKeys)
-      .where(eq(writeKeys.productId, c.var.productId))
-      .orderBy(desc(writeKeys.createdAt))
-    return c.json({ keys: rows.map(keyJson) })
-  })
-  .post('/:id/keys', ownProduct, jsonBody(keyBody), async (c) => {
-    const secret = newWriteKey()
-    const row: WriteKeyRow = {
-      id: `key_${crypto.randomUUID()}`,
-      productId: c.var.productId,
-      name: c.req.valid('json').name,
-      keyHash: await sha256Hex(secret),
-      last4: secret.slice(-4),
-      createdAt: Date.now(),
-      revokedAt: null,
-    }
-    // One statement, so two creates at once cannot pass the limit together.
-    const result = await getDb(c.env).run(sql`
-      INSERT INTO write_keys (id, product_id, name, key_hash, last4, created_at, revoked_at)
-      SELECT ${row.id}, ${row.productId}, ${row.name}, ${row.keyHash}, ${row.last4}, ${row.createdAt}, NULL
-      WHERE (
-        SELECT count(*) FROM write_keys
-        WHERE product_id = ${row.productId} AND revoked_at IS NULL
-      ) < ${limits.activeWriteKeysPerProduct}
-    `)
-    if (result.meta.changes === 0) {
-      return apiError(
-        c,
-        409,
-        'key_limit',
-        `A product can have ${limits.activeWriteKeysPerProduct} active keys. Revoke one before you create another.`,
-      )
-    }
-    // The only time the key leaves the Worker. D1 keeps its hash and last 4 characters.
-    return c.json({ key: keyJson(row), secret }, 201)
-  })
-  .delete('/:id/keys/:keyId', ownProduct, async (c) => {
-    const db = getDb(c.env)
-    const where = and(
-      eq(writeKeys.id, c.req.param('keyId')),
-      eq(writeKeys.productId, c.var.productId),
-    )
-    await db
-      .update(writeKeys)
-      .set({ revokedAt: Date.now() })
-      .where(and(where, isNull(writeKeys.revokedAt)))
-    const [row] = await db.select().from(writeKeys).where(where)
-    if (!row) {
-      return apiError(c, 404, 'not_found', 'There is no key with this id.')
-    }
-    return c.json({ key: keyJson(row) })
-  })
+  .get('/:id/keys', ownProduct, async (c) =>
+    c.json({ keys: await listWriteKeys(c.env, c.var.productId) }),
+  )
+  .post('/:id/keys', ownProduct, jsonBody(newWriteKeyBody), async (c) =>
+    c.json(
+      await createWriteKey(
+        c.env,
+        c.var.productId,
+        actorOf(c),
+        c.req.valid('json'),
+      ),
+      201,
+    ),
+  )
+  .delete('/:id/keys/:keyId', ownProduct, async (c) =>
+    c.json({
+      key: await revokeWriteKey(
+        c.env,
+        c.var.productId,
+        actorOf(c),
+        c.req.param('keyId'),
+      ),
+    }),
+  )

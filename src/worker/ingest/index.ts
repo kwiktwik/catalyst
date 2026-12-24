@@ -190,7 +190,7 @@ export const ingestRoutes = new Hono<AppEnv>()
   /** Removes the user's profile, events and deliveries. Unsubscribes are kept. Safe to repeat. */
   .delete('/users/:user_id', async (c) => {
     const userId = c.req.param('user_id')
-    const deleted = await deleteUser(c.env, c.var.productId, userId)
+    const deleted = await deleteUser(c.env, c.var.productId, userId, null)
     return c.json({ ok: true as const, user_id: userId, deleted })
   })
   /** For a customer whose own app has the preference switch. Safe to repeat. */

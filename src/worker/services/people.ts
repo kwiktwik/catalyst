@@ -12,7 +12,9 @@ import {
 import type { Bindings } from '../env'
 import { isoTime } from '../http'
 import { limits } from '../limits'
-import { listSuppressions } from '../suppressions'
+import { listSuppressions, suppress, unsuppress } from '../suppressions'
+import { deleteUser } from '../user-data'
+import { type Actor, recordChange } from './changes'
 import {
   type EventJson,
   eventsJson,
@@ -20,9 +22,9 @@ import {
   parseObject,
 } from './events'
 import { type DeliveryJson, deliveryJson, joinedSelect } from './messages'
-import { invalidBefore, timeCursor } from './refusal'
+import { invalid, invalidBefore, timeCursor } from './refusal'
 
-/** Reading people and what happened to them, for `/api` and `/mcp`. */
+/** People and what happened to them, for `/api` and `/mcp`. */
 
 /** A user's traits, the mediums they can be reached on, and what they unsubscribed from. An unknown user is `profile: null`, not an error. */
 export async function readPerson(
@@ -257,4 +259,46 @@ export async function readTimeline(
         ? `${last.at}.${last.type}.${last.id}`
         : null,
   }
+}
+
+/** Turns one medium off (`unsubscribed`) or on again for a person, as the switch on the person's page does. */
+export async function setSubscription(
+  env: Bindings,
+  productId: string,
+  actor: Actor,
+  { userId, medium }: { userId: string; medium: string },
+  action: 'unsubscribed' | 'resubscribed',
+): Promise<void> {
+  if (!listMediums().includes(medium)) {
+    throw invalid(
+      'medium',
+      `The medium must be one of: ${listMediums().join(', ')}.`,
+    )
+  }
+  const now = Date.now()
+  const recipient = { productId, medium, userId }
+  await getDb(env).batch([
+    action === 'unsubscribed'
+      ? suppress(env, recipient, 'dashboard', now)
+      : unsuppress(env, recipient),
+    recordChange(env, {
+      productId,
+      actor,
+      action,
+      target: 'user',
+      userId,
+      details: { medium },
+      now,
+    }),
+  ])
+}
+
+/** Removes the person's profile, events and deliveries, like `DELETE /v1/users/:user_id`. */
+export function deletePerson(
+  env: Bindings,
+  productId: string,
+  actor: Actor,
+  userId: string,
+) {
+  return deleteUser(env, productId, userId, actor)
 }

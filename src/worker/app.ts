@@ -3,6 +3,7 @@ import { Hono } from 'hono'
 import { createMiddleware } from 'hono/factory'
 import { HTTPException } from 'hono/http-exception'
 import { agentKeyRoutes } from './api/agent-keys'
+import { changeRoutes } from './api/changes'
 import { channelKindRoutes, channelRoutes } from './api/channels'
 import { deliveryRoutes } from './api/deliveries'
 import { eventRoutes } from './api/events'
@@ -135,6 +136,7 @@ const api = new Hono<AppEnv>()
   .route('/products/:id', deliveryRoutes)
   .route('/products/:id', statusRoutes)
   .route('/products/:id', agentKeyRoutes)
+  .route('/products/:id', changeRoutes)
   .route('/channel-kinds', channelKindRoutes)
 
 api.all('*', notFound)
@@ -155,7 +157,7 @@ app.notFound(notFound)
 
 app.onError((error, c) => {
   if (error instanceof Refusal) {
-    return apiError(c, error.status, error.code, error.message)
+    return apiError(c, error.status, error.code, error.message, error.details)
   }
   if (error instanceof HTTPException && error.status === 400) {
     return apiError(

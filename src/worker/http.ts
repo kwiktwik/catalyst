@@ -26,8 +26,9 @@ export function apiError<S extends ContentfulStatusCode>(
   status: S,
   code: string,
   message: string,
+  details?: object,
 ) {
-  const body: ApiError = { error: { code, message } }
+  const body: ApiError = { error: { code, message, ...details } }
   return c.json(body, status)
 }
 

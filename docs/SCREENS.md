@@ -1,6 +1,6 @@
 # Screens
 
-How the app a person logs in to is put together. What each screen shows is with its subject: [ACCOUNTS.md](ACCOUNTS.md), [HOME.md](HOME.md), [EVENTS.md](EVENTS.md), [CHANNELS.md](CHANNELS.md), [RULES.md](RULES.md), [MCP.md](MCP.md), [RETENTION.md](RETENTION.md).
+How the app a person logs in to is put together. What each screen shows is with its subject: [ACCOUNTS.md](ACCOUNTS.md), [HOME.md](HOME.md), [EVENTS.md](EVENTS.md), [CHANNELS.md](CHANNELS.md), [RULES.md](RULES.md), [MCP.md](MCP.md), [CHANGES.md](CHANGES.md), [RETENTION.md](RETENTION.md).
 
 ## Where the code is
 
@@ -40,19 +40,20 @@ Old addresses go to the new ones and keep their query, so saved links work: `/se
 
 ## Shared parts
 
-| Part                                                    | Use it for                                                                         |
-| ------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| `PageHeader`                                            | The title, one line about the screen, and its actions                              |
-| `Table`                                                 | A list. A `wideOnly` column is left out on a phone; the drawer still shows it      |
-| `SearchField`                                           | A text filter that applies by itself, a moment after the typing stops              |
-| `RowMenu`                                               | A row shows one action; the rest are behind its `⋯`                                |
-| `Drawer`, `Details`                                     | The details of a row: from the right, the whole screen on a phone                  |
-| `Tabs`                                                  | A few views of one thing; arrow keys move between them                             |
-| `AskAgent` (`src/client/agent-key.tsx`)                 | "Copy for agent" on something a person has open (docs/MCP.md)                      |
-| `useConfirm`                                            | A question before something that cannot be undone. Never `window.confirm`          |
-| `useToast`                                              | "Copied", "Rule deleted". An error stays on the screen instead                     |
-| `StatusBadge`, `Callout`                                | A status in one word; a sentence that needs attention                              |
-| `SkeletonRows`, `EmptyState`, `ErrorState`, `NoMatches` | The four states of a list: loading, nothing yet, not readable, filtered to nothing |
+| Part                                                          | Use it for                                                                         |
+| ------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `PageHeader`                                                  | The title, one line about the screen, and its actions                              |
+| `Table`                                                       | A list. A `wideOnly` column is left out on a phone; the drawer still shows it      |
+| `SearchField`                                                 | A text filter that applies by itself, a moment after the typing stops              |
+| `RowMenu`                                                     | A row shows one action; the rest are behind its `⋯`                                |
+| `Drawer`, `Details`                                           | The details of a row: from the right, the whole screen on a phone                  |
+| `Tabs`                                                        | A few views of one thing; arrow keys move between them                             |
+| `AskAgent` (`src/client/agent-key.tsx`)                       | "Copy for agent" on something a person has open (docs/MCP.md)                      |
+| `EditConflict`, `useAskOnConflict` (`src/client/changes.tsx`) | Someone else saved first: in an editor, and for one button (docs/CHANGES.md)       |
+| `useConfirm`                                                  | A question before something that cannot be undone. Never `window.confirm`          |
+| `useToast`                                                    | "Copied", "Rule deleted". An error stays on the screen instead                     |
+| `StatusBadge`, `Callout`                                      | A status in one word; a sentence that needs attention                              |
+| `SkeletonRows`, `EmptyState`, `ErrorState`, `NoMatches`       | The four states of a list: loading, nothing yet, not readable, filtered to nothing |
 
 An editor is a full page with its own address, not a drawer.
 
@@ -62,9 +63,11 @@ A button on Home passes `state={fromHome}` (`src/client/paths.ts`). The screen i
 
 An editor renders `<UnsavedGuard dirty={…} />` (`src/client/unsaved.tsx`). While `dirty` is true, a link, Back, Forward and **Log out** ask "Leave without saving?", and closing or reloading the tab shows the browser's own question. The rule editor compares the form with what was last saved, so a change that is undone does not ask. An editor that goes to another screen after a save sets `dirty` to false first, inside `flushSync`.
 
+An editor of something that has a `revision` keeps the one its form was filled in from and sends it with the save (docs/CHANGES.md).
+
 ## Lists that update by themselves
 
-Spread `live` (`src/client/api.ts`) into a query to ask again every 5 seconds while the tab is visible. Events, Messages and Agents do. Home asks every 4 seconds until the first message went out, then every minute. Keep the open row's data in state, not only its id, or read the open one by itself as a message's drawer does: an update can push the row off the list, and its drawer must stay.
+Spread `live` (`src/client/api.ts`) into a query to ask again every 5 seconds while the tab is visible. Events, Messages and Agents (its keys and recent changes) do. Home asks every 4 seconds until the first message went out, then every minute. Keep the open row's data in state, not only its id, or read the open one by itself as a message's drawer does: an update can push the row off the list, and its drawer must stay.
 
 ## Checks
 
