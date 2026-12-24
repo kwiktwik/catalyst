@@ -427,6 +427,87 @@ export function buildRulePrompt({
   return lines.join('\n')
 }
 
+/** What a flow asks of the customer's app. */
+export type PromptFlow = {
+  name: string
+  event: string
+  /** The other events it looks for: its exit events and the ones in its conditions. */
+  otherEvents: string[]
+  /** Of the trigger and of every condition step, like `traits.plan`. */
+  paths: string[]
+  messages: Record<string, unknown>[]
+  /** The traits its channels send to. */
+  recipientTraits: string[]
+}
+
+/** The prompt that makes an app send everything one flow needs. */
+export function buildFlowPrompt({
+  origin,
+  productId,
+  flow,
+}: {
+  origin: string
+  productId: string
+  flow: PromptFlow
+}): string {
+  const properties = new Set<string>()
+  const traits = new Set(flow.recipientTraits)
+  for (const path of flow.paths) {
+    if (path.startsWith('properties.')) properties.add(path.slice(11))
+    if (path.startsWith('traits.')) traits.add(path.slice(7))
+  }
+  for (const text of flow.messages.flatMap(Object.values).flat()) {
+    if (typeof text === 'string') addFromString(text, properties, traits)
+  }
+  const userId = "<this app's user id>"
+  const lines = [
+    `Make this app send what the Catalyst flow ${JSON.stringify(flow.name)} needs.`,
+    '',
+    `Host: ${origin}`,
+    `Product: ${productId}`,
+    'Auth: Authorization: Bearer $CATALYST_WRITE_KEY (server-only env var)',
+  ]
+  if (traits.size > 0) {
+    lines.push(
+      '',
+      'Send these user traits before the event (200 = stored immediately):',
+      `POST ${origin}/v1/identify`,
+      'Content-Type: application/json',
+      JSON.stringify(
+        { user_id: userId, traits: exampleObject([...traits].sort()) },
+        null,
+        2,
+      ),
+    )
+  }
+  lines.push(
+    '',
+    'Send this event when it happens. It starts the flow for that user (202 = accepted):',
+    `POST ${origin}/v1/track`,
+    'Content-Type: application/json',
+    JSON.stringify(
+      {
+        event: flow.event,
+        user_id: userId,
+        event_id: `${flow.event}:<unique id>`,
+        ...(properties.size > 0
+          ? { properties: exampleObject([...properties].sort()) }
+          : {}),
+      },
+      null,
+      2,
+    ),
+  )
+  const others = [...new Set(flow.otherEvents)].filter(Boolean)
+  if (others.length > 0) {
+    lines.push(
+      '',
+      `Send these too, with the same user_id and an event_id that stays the same for the same thing. The flow ends or changes its way when they happen: ${others.map((name) => JSON.stringify(name)).join(', ')}.`,
+    )
+  }
+  return lines.join('\n')
+}
+
 /** Picks a short, readable default name for a key created from the one-click agent setup flow. */
 export function nextAgentKeyName(
   existing: { name: string }[],

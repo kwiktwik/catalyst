@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useBlocker } from 'react-router'
 import { ConfirmDialog, type Question } from './ui'
 
@@ -22,8 +22,18 @@ export function hasUnsavedChanges(): boolean {
  *
  * An editor that leaves by itself after a save sets `dirty` to false in
  * `flushSync` before it navigates, or its own navigation is asked about.
+ *
+ * One that saves by itself gives `save`: leaving saves first, and asks only
+ * when that fails.
  */
-export function UnsavedGuard({ dirty }: { dirty: boolean }) {
+export function UnsavedGuard({
+  dirty,
+  save,
+}: {
+  dirty: boolean
+  /** Whether everything is saved now. */
+  save?: () => Promise<boolean>
+}) {
   const blocker = useBlocker(
     ({ currentLocation, nextLocation }) =>
       dirty && currentLocation.pathname !== nextLocation.pathname,
@@ -38,7 +48,28 @@ export function UnsavedGuard({ dirty }: { dirty: boolean }) {
       window.removeEventListener('beforeunload', ask)
     }
   }, [dirty])
-  if (blocker.state !== 'blocked') return null
+  const [failed, setFailed] = useState(false)
+  const latest = useRef(save)
+  useEffect(() => {
+    latest.current = save
+  })
+  const saving = save !== undefined && !failed
+  useEffect(() => {
+    if (blocker.state !== 'blocked') {
+      setFailed(false)
+      return
+    }
+    let left = false
+    latest.current?.().then((saved) => {
+      if (left) return
+      if (saved) blocker.proceed()
+      else setFailed(true)
+    })
+    return () => {
+      left = true
+    }
+  }, [blocker])
+  if (blocker.state !== 'blocked' || saving) return null
   return (
     <ConfirmDialog
       question={leaveQuestion}

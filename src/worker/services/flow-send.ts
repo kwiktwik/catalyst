@@ -48,8 +48,8 @@ type Sent = {
  * The messages on the way of one stored event through the draft, filled in with
  * that event and its person, all to one typed address. Waits are skipped.
  *
- * Only channels that send to such an address take part: another one, like a
- * webhook, would reach the customer's own server as if this were real. Each
+ * Only channels that send to such an address take part: another one would reach
+ * the customer's own server as if this were real. Each
  * message is a test send of its channel, so it is no delivery, is not retried,
  * and is refused when the address belongs to someone who unsubscribed.
  */

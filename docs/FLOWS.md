@@ -1,6 +1,6 @@
 # Flows
 
-A flow takes one person through several steps after an event: wait, message, condition, end. **It is not finished.** A flow can be edited, checked, tested, published and run over the session API, but no screen shows one, and with `flows` missing from the var `PREVIEW_FEATURES` (docs/DEPLOY.md) every route here answers `404` and nothing runs. Rules (docs/RULES.md) work the same either way.
+A flow takes one person through several steps after an event: wait, message, condition, end. **It is not finished.** With `flows` missing from the var `PREVIEW_FEATURES` (docs/DEPLOY.md) every route here answers `404`, no screen shows or links to a flow, and nothing runs. Rules (docs/RULES.md) work the same either way.
 
 ## Where the code is
 
@@ -14,11 +14,13 @@ A flow takes one person through several steps after an event: wait, message, con
 | `decideFlows`, what an event starts and ends                     | `src/worker/pipeline/flow-events.ts`                                                      |
 | `advanceRun`, `tickRuns`, runs going on                          | `src/worker/pipeline/flow-runs.ts`                                                        |
 | A flow's message before it is sent: `flowMessage`                | `src/worker/pipeline/dispatch.ts`                                                         |
+| "Send to me"                                                     | `src/worker/services/flow-send.ts`                                                        |
 | Routes                                                           | `src/worker/api/flows.ts`                                                                 |
+| The builder                                                      | `src/client/flows/`; its pages are `Flow.tsx` and `Flows.tsx` in `src/client/pages/`      |
 | The switch                                                       | `src/worker/preview.ts`                                                                   |
 | Limits                                                           | `src/worker/limits.ts`                                                                    |
 | `flows`, `flow_versions`, `flow_runs`, `flow_run_steps`          | `src/worker/db/schema.ts`, `migrations/0015_flows.sql`, `migrations/0016_flow_engine.sql` |
-| Tests                                                            | `test/flow-*.test.ts`; helpers in `test/flows.ts`                                         |
+| Tests                                                            | `test/flow-*.test.ts`, `test/e2e/flows.spec.ts`; helpers in `test/flows.ts`               |
 
 ## The definition
 
@@ -85,7 +87,9 @@ Keys a flow does not have are left out of what is stored.
 }
 ```
 
-`step_id` is `null` for the trigger and the exit events. No problems means a whole flow. A message is also held against the provider's template, for a kind that lists them; when the provider cannot be asked, that is a warning.
+`step_id` is `null` for the trigger and the exit events. No problems means a whole flow. A message is also held against the provider's template, for a kind that lists them; when the provider cannot be asked, that is a warning. `?templates=skip` asks no provider: the builder checks after every save, and holds the lists itself.
+
+Two messages with no wait between them, on any way through the flow, are a warning on the second one, because their order is not guaranteed.
 
 | Limit                                                    | Value                                             |
 | -------------------------------------------------------- | ------------------------------------------------- |
@@ -106,8 +110,9 @@ All under `/api/products/:id`, with the session cookie.
 | `POST /flows`                  | `{ name, draft? }`. Without a draft, an empty one                                                                      |
 | `GET /flows/:flowId`           | With the draft                                                                                                         |
 | `PATCH /flows/:flowId`         | `{ name?, draft?, revision? }`. The draft replaces the stored one whole. `409 changed` as for a rule (docs/CHANGES.md) |
-| `GET /flows/:flowId/check`     | The full check. Stores nothing                                                                                         |
+| `GET /flows/:flowId/check`     | The full check, `?templates=skip` without the providers. Stores nothing                                                |
 | `POST /flows/:flowId/test`     | `{ event_id }`: Test                                                                                                   |
+| `POST /flows/:flowId/send`     | `{ event_id, trait, to, revision? }`: "Send to me"                                                                     |
 | `POST /flows/:flowId/publish`  | `{ revision? }`: the draft goes live and the flow is on. Answers `{ flow, warnings }`                                  |
 | `POST /flows/:flowId/turn-off` | `{ people: "stop" \| "finish" }`, `stop` when left out                                                                 |
 | `DELETE /flows/:flowId`        | Sets `deleted_at` and stops everyone inside; `?revision=` as for a rule                                                |
@@ -120,9 +125,15 @@ Test takes one stored event of the trigger's name and walks the draft as if ever
 - `stops` beside it says what would keep the event from starting the flow (too old, a trigger condition) or has ended it since (an exit event). The path is shown all the same.
 - A draft with problems answers `409 flow_has_problems` with the `problems` of the check. The provider's template is not looked at here.
 
+**Send to me** (`POST …/send`) sends the messages on that path to one typed address, at once and without the waits, filled in with the event's person.
+
+- Only channels that send to `trait`, like `email`, take part. A kind with no address, like a webhook, never does.
+- Everything that can be refused is refused before the first message: a draft with problems, a wrong address, an address that unsubscribed.
+- The answer is `{ messages: [{ step_id, sent, reason }] }`. These messages are not rows in `deliveries`, and their unsubscribe link is the test user's.
+
 ## Publishing and turning off
 
-**Publish** runs the full check first: any problem is `409 flow_has_problems` with the `problems`, and a provider that cannot be asked is a warning. Then, in one batch, it stores the checked draft as the next `flow_versions` row, makes that the live version and sets the flow to `on`. Publishing what is live already changes nothing.
+**Publish** runs the full check first: any problem is `409 flow_has_problems` with the `problems`, and a provider that cannot be asked is a warning. Then, in one batch, it stores the checked draft as the next `flow_versions` row, makes that the live version, stores it as the draft too, and sets the flow to `on`. Publishing what is live already changes nothing.
 
 | Action             | People already inside                                                          |
 | ------------------ | ------------------------------------------------------------------------------ |
@@ -134,7 +145,19 @@ Test takes one stored event of the trigger's name and walks the draft as if ever
 
 A flow is `finishing` until its runs **and their messages** are over; a message can be retried for about 8.6 hours. The cron then sets it to `off`. Publish and turn off raise `revision`, as on and off do for a rule. Turning off takes no revision, because stopping must always work.
 
-`live_version` in an answer is the number of the last published version, and `people_inside` counts the active runs on every version.
+`live_version` in an answer is the number of the last published version, `unpublished_changes` says whether the draft differs from it, and `people_inside` counts the active runs on every version.
+
+## The builder
+
+`/products/:productId/flows` lists the flows, `/flows/new` offers three starting points and a block for a coding agent, and `/flows/:flowId` is the builder: the steps from top to bottom, and the settings of the chosen one beside them. Under 1024 pixels the settings open over the steps.
+
+- **The draft saves itself** (`autosave.ts`): 600 ms after the last change, and at the latest 1200 ms after the first. The header says "Saving…", "Saved" or "Not saved", with the reason below it. Saves, publish and turn off go one after the other, so a person never conflicts with their own save. After `409 changed` nothing is saved until the person chooses "Load theirs" or "Keep mine". Leaving the page saves first, and asks only when that fails.
+- **State**: Draft, On, "On, with unpublished changes", Finishing, Off. "Has a problem" stands beside it, and each problem of the check on its step. Turn on and Publish changes run the check first and open the first problem.
+- **Steps**: **+** between any two steps adds one. Move up and Move down in a step's `⋯` go through every gap in reading order, also into and out of the sides of a condition, so the keyboard reaches everything a drag does (`tree.ts`).
+- **Test** saves, then marks the path on the steps until the flow changes. "Send to me" is under it and asks first, with the address in the question.
+- **Turn on, Publish changes, Turn off and Delete** read how many people are inside just before they ask (`live.tsx`).
+
+The builder names no channel kind: the message editor, the template picker and the preview are those of a rule.
 
 ## Running
 
@@ -146,7 +169,7 @@ A flow is `finishing` until its runs **and their messages** are over; a message 
 
 The first wait counts from when the event was received, as a rule's does. Waits in a row add up exactly. After a message, the next wait counts from that message.
 
-Two messages with no wait between them may arrive in either order.
+Two messages with no wait between them may arrive in either order; the check warns about it.
 
 ### Messages
 

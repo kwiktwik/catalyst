@@ -240,3 +240,22 @@ export function ruleTask(rule: { id: string }, prompt: string): AgentTask {
     check: `After this app sent the event, test_rule with {"rule_id": ${id}} shows the message filled in and names everything that would still stop it.`,
   }
 }
+
+/** Where a new flow is started. Agents get the tools for it in a later version. */
+export function planFlowTask(newFlowUrl: string): AgentTask {
+  return {
+    access: 'read',
+    task: `Help me plan a flow in Catalyst: messages with waits and conditions between them that one event starts. Call list_events and list_channels to see what is there. Ask me what the messages are for, who should get them, and what should end them early. Then give me the event that starts it, each step in order with the text of every message, and the events that end it. You cannot build it yourself yet: I do that at ${newFlowUrl}. If this app does not send one of those events, add it where it really happens.`,
+    check:
+      'list_events shows each event the plan uses, once this app has sent it.',
+  }
+}
+
+/** On one flow: `prompt` says what this app has to send for it. */
+export function flowTask(event: string, prompt: string): AgentTask {
+  return {
+    access: 'read',
+    task: `${prompt}\n\nDo not change the flow: I edit it in Catalyst myself.`,
+    check: `After this app sent it, list_events shows ${quoted(event)} with the properties above, and get_person with that user id shows the traits.`,
+  }
+}

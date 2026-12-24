@@ -130,13 +130,12 @@ export function waitSecondsOf(amount: string, unit: WaitUnit): number | string {
   return Number.isFinite(number) ? Math.round(number * unitSeconds[unit]) : text
 }
 
-function plural(count: number, word: string): string {
+export function plural(count: number, word: string): string {
   return `${count} ${word}${count === 1 ? '' : 's'}`
 }
 
-/** "at once", "after 2 hours", "after 1 day 6 hours". */
-export function waitLabel(seconds: number): string {
-  if (seconds <= 0) return 'at once'
+/** "2 hours", "1 day 6 hours". */
+export function durationLabel(seconds: number): string {
   const days = Math.floor(seconds / 86_400)
   const hours = Math.floor((seconds % 86_400) / 3600)
   const minutes = Math.floor((seconds % 3600) / 60)
@@ -147,7 +146,12 @@ export function waitLabel(seconds: number): string {
     minutes ? plural(minutes, 'minute') : '',
     rest ? plural(rest, 'second') : '',
   ].filter(Boolean)
-  return `after ${parts.join(' ')}`
+  return parts.join(' ')
+}
+
+/** "at once", "after 2 hours". */
+export function waitLabel(seconds: number): string {
+  return seconds <= 0 ? 'at once' : `after ${durationLabel(seconds)}`
 }
 
 export function rowOf(condition: Condition): Row {

@@ -18,7 +18,7 @@ import {
 
 type FieldError = (field: string) => string | undefined
 
-function ConditionRow({
+export function ConditionRow({
   row,
   index,
   error,
@@ -106,7 +106,7 @@ const otherEvent = '\u0000other'
  * An event name: a dropdown of the names Catalyst has received, and
  * "Another event…" to type one that has not arrived yet.
  */
-function EventPicker({
+export function EventPicker({
   id,
   value,
   seenEvents,
@@ -196,8 +196,8 @@ function EventPicker({
   )
 }
 
-/** The event that starts the rule, and its conditions. */
-export function TriggerFields({
+/** The event that starts a rule or a flow, and its conditions. */
+export function TriggerInputs({
   eventName,
   onEventName,
   rows,
@@ -217,8 +217,7 @@ export function TriggerFields({
   const trimmedEvent = eventName.trim()
   const eventSeen = seenEvents.some((item) => item.name === trimmedEvent)
   return (
-    <section className="space-y-5 py-6">
-      <h2 className="font-semibold">2. Trigger & conditions</h2>
+    <>
       <div>
         <label htmlFor="field-event_name" className={labelLook}>
           When this event arrives
@@ -301,7 +300,75 @@ export function TriggerFields({
         </div>
         <ErrorLine message={fieldError('conditions')} />
       </fieldset>
+    </>
+  )
+}
+
+export function TriggerFields(props: Parameters<typeof TriggerInputs>[0]) {
+  return (
+    <section className="space-y-5 py-6">
+      <h2 className="font-semibold">2. Trigger & conditions</h2>
+      <TriggerInputs {...props} />
     </section>
+  )
+}
+
+/** A number, its unit, and a few usual waits. Its label points to `field-wait_seconds`. */
+export function WaitInputs({
+  amount,
+  unit,
+  onWait,
+  presets,
+  invalid,
+}: {
+  amount: string
+  unit: WaitUnit
+  onWait: (amount: string, unit: WaitUnit) => void
+  presets: typeof waitPresets
+  invalid: boolean
+}) {
+  return (
+    <>
+      <div className="mt-1 flex gap-2">
+        <input
+          id="field-wait_seconds"
+          value={amount}
+          inputMode="decimal"
+          placeholder="0"
+          onChange={(event) => onWait(event.target.value, unit)}
+          aria-invalid={invalid ? true : undefined}
+          className={`${inputBase} w-28`}
+        />
+        <select
+          aria-label="Wait unit"
+          value={unit}
+          onChange={(event) => onWait(amount, event.target.value as WaitUnit)}
+          className={inputBase}
+        >
+          <option value="minutes">minutes</option>
+          <option value="hours">hours</option>
+          <option value="days">days</option>
+        </select>
+      </div>
+      <div className="mt-2 flex flex-wrap gap-1.5">
+        {presets.map((preset) => {
+          const active = amount.trim() === preset.amount && unit === preset.unit
+          return (
+            <button
+              key={preset.label}
+              type="button"
+              aria-pressed={active}
+              onClick={() => {
+                onWait(preset.amount, preset.unit)
+              }}
+              className={`rounded-full border px-2.5 py-0.5 text-xs ${active ? 'border-accent bg-accent-soft font-medium text-accent' : 'border-line-strong bg-card text-ink hover:border-accent'}`}
+            >
+              {preset.label}
+            </button>
+          )
+        })}
+      </div>
+    </>
   )
 }
 
@@ -334,48 +401,13 @@ export function TimingFields({
           <label htmlFor="field-wait_seconds" className={labelLook}>
             Wait before sending
           </label>
-          <div className="mt-1 flex gap-2">
-            <input
-              id="field-wait_seconds"
-              value={waitAmount}
-              inputMode="decimal"
-              placeholder="0"
-              onChange={(event) => onWait(event.target.value, waitUnit)}
-              aria-invalid={fieldError('wait_seconds') ? true : undefined}
-              className={`${inputBase} w-28`}
-            />
-            <select
-              aria-label="Wait unit"
-              value={waitUnit}
-              onChange={(event) =>
-                onWait(waitAmount, event.target.value as WaitUnit)
-              }
-              className={inputBase}
-            >
-              <option value="minutes">minutes</option>
-              <option value="hours">hours</option>
-              <option value="days">days</option>
-            </select>
-          </div>
-          <div className="mt-2 flex flex-wrap gap-1.5">
-            {waitPresets.map((preset) => {
-              const active =
-                waitAmount.trim() === preset.amount && waitUnit === preset.unit
-              return (
-                <button
-                  key={preset.label}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => {
-                    onWait(preset.amount, preset.unit)
-                  }}
-                  className={`rounded-full border px-2.5 py-0.5 text-xs ${active ? 'border-accent bg-accent-soft font-medium text-accent' : 'border-line-strong bg-card text-ink hover:border-accent'}`}
-                >
-                  {preset.label}
-                </button>
-              )
-            })}
-          </div>
+          <WaitInputs
+            amount={waitAmount}
+            unit={waitUnit}
+            onWait={onWait}
+            presets={waitPresets}
+            invalid={fieldError('wait_seconds') != null}
+          />
           <p className="mt-2 text-xs text-muted">
             0 sends at once. Up to 30 days. The message, the channel and whether
             the rule is on are read when the wait ends.

@@ -13,6 +13,11 @@ const channelsPort = 5175
 const channelsURL = `http://127.0.0.1:${channelsPort}`
 const channelsState = '.wrangler/e2e-channels'
 
+// A fourth, like the third, with the preview feature `flows` on.
+const flowsPort = 5176
+const flowsURL = `http://127.0.0.1:${flowsPort}`
+const flowsState = '.wrangler/e2e-flows'
+
 export default defineConfig({
   testDir: 'test/e2e',
   fullyParallel: false,
@@ -42,6 +47,7 @@ export default defineConfig({
         'why.spec.ts',
         'home.spec.ts',
         'approvals.spec.ts',
+        'flows.spec.ts',
       ],
       use: { ...devices['Desktop Chrome'] },
     },
@@ -70,6 +76,11 @@ export default defineConfig({
       ],
       use: { ...devices['Desktop Chrome'], baseURL: channelsURL },
     },
+    {
+      name: 'flows',
+      testMatch: 'flows.spec.ts',
+      use: { ...devices['Desktop Chrome'], baseURL: flowsURL },
+    },
   ],
   webServer: [
     {
@@ -88,6 +99,12 @@ export default defineConfig({
     {
       command: `test -f .dev.vars || cp .dev.vars.example .dev.vars; grep -q '^LOGIN_PROVIDERS=' .dev.vars || echo 'LOGIN_PROVIDERS=dev' >> .dev.vars; pnpm exec wrangler d1 migrations apply catalyst --local --persist-to ${channelsState} && pnpm exec vite --config test/e2e/channels.vite.config.ts --host 127.0.0.1 --port ${channelsPort} --strictPort`,
       url: `${channelsURL}/health`,
+      reuseExistingServer: process.env.CI !== 'true',
+      timeout: 120_000,
+    },
+    {
+      command: `test -f .dev.vars || cp .dev.vars.example .dev.vars; grep -q '^LOGIN_PROVIDERS=' .dev.vars || echo 'LOGIN_PROVIDERS=dev' >> .dev.vars; pnpm exec wrangler d1 migrations apply catalyst --local --persist-to ${flowsState} && pnpm exec vite --config test/e2e/flows.vite.config.ts --host 127.0.0.1 --port ${flowsPort} --strictPort`,
+      url: `${flowsURL}/health`,
       reuseExistingServer: process.env.CI !== 'true',
       timeout: 120_000,
     },

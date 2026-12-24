@@ -135,8 +135,11 @@ export async function createRule(
   return created.body.rule
 }
 
-/** One SQL statement on the D1 state of the port 5175 dev server, the way an operator would run it. */
-export function d1(sql: string): Array<Record<string, unknown>> {
+/** One SQL statement on the D1 state of a dev server (port 5175 unless told), the way an operator would run it. */
+export function d1(
+  sql: string,
+  state = '.wrangler/e2e-channels',
+): Array<Record<string, unknown>> {
   const out = execFileSync(
     'pnpm',
     [
@@ -147,7 +150,7 @@ export function d1(sql: string): Array<Record<string, unknown>> {
       'catalyst',
       '--local',
       '--persist-to',
-      '.wrangler/e2e-channels',
+      state,
       '--json',
       '--command',
       sql,

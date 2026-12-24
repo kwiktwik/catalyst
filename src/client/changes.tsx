@@ -77,7 +77,7 @@ export function EditConflict({
   onLoad,
   onKeep,
 }: {
-  what: 'rule' | 'channel'
+  what: 'rule' | 'flow' | 'channel'
   /** Of the save. Nothing shows for another error. */
   error: Error | null
   /** Reads theirs and puts it in the form. */

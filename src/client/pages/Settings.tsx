@@ -34,7 +34,10 @@ function RenameForm({ id, name }: { id: string; name: string }) {
         api.products[':id'].$patch({ param: { id }, json: { name: newName } }),
       ),
     onSuccess: async ({ product }) => {
-      queryClient.setQueryData(productKey(id), { product })
+      queryClient.setQueryData(
+        productKey(id),
+        (old: object | undefined) => old && { ...old, product },
+      )
       toast('Saved')
       await queryClient.invalidateQueries({ queryKey: productsKey })
     },

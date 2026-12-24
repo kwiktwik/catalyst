@@ -159,11 +159,11 @@ Every result goes through `redact`:
 
 ## "Copy for agent"
 
-One block to paste into a coding agent, always with four parts: **Connect**, **Task**, **Do not**, **Check**. It is on Agents, Channels and Rules, on each step of Home, on an open event, message and person, and behind `⋯` of a channel and a rule. `buildAgentBlock` writes it, and one function per place writes the task with the real ids. Ids and names from outside go in as JSON strings on one line.
+One block to paste into a coding agent, always with four parts: **Connect**, **Task**, **Do not**, **Check**. It is on Agents, Channels and Rules, on each step of Home, on an open event, message and person, and behind `⋯` of a channel and a rule. The flow builder has one too, about what the app has to send: agents have no tools for flows yet. `buildAgentBlock` writes it, and one function per place writes the task with the real ids. Ids and names from outside go in as JSON strings on one line.
 
 A key is in it only after the person presses **Create key and copy** (on Home **Create key & copy prompt**, which also makes the write key for the server). Without one it says `YOUR_AGENT_KEY` and links to the Agents screen. The key lives in the screen's state only and is gone after a reload.
 
-Each task has the access it needs. The blocks that set something up (Channels, Rules, Home) make a Build key, the ones that only look (event, message, person) a Read key, and on Agents the person chooses.
+Each task has the access it needs. The blocks that set something up (Channels, Rules, Home) make a Build key, the ones that only look (event, message, person, flow) a Read key, and on Agents the person chooses.
 
 ## When it breaks
 

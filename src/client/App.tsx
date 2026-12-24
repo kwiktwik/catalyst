@@ -9,6 +9,8 @@ import { AgentsPage } from './pages/Agents'
 import { ApprovalPage } from './pages/Approval'
 import { ChannelEditPage, ChannelsPage, ConnectPage } from './pages/Channels'
 import { EventsPage } from './pages/Events'
+import { FlowPage } from './pages/Flow'
+import { FlowsOnly, FlowsPage, NewFlowPage } from './pages/Flows'
 import { HomePage } from './pages/Home'
 import { KeysPage, NewKeyPage } from './pages/Keys'
 import { LoginPage, LoginReturnPage } from './pages/Login'
@@ -57,6 +59,15 @@ export const routes: RouteObject[] = [
           { path: 'rules/new', element: <RulePage /> },
           { path: 'rules/:ruleId', element: <RulePage /> },
           { path: 'rules/:ruleId/test', element: <RuleTestPage /> },
+          {
+            path: 'flows',
+            element: <FlowsOnly />,
+            children: [
+              { index: true, element: <FlowsPage /> },
+              { path: 'new', element: <NewFlowPage /> },
+              { path: ':flowId', element: <FlowPage /> },
+            ],
+          },
           // One element, so opening a message keeps the list behind it.
           { path: 'messages/:deliveryId?', element: <MessagesPage /> },
           { path: 'people', element: <PeoplePage /> },
