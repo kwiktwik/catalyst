@@ -1,0 +1,383 @@
+import { limits } from './limits'
+import type { Outcome } from './pipeline/outcomes'
+
+/**
+ * Why a message did or did not go out, in words: one sentence and one fix per
+ * reason, and one line per result of an event. The screens read it, and
+ * whatever else explains a message must too, so the words are the same
+ * everywhere. A new reason code belongs in `reasons` (test/explain.test.ts).
+ */
+
+/** Where a fix is made. The screens turn it into a link. */
+export type Place = 'rule' | 'new_rule' | 'channel' | 'person'
+
+export type Fix = {
+  text: string
+  /** `null` when there is nothing to open. */
+  link: { place: Place; label: string } | null
+}
+
+type Explained = {
+  /** `detail` is the delivery's `last_error`. */
+  sentence: (detail: string | null) => string
+  fix: (detail: string | null) => Fix
+}
+
+function at(place: Place, label: string, text: string): Fix {
+  return { text, link: { place, label } }
+}
+
+/** Every code a delivery's `reason` may hold. */
+export const reasons = {
+  rule_off: {
+    sentence: () =>
+      'The rule was turned off or deleted before the message went out.',
+    fix: () =>
+      at('rule', 'Open rule', 'Turn the rule on if it should send again.'),
+  },
+  channel_removed: {
+    sentence: () => 'The channel was removed before the message went out.',
+    fix: () => at('rule', 'Open rule', 'Choose another channel in the rule.'),
+  },
+  unless_event_happened: {
+    sentence: (event) =>
+      `The user did the rule's "unless" event${event ? ` (${event})` : ''} after this one, so nothing was sent.`,
+    fix: () =>
+      at(
+        'rule',
+        'Open rule',
+        'The rule asks for this. To send anyway, take the "unless" event out of the rule.',
+      ),
+  },
+  no_address: {
+    sentence: (trait) =>
+      trait
+        ? `This user has no ${trait} (the trait "${trait}" is not set).`
+        : 'This user has no address for this channel.',
+    fix: (trait) =>
+      at(
+        'person',
+        'Open person',
+        `Send this person's ${trait ? `"${trait}"` : 'address'} as a trait with identify.`,
+      ),
+  },
+  unsubscribed: {
+    sentence: (medium) =>
+      medium
+        ? `This person unsubscribed from ${medium}.`
+        : 'This person unsubscribed from messages of this kind.',
+    fix: () =>
+      at(
+        'person',
+        'Open person',
+        'Nothing is wrong. Only if the person asks for messages again, turn their switch back on.',
+      ),
+  },
+  missing_variable: {
+    sentence: (path) =>
+      path
+        ? `The message uses {{ ${path} }}, this ${path.startsWith('event.') ? 'event' : 'user'} has no value for it, and it has no default.`
+        : 'The message uses a variable this user has no value for.',
+    fix: (path) =>
+      at(
+        'rule',
+        'Edit message',
+        path === 'unsubscribe_url'
+          ? 'This channel has no unsubscribe link. Take {{ unsubscribe_url }} out of the message.'
+          : `Add a default, like {{ ${path ?? 'user.traits.first_name'} | default: "there" }}.`,
+      ),
+  },
+  invalid_address: {
+    sentence: () => "The provider says the user's address is not valid.",
+    fix: () =>
+      at(
+        'person',
+        'Open person',
+        "Correct this person's address with identify. The error says what is wrong with it.",
+      ),
+  },
+  provider_rejected: {
+    sentence: () => 'The provider refused the message.',
+    fix: () =>
+      at('rule', 'Edit message', 'Change what the error names in the message.'),
+  },
+  provider_unavailable: {
+    sentence: () => 'The provider could not be reached.',
+    fix: () =>
+      at(
+        'channel',
+        'Open channel',
+        "Check that the provider is up and the channel's settings are right, then send a test.",
+      ),
+  },
+  retries_exhausted: {
+    sentence: () => 'Every retry failed, so Catalyst stopped trying.',
+    fix: () =>
+      at(
+        'channel',
+        'Open channel',
+        'The error is from the last try. Correct the channel, then send a test.',
+      ),
+  },
+  outcome_unknown: {
+    sentence: () =>
+      'Catalyst could not tell whether the provider got the message, so it did not send it again.',
+    fix: () =>
+      at(
+        'person',
+        'Open person',
+        "Look the message up in the provider's own log. If it is not there, reach this person another way.",
+      ),
+  },
+} satisfies Record<string, Explained>
+
+export type ReasonCode = keyof typeof reasons
+
+/** Failures Catalyst names with a sentence of its own, stored in `reason` as it is. */
+export const failures = {
+  configUnreadable: {
+    sentence:
+      "This channel's saved credentials can no longer be read: ENCRYPTION_KEY changed. Reconnect it and enter every field again, secrets included.",
+    fix: at(
+      'channel',
+      'Open channel',
+      'Enter every field of the channel again, secrets included.',
+    ),
+  },
+  noUnsubscribeUrl: {
+    sentence:
+      'No unsubscribe link could be made, so nothing was sent: the var PUBLIC_URL is not the address of this app.',
+    fix: {
+      text: 'Set the var PUBLIC_URL to the address of this app and deploy.',
+      link: null,
+    },
+  },
+  templateBroken: {
+    sentence:
+      "The rule's message has a template that does not parse. Edit the rule and save it again.",
+    fix: at('rule', 'Edit message', 'Correct the message and save the rule.'),
+  },
+  sourceGone: {
+    sentence: 'The event or product behind this delivery no longer exists.',
+    fix: { text: 'There is nothing left to send.', link: null },
+  },
+} satisfies Record<string, { sentence: string; fix: Fix }>
+
+/** What is needed to explain a delivery: the names `/api` uses. */
+export type ExplainedDelivery = {
+  status: 'scheduled' | 'queued' | 'sending' | 'sent' | 'skipped' | 'failed'
+  reason: string | null
+  last_error: string | null
+  attempts: number
+  due_at: string | null
+  delivered_at: string | null
+  read_at: string | null
+  rule_deleted: boolean
+  channel_removed: boolean
+}
+
+/** Why a delivery stands where it does. `time` writes an ISO time for the reader. */
+export function deliverySentence(
+  delivery: ExplainedDelivery,
+  time: (iso: string) => string,
+): string {
+  const { reason, last_error: detail } = delivery
+  if (reason !== null) {
+    return Object.hasOwn(reasons, reason)
+      ? reasons[reason as ReasonCode].sentence(detail)
+      : reason
+  }
+  switch (delivery.status) {
+    case 'sent':
+      if (delivery.read_at) return `Read at ${time(delivery.read_at)}.`
+      if (delivery.delivered_at) {
+        return `Delivered at ${time(delivery.delivered_at)}.`
+      }
+      return 'Accepted by the provider, no delivery report'
+    case 'scheduled': {
+      if (!delivery.due_at) return 'Waiting for its time to send.'
+      const due = time(delivery.due_at)
+      if (delivery.attempts === 0) return `Scheduled for ${due}.`
+      const next = `Retrying at ${due}, attempt ${delivery.attempts + 1} of ${limits.sendAttempts}.`
+      return detail ? `${next} Last error: ${detail}` : next
+    }
+    case 'queued':
+    case 'sending':
+      return 'Being sent now.'
+    default:
+      return ''
+  }
+}
+
+function rawFix({ status, reason, last_error, attempts }: ExplainedDelivery) {
+  if (reason === null) {
+    return status === 'scheduled' && attempts > 0
+      ? at(
+          'channel',
+          'Open channel',
+          'Catalyst tries again by itself. If the error stays, check the channel.',
+        )
+      : null
+  }
+  if (Object.hasOwn(reasons, reason)) {
+    return reasons[reason as ReasonCode].fix(last_error)
+  }
+  const own = Object.values(failures).find((item) => item.sentence === reason)
+  // Anything else is the provider's own answer.
+  return (
+    own?.fix ??
+    at(
+      'channel',
+      'Open channel',
+      "This is the provider's answer. Correct what it names in the channel or the message, then send a test.",
+    )
+  )
+}
+
+/** The one thing to do about it, or `null` when nothing went wrong. */
+export function deliveryFix(delivery: ExplainedDelivery): Fix | null {
+  const fix = rawFix(delivery)
+  const place = fix?.link?.place
+  const toRule =
+    place === 'rule' || (place === 'channel' && delivery.channel_removed)
+  if (toRule && delivery.rule_deleted) {
+    return at(
+      'new_rule',
+      'Create a rule',
+      'The rule was deleted. Create a new one if this message should still go out.',
+    )
+  }
+  if (place === 'channel' && delivery.channel_removed) {
+    return at(
+      'rule',
+      'Open rule',
+      'The channel was removed. Choose another one in the rule.',
+    )
+  }
+  return fix
+}
+
+/** One step in the life of a message. */
+export type Step = { at: string; text: string }
+
+/** What happened to a delivery, oldest first. */
+export function deliverySteps(
+  delivery: ExplainedDelivery & {
+    rule_name: string | null
+    created_at: string
+    sent_at: string | null
+    updated_at: string
+  },
+  /** `null` once the event is past its retention. */
+  event: { name: string; received_at: string } | null,
+): Step[] {
+  const { status, attempts, sent_at, delivered_at, read_at } = delivery
+  const steps: Step[] = []
+  if (event)
+    steps.push({ at: event.received_at, text: `${event.name} received` })
+  steps.push({
+    at: delivery.created_at,
+    text: `Matched ${delivery.rule_name === null ? 'a rule' : `"${delivery.rule_name}"`}`,
+  })
+  if (sent_at) {
+    steps.push({
+      at: sent_at,
+      text: `Accepted by the provider${attempts > 1 ? ` on attempt ${attempts}` : ''}`,
+    })
+  }
+  if (delivered_at) steps.push({ at: delivered_at, text: 'Delivered' })
+  if (read_at) steps.push({ at: read_at, text: 'Read' })
+  const last = delivery.updated_at
+  switch (status) {
+    case 'skipped':
+      steps.push({ at: last, text: 'Skipped' })
+      break
+    case 'failed':
+      steps.push({
+        at: last,
+        text: sent_at ? 'The provider could not deliver it' : 'Failed',
+      })
+      break
+    case 'queued':
+    case 'sending':
+      steps.push({ at: last, text: 'Being sent' })
+      break
+    case 'scheduled':
+      if (attempts > 0) {
+        steps.push({ at: last, text: `Attempt ${attempts} failed` })
+      }
+      if (delivery.due_at) {
+        steps.push({
+          at: delivery.due_at,
+          text: attempts > 0 ? `Attempt ${attempts + 1} is due` : 'Due to send',
+        })
+      }
+      break
+  }
+  return steps
+}
+
+/** `"200"` where a number is needed reads `the text "200"`: that is the mistake. */
+function valueWords(value: string, other: string | undefined): string {
+  const isText = value.startsWith('"')
+  return isText && other !== undefined && !other.startsWith('"')
+    ? `the text ${value}`
+    : value
+}
+
+function needWords(op: string | undefined, needed: string): string {
+  switch (op) {
+    case 'neq':
+      return `must not be ${needed}`
+    case 'gt':
+      return `needs more than ${needed}`
+    case 'gte':
+      return `needs at least ${needed}`
+    case 'lt':
+      return `needs less than ${needed}`
+    case 'lte':
+      return `needs at most ${needed}`
+    case 'contains':
+      return `needs to contain ${needed}`
+    case 'exists':
+      return 'needs to be set'
+    case 'not_exists':
+      return 'must not be set'
+    default:
+      return `needs ${needed}`
+  }
+}
+
+/** One result of an event as a sentence. `rule` is the rule's name. */
+export function outcomeSentence(outcome: Outcome, rule: string): string {
+  switch (outcome.result) {
+    case 'matched':
+      return `${rule}: matched.`
+    case 'condition_failed': {
+      const { path, op, found, needed } = outcome
+      if (path === undefined) {
+        return `${rule}: not sent. Its conditions cannot be read. Open the rule and save it again.`
+      }
+      const was =
+        found === undefined || found === 'null'
+          ? 'was not set'
+          : `was ${valueWords(found, needed)}`
+      const need = needWords(
+        op,
+        needed === undefined ? '' : valueWords(needed, found),
+      )
+      return `${rule}: not sent. ${path} ${was}, ${need}.`
+    }
+    case 'too_old':
+      return 'Nothing was sent. This event happened more than 24 hours before it reached Catalyst, and an event that old starts no rule.'
+    case 'more':
+      return `and ${outcome.count} more`
+  }
+}
+
+export function noListenerSentence(eventName: string): string {
+  return `No rule listens to ${eventName}.`
+}
+
+export const notRecordedSentence =
+  'Not recorded. This event arrived before Catalyst kept results, or it is being read right now.'

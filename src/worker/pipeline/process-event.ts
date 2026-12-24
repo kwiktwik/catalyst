@@ -2,7 +2,8 @@ import type { Bindings } from '../env'
 import { limits } from '../limits'
 import { type DeliveryMessage, deliveryId } from './deliveries'
 import { type EventMessage, eventTimes } from './event-message'
-import { conditionsHold, storedConditions } from './match'
+import { storedConditions } from './match'
+import { mergeOutcomes, readOutcomes, ruleOutcome } from './outcomes'
 import { upsertProfile } from './profiles'
 
 /**
@@ -88,6 +89,67 @@ type RuleRow = {
   channel_id: string
 }
 
+/** How often a write of `outcomes` is tried again because another run of the same event wrote in between. */
+const outcomeTries = 5
+
+/**
+ * Writes the deliveries this run makes and what the event did, in one batch.
+ *
+ * `outcomes` is read, merged and written only if nobody changed it since, so
+ * two runs of the same event at once cannot drop each other's results. A run
+ * that dies in between is redelivered and merges again.
+ */
+async function writeMatches(
+  env: Bindings,
+  event: EventMessage,
+  inserts: D1PreparedStatement[],
+  now: Parameters<typeof mergeOutcomes>[2],
+): Promise<void> {
+  let deliveries = inserts
+  for (let tries = 0; tries < outcomeTries; tries++) {
+    const row = await env.DB.prepare(
+      `SELECT outcomes, (
+         SELECT json_group_array(rule_id) FROM deliveries WHERE product_id = ?1 AND event_id = ?2
+       ) AS delivered
+       FROM events WHERE product_id = ?1 AND event_id = ?2`,
+    )
+      .bind(event.product_id, event.event_id)
+      .first<{ outcomes: string | null; delivered: string }>()
+    const writes = [...deliveries]
+    // No row: the user was deleted a moment ago, and what happened goes with them.
+    if (row) {
+      const outcomes = JSON.stringify(
+        mergeOutcomes(
+          readOutcomes(row.outcomes),
+          JSON.parse(row.delivered) as string[],
+          now,
+        ),
+      )
+      if (outcomes !== row.outcomes) {
+        writes.push(
+          env.DB.prepare(
+            `UPDATE events SET outcomes = ?3
+             WHERE product_id = ?1 AND event_id = ?2 AND outcomes IS ?4`,
+          ).bind(event.product_id, event.event_id, outcomes, row.outcomes),
+        )
+      }
+    }
+    if (writes.length === 0) return
+    const results = await env.DB.batch(writes)
+    if (writes.length === deliveries.length) return
+    if (results.at(-1)?.meta.changes !== 0) return
+    deliveries = []
+  }
+  // The messages are stored; only the explanation is behind.
+  console.log(
+    JSON.stringify({
+      event: 'event_outcomes_contended',
+      product_id: event.product_id,
+      event_id: event.event_id,
+    }),
+  )
+}
+
 /**
  * Steps 2 to 5 of the events consumer (PRD section 6). Safe to run twice:
  * the delivery id is derived from the rule and the event, so a second insert
@@ -103,7 +165,10 @@ export async function matchRules(
     event.received_at,
   )
   // 2. An old event (an import of history) is stored and starts no rule.
-  if (receivedAt - occurredAt > limits.eventAgeThatMayStartRuleMs) return
+  if (receivedAt - occurredAt > limits.eventAgeThatMayStartRuleMs) {
+    await writeMatches(env, event, [], 'too_old')
+    return
+  }
 
   // 3. The product's enabled rules for this event, against the properties and the merged traits.
   const { results: rules } = await env.DB.prepare(
@@ -113,50 +178,56 @@ export async function matchRules(
     .bind(event.product_id, event.name)
     .all<RuleRow>()
 
-  if (rules.length > 0) {
-    const profile = await env.DB.prepare(
-      'SELECT traits FROM profiles WHERE product_id = ?1 AND user_id = ?2',
-    )
-      .bind(event.product_id, event.user_id)
-      .first<{ traits: string }>()
-    const input = {
-      properties: event.properties,
-      traits: parseObject(profile?.traits),
-    }
-    const matched = rules.filter((rule) => {
-      const conditions = storedConditions.safeParse(JSON.parse(rule.conditions))
-      return conditions.success && conditionsHold(conditions.data, input)
-    })
-
-    // 4. One delivery per matching rule, insert-or-ignore.
-    if (matched.length > 0) {
-      const inserts = await Promise.all(
-        matched.map(async (rule) => {
-          const wait = rule.wait_seconds * 1000
-          const status = wait === 0 ? 'queued' : 'scheduled'
-          const dueAt = receivedAt + wait
-          const leaseUntil = wait === 0 ? now + limits.leaseQueuedMs : null
-          return env.DB.prepare(
-            `INSERT INTO deliveries (id, product_id, rule_id, event_id, user_id, channel_id, status, due_at, attempts, lease_until, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0, ?9, ?10, ?10)
-             ON CONFLICT (id) DO NOTHING`,
-          ).bind(
-            await deliveryId(rule.id, event.event_id),
-            event.product_id,
-            rule.id,
-            event.event_id,
-            event.user_id,
-            rule.channel_id,
-            status,
-            dueAt,
-            leaseUntil,
-            now,
-          )
-        }),
-      )
-      await env.DB.batch(inserts)
-    }
+  const profile =
+    rules.length > 0
+      ? await env.DB.prepare(
+          'SELECT traits FROM profiles WHERE product_id = ?1 AND user_id = ?2',
+        )
+          .bind(event.product_id, event.user_id)
+          .first<{ traits: string }>()
+      : null
+  const input = {
+    properties: event.properties,
+    traits: parseObject(profile?.traits),
   }
+  const outcomes = rules.map((rule) => {
+    const conditions = storedConditions.safeParse(JSON.parse(rule.conditions))
+    return ruleOutcome(
+      rule.id,
+      conditions.success ? conditions.data : null,
+      input,
+    )
+  })
+  const matched = rules.filter(
+    (_, index) => outcomes[index]?.result === 'matched',
+  )
+
+  // 4. One delivery per matching rule, insert-or-ignore, and what the event did.
+  const inserts = await Promise.all(
+    matched.map(async (rule) => {
+      const wait = rule.wait_seconds * 1000
+      const status = wait === 0 ? 'queued' : 'scheduled'
+      const dueAt = receivedAt + wait
+      const leaseUntil = wait === 0 ? now + limits.leaseQueuedMs : null
+      return env.DB.prepare(
+        `INSERT INTO deliveries (id, product_id, rule_id, event_id, user_id, channel_id, status, due_at, attempts, lease_until, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0, ?9, ?10, ?10)
+         ON CONFLICT (id) DO NOTHING`,
+      ).bind(
+        await deliveryId(rule.id, event.event_id),
+        event.product_id,
+        rule.id,
+        event.event_id,
+        event.user_id,
+        rule.channel_id,
+        status,
+        dueAt,
+        leaseUntil,
+        now,
+      )
+    }),
+  )
+  await writeMatches(env, event, inserts, outcomes)
 
   // 5. Publish every queued delivery of this event, also one an earlier run inserted and died before publishing.
   const { results: queued } = await env.DB.prepare(

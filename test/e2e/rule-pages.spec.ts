@@ -232,7 +232,9 @@ for (const { size, viewport } of [
       await expect(drawer).toContainText('Retrying at')
       set('sent')
       await expect(rows).toHaveCount(0, { timeout: 15_000 })
-      await expect(drawer).toContainText('The provider accepted the message.')
+      await expect(drawer).toContainText(
+        'Accepted by the provider, no delivery report',
+      )
     })
   })
 }

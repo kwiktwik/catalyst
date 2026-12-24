@@ -23,6 +23,8 @@ A person who gets a message can stop them, and Catalyst then sends nothing more 
 
 `dispatch` looks for the row on every attempt, after it found the address and before it renders the message. A row ends the delivery `skipped: unsubscribed` and the channel is not called. So a delivery that was waiting, or was between two retries, is skipped too when its time comes. A kind with no `recipientTrait` (the webhook) has no check and no link, even when a row for its medium exists.
 
+**Send test** on a channel starts from an address, not a user. It looks for people of the product who have that address, however it is written, and answers `409 unsubscribed` without a send when one of them unsubscribed from the kind's medium (`unsubscribedAt` in `suppressions.ts`). The link in a test message is for the sample user `catalyst_test_user`, so using it unsubscribes nobody real.
+
 ## The link
 
 `<PUBLIC_URL>/u/<token>`. The token is `<payload>.<signature>`:

@@ -304,6 +304,11 @@ export const emailResend: ChannelAdapter = {
     })
     return resultOf(answer)
   },
+
+  normaliseAddress(raw) {
+    const address = raw.trim().toLowerCase()
+    return isEmailAddress(address) ? address : null
+  },
 }
 
 registerChannel(emailResend)

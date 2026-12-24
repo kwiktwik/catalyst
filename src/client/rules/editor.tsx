@@ -67,6 +67,7 @@ function fingerprint(body: Body): string {
 export function RuleEditor({
   productId,
   rule,
+  startEvent,
   channels,
   kinds,
   seenEvents,
@@ -74,6 +75,8 @@ export function RuleEditor({
 }: {
   productId: string
   rule: Rule | null
+  /** The event a new rule starts with. */
+  startEvent: string
   channels: Channel[]
   kinds: Kind[]
   seenEvents: SeenEventName[]
@@ -82,7 +85,7 @@ export function RuleEditor({
   const queryClient = useQueryClient()
   const toast = useToast()
   const [name, setName] = useState(rule?.name ?? '')
-  const [eventName, setEventName] = useState(rule?.event_name ?? '')
+  const [eventName, setEventName] = useState(rule?.event_name ?? startEvent)
   const [rows, setRows] = useState<Row[]>(() =>
     (rule?.conditions ?? []).map(rowOf),
   )

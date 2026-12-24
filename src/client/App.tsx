@@ -11,6 +11,7 @@ import { HomePage } from './pages/Home'
 import { KeysPage } from './pages/Keys'
 import { LoginPage, LoginReturnPage } from './pages/Login'
 import { MessagesPage } from './pages/Messages'
+import { PeoplePage } from './pages/People'
 import { PersonPage } from './pages/Person'
 import { ProductLayout } from './pages/Product'
 import { ProductsPage } from './pages/Products'
@@ -52,7 +53,9 @@ export const routes: RouteObject[] = [
           { path: 'rules', element: <RulesPage /> },
           { path: 'rules/new', element: <RulePage /> },
           { path: 'rules/:ruleId', element: <RulePage /> },
-          { path: 'messages', element: <MessagesPage /> },
+          // One element, so opening a message keeps the list behind it.
+          { path: 'messages/:deliveryId?', element: <MessagesPage /> },
+          { path: 'people', element: <PeoplePage /> },
           { path: 'people/:userId', element: <PersonPage /> },
           { path: 'events', element: <EventsPage /> },
           { path: 'channels', element: <ChannelsPage /> },

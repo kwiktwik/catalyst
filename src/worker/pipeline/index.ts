@@ -2,7 +2,7 @@ export { type DeliveryMessage, deliveryId, deliveryMessage } from './deliveries'
 export { dispatch, retryDelayMs } from './dispatch'
 export { type EventMessage, eventMessage, eventTimes } from './event-message'
 export { recordCronTick, writeMeta } from './heartbeat'
-export { conditionHolds, conditionsHold } from './match'
+export { conditionHolds } from './match'
 export { matchRules, processEvent, storeEvent } from './process-event'
 export { upsertProfile } from './profiles'
 export {

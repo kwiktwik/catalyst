@@ -124,11 +124,3 @@ export function conditionHolds(
       return actual === null
   }
 }
-
-/** True when every condition holds (and for no conditions). */
-export function conditionsHold(
-  conditions: Condition[],
-  input: MatchInput,
-): boolean {
-  return conditions.every((condition) => conditionHolds(condition, input))
-}

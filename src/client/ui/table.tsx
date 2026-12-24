@@ -19,7 +19,8 @@ export function Table<Row>({
   columns,
   rows,
   rowKey,
-  onOpen,
+  onOpen: open,
+  canOpen,
 }: {
   /** What the table lists, for a screen reader. */
   label: string
@@ -27,6 +28,8 @@ export function Table<Row>({
   rows: Row[]
   rowKey: (row: Row) => string
   onOpen?: (row: Row) => void
+  /** Leaves out rows with nothing more to show. */
+  canOpen?: (row: Row) => boolean
 }) {
   const look = (column: Column<Row>) =>
     `px-4 py-3 ${column.wideOnly ? 'hidden md:table-cell' : ''}`
@@ -50,37 +53,40 @@ export function Table<Row>({
           </tr>
         </thead>
         <tbody className="divide-y divide-line">
-          {rows.map((row) => (
-            <tr
-              key={rowKey(row)}
-              className={`align-top ${onOpen ? 'cursor-pointer hover:bg-page' : ''}`}
-              onClick={
-                onOpen &&
-                ((event) => {
-                  // A link or button in the row does its own thing.
-                  if ((event.target as Element).closest('a, button')) return
-                  onOpen(row)
-                })
-              }
-            >
-              {columns.map((column, index) => (
-                <td key={column.label} className={look(column)}>
-                  {onOpen && index === 0 ? (
-                    <button
-                      type="button"
-                      aria-haspopup="dialog"
-                      onClick={() => onOpen(row)}
-                      className="block max-w-full rounded-sm text-left font-medium [overflow-wrap:anywhere] hover:underline"
-                    >
-                      {column.cell(row)}
-                    </button>
-                  ) : (
-                    column.cell(row)
-                  )}
-                </td>
-              ))}
-            </tr>
-          ))}
+          {rows.map((row) => {
+            const onOpen = canOpen?.(row) === false ? undefined : open
+            return (
+              <tr
+                key={rowKey(row)}
+                className={`align-top ${onOpen ? 'cursor-pointer hover:bg-page' : ''}`}
+                onClick={
+                  onOpen &&
+                  ((event) => {
+                    // A link or button in the row does its own thing.
+                    if ((event.target as Element).closest('a, button')) return
+                    onOpen(row)
+                  })
+                }
+              >
+                {columns.map((column, index) => (
+                  <td key={column.label} className={look(column)}>
+                    {onOpen && index === 0 ? (
+                      <button
+                        type="button"
+                        aria-haspopup="dialog"
+                        onClick={() => onOpen(row)}
+                        className="block max-w-full rounded-sm text-left font-medium [overflow-wrap:anywhere] hover:underline"
+                      >
+                        {column.cell(row)}
+                      </button>
+                    ) : (
+                      column.cell(row)
+                    )}
+                  </td>
+                ))}
+              </tr>
+            )
+          })}
         </tbody>
       </table>
     </div>

@@ -1,10 +1,17 @@
-import { and, desc, eq, lt, or, type SQL } from 'drizzle-orm'
+import { and, desc, eq, gte, lt, or, type SQL } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { validator } from 'hono/validator'
 import { z } from 'zod'
 import { getChannel } from '../channels'
 import { getDb } from '../db/client'
-import { channels, deliveries, deliveryStatuses, rules } from '../db/schema'
+import {
+  channels,
+  deliveries,
+  deliveryStatuses,
+  events,
+  rules,
+} from '../db/schema'
+import { deliverySteps } from '../explain'
 import { type AppEnv, apiError, isoTime } from '../http'
 import { limits } from '../limits'
 import { ownProduct } from './own-product'
@@ -28,11 +35,13 @@ function parseObject(raw: string | null): Record<string, unknown> | null {
 type Joined = {
   delivery: DeliveryRow
   ruleName: string | null
+  ruleDeletedAt: number | null
   channelName: string | null
   channelKind: string | null
+  channelDeletedAt: number | null
 }
 
-function deliveryJson(row: Joined) {
+export function deliveryJson(row: Joined) {
   const d = row.delivery
   const kind = row.channelKind ? getChannel(row.channelKind) : null
   return {
@@ -40,10 +49,12 @@ function deliveryJson(row: Joined) {
     rule_id: d.ruleId,
     /** Also for a deleted rule. `null` only if the row is gone. */
     rule_name: row.ruleName,
+    rule_deleted: row.ruleName === null || row.ruleDeletedAt !== null,
     event_id: d.eventId,
     user_id: d.userId,
     channel_id: d.channelId,
     channel_name: row.channelName,
+    channel_removed: row.channelName === null || row.channelDeletedAt !== null,
     channel_kind_label: kind?.label ?? row.channelKind,
     status: d.status,
     reason: d.reason,
@@ -78,15 +89,19 @@ const listQuery = z.object({
   status: z.enum(deliveryStatuses).or(z.literal('')).optional(),
   rule_id: z.string().max(200).optional(),
   user_id: z.string().max(limits.userId.max).optional(),
+  from: z.iso.datetime({ offset: true }).optional(),
+  to: z.iso.datetime({ offset: true }).optional(),
 })
 
-function joinedSelect(c: Parameters<typeof getDb>[0]) {
+export function joinedSelect(c: Parameters<typeof getDb>[0]) {
   return getDb(c)
     .select({
       delivery: deliveries,
       ruleName: rules.name,
+      ruleDeletedAt: rules.deletedAt,
       channelName: channels.name,
       channelKind: channels.kind,
+      channelDeletedAt: channels.deletedAt,
     })
     .from(deliveries)
     .leftJoin(rules, eq(rules.id, deliveries.ruleId))
@@ -94,7 +109,7 @@ function joinedSelect(c: Parameters<typeof getDb>[0]) {
 }
 
 export const deliveryRoutes = new Hono<AppEnv>()
-  /** Newest first by `created_at` (then id), 50 a page. Filters `status`, `rule_id`, `user_id` (exact). */
+  /** Newest first by `created_at` (then id), 50 a page. Filters `status`, `rule_id`, `user_id` (exact), and `from` (included) and `to` (not included) on `created_at`. */
   .get(
     '/deliveries',
     ownProduct,
@@ -120,6 +135,10 @@ export const deliveryRoutes = new Hono<AppEnv>()
       if (query.status) where.push(eq(deliveries.status, query.status))
       if (query.rule_id) where.push(eq(deliveries.ruleId, query.rule_id))
       if (query.user_id) where.push(eq(deliveries.userId, query.user_id))
+      if (query.from) {
+        where.push(gte(deliveries.createdAt, Date.parse(query.from)))
+      }
+      if (query.to) where.push(lt(deliveries.createdAt, Date.parse(query.to)))
       if (before) {
         const [createdAt, id] = before
         const older = or(
@@ -142,6 +161,7 @@ export const deliveryRoutes = new Hono<AppEnv>()
       })
     },
   )
+  /** One delivery, and `steps`: what happened to it, oldest first. */
   .get('/deliveries/:deliveryId', ownProduct, async (c) => {
     const [row] = await joinedSelect(c.env)
       .where(
@@ -154,5 +174,24 @@ export const deliveryRoutes = new Hono<AppEnv>()
     if (!row) {
       return apiError(c, 404, 'not_found', 'There is no delivery with this id.')
     }
-    return c.json({ delivery: deliveryJson(row) })
+    const [event] = await getDb(c.env)
+      .select({ name: events.name, receivedAt: events.receivedAt })
+      .from(events)
+      .where(
+        and(
+          eq(events.productId, c.var.productId),
+          eq(events.eventId, row.delivery.eventId),
+        ),
+      )
+      .limit(1)
+    const delivery = deliveryJson(row)
+    return c.json({
+      delivery,
+      steps: deliverySteps(
+        delivery,
+        event
+          ? { name: event.name, received_at: isoTime(event.receivedAt) }
+          : null,
+      ),
+    })
   })

@@ -49,6 +49,7 @@ export default defineConfig({
             'test/config.test.ts',
             'test/channel-seam.test.ts',
             'test/channel-docs.test.ts',
+            'test/explain.test.ts',
           ],
           setupFiles: [
             './test/apply-migrations.ts',
@@ -64,6 +65,7 @@ export default defineConfig({
             'test/config.test.ts',
             'test/channel-seam.test.ts',
             'test/channel-docs.test.ts',
+            'test/explain.test.ts',
           ],
         },
       },

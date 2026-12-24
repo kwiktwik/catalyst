@@ -1,3 +1,4 @@
+import { usersWithAddress } from '../addresses'
 import type { ChannelAdapter, ChannelUpdate } from '../channels'
 import type { Bindings } from '../env'
 import { applyReply } from '../suppressions'
@@ -9,20 +10,6 @@ import { applyReply } from '../suppressions'
  */
 
 type Reply = Extract<ChannelUpdate, { type: 'opt_out' | 'opt_in' }>
-
-function spelling(adapter: ChannelAdapter, raw: string): string | null {
-  return adapter.normaliseAddress
-    ? adapter.normaliseAddress(raw)
-    : raw.trim() || null
-}
-
-/** `expression` in lower case, without what people put between the digits of a phone number. */
-function bare(expression: string): string {
-  return ['32', '9', '160', '43', '45', '46', '40', '41'].reduce(
-    (sql, code) => `replace(${sql}, char(${code}), '')`,
-    `lower(CAST(${expression} AS TEXT))`,
-  )
-}
 
 /**
  * Everyone the reply speaks for: users whose address it came from, however the
@@ -37,17 +24,14 @@ async function usersOf(
   reply: Reply,
 ): Promise<string[]> {
   const users = new Set<string>()
-  if (reply.address !== null && adapter.recipientTrait) {
-    const { results } = await env.DB.prepare(
-      `SELECT user_id, CAST(json_extract(traits, ?2) AS TEXT) AS address FROM profiles
-       WHERE product_id = ?1 AND ${bare('json_extract(traits, ?2)')} = ${bare('?3')}`,
-    )
-      .bind(productId, `$."${adapter.recipientTrait}"`, reply.address)
-      .all<{ user_id: string; address: string }>()
-    for (const row of results) {
-      if (spelling(adapter, row.address) === reply.address) {
-        users.add(row.user_id)
-      }
+  if (reply.address !== null) {
+    for (const userId of await usersWithAddress(
+      env,
+      productId,
+      adapter,
+      reply.address,
+    )) {
+      users.add(userId)
     }
   }
   const { results } = await env.DB.prepare(

@@ -9,6 +9,7 @@ const menu = [
   { to: 'home', label: 'Home' },
   { to: 'rules', label: 'Rules' },
   { to: 'messages', label: 'Messages' },
+  { to: 'people', label: 'People' },
   { to: 'events', label: 'Events' },
   { to: 'channels', label: 'Channels' },
   { to: 'settings', label: 'Settings' },

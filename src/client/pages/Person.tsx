@@ -1,8 +1,17 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  useInfiniteQuery,
+  useIsFetching,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query'
+import { useState } from 'react'
 import { Link, useParams } from 'react-router'
 import { api, unwrap } from '../api'
+import { type Delivery, MessageDrawer, MessageStatus } from '../message-drawer'
 import {
   Button,
+  type Column,
   cardLook,
   EmptyState,
   ErrorLine,
@@ -11,10 +20,11 @@ import {
   linkLook,
   PageHeader,
   SkeletonRows,
+  Table,
   useConfirm,
   useToast,
 } from '../ui'
-import { EventsTable, JsonBlock } from './Events'
+import { EventDrawer, type EventItem, JsonBlock } from './Events'
 import { useProductId } from './Product'
 
 type Suppression = {
@@ -149,6 +159,7 @@ function DeleteUser({
       ),
     onSuccess: () => {
       toast('User deleted')
+      void queryClient.invalidateQueries({ queryKey: ['people', productId] })
       return queryClient.invalidateQueries({
         queryKey: ['user', productId, userId],
       })
@@ -172,7 +183,151 @@ function DeleteUser({
   )
 }
 
-/** One person: traits and subscriptions, then that person's latest 50 events. */
+type TimelineItem = { at: string } & (
+  | { type: 'event'; event: EventItem }
+  | { type: 'message'; delivery: Delivery }
+  | { type: 'unsubscribe'; medium: string; source: Suppression['source'] }
+)
+
+function itemKey(item: TimelineItem): string {
+  switch (item.type) {
+    case 'event':
+      return `event ${item.event.event_id}`
+    case 'message':
+      return `message ${item.delivery.id}`
+    case 'unsubscribe':
+      return `unsubscribe ${item.medium}`
+  }
+}
+
+const timelineColumns: Column<TimelineItem>[] = [
+  {
+    label: 'What',
+    width: 'w-2/5 md:w-1/3',
+    cell: (item) => {
+      switch (item.type) {
+        case 'event':
+          return <span className="font-mono">{item.event.name}</span>
+        case 'message':
+          return `Message: ${item.delivery.rule_name ?? item.delivery.rule_id}`
+        case 'unsubscribe':
+          return <span className="font-medium">Unsubscribed</span>
+      }
+    },
+  },
+  {
+    label: 'Details',
+    cell: (item) => (
+      <>
+        {item.type === 'message' ? (
+          <MessageStatus delivery={item.delivery} />
+        ) : item.type === 'event' ? (
+          <p className="truncate font-mono text-xs text-muted">
+            {Object.keys(item.event.properties).length > 0
+              ? JSON.stringify(item.event.properties)
+              : 'No properties'}
+          </p>
+        ) : (
+          <p className="text-muted">
+            From {item.medium}, {sourceWords[item.source]}
+          </p>
+        )}
+        <p className="mt-1 text-xs text-muted md:hidden">
+          {formatTime(item.at)}
+        </p>
+      </>
+    ),
+  },
+  {
+    label: 'Time',
+    wideOnly: true,
+    width: 'md:w-40',
+    cell: (item) => formatTime(item.at),
+  },
+]
+
+function timelineKey(productId: string, userId: string) {
+  // Under the person's own key, so what changes the person reads both again.
+  return ['user', productId, userId, 'timeline'] as const
+}
+
+/** Events, messages and unsubscribes in one list, newest first. */
+function Timeline({
+  productId,
+  userId,
+}: {
+  productId: string
+  userId: string
+}) {
+  const [opened, setOpened] = useState<TimelineItem | null>(null)
+  const list = useInfiniteQuery({
+    queryKey: timelineKey(productId, userId),
+    initialPageParam: '',
+    queryFn: ({ pageParam }) =>
+      unwrap(
+        api.products[':id'].users[':userId'].timeline.$get({
+          param: { id: productId, userId: encodeURIComponent(userId) },
+          query: pageParam ? { before: pageParam } : {},
+        }),
+      ),
+    getNextPageParam: (last) => last.next_before ?? undefined,
+  })
+  const items: TimelineItem[] =
+    list.data?.pages.flatMap((page) => page.items) ?? []
+  const close = () => setOpened(null)
+  return (
+    <section className="min-w-0">
+      <h2 className="text-base font-semibold">Timeline</h2>
+      <div className="mt-3 space-y-4">
+        {list.isPending ? <SkeletonRows /> : null}
+        {list.isError ? (
+          <ErrorState
+            message={list.error.message}
+            onRetry={() => list.refetch()}
+          />
+        ) : null}
+        {list.data && items.length === 0 ? (
+          <p className="text-muted">No events or messages yet.</p>
+        ) : null}
+        {items.length > 0 ? (
+          <Table
+            label="Timeline"
+            columns={timelineColumns}
+            rows={items}
+            rowKey={itemKey}
+            onOpen={setOpened}
+            canOpen={(item) => item.type !== 'unsubscribe'}
+          />
+        ) : null}
+        {list.hasNextPage ? (
+          <Button
+            variant="quiet"
+            disabled={list.isFetchingNextPage}
+            onClick={() => list.fetchNextPage()}
+          >
+            {list.isFetchingNextPage ? 'Loading…' : 'Older'}
+          </Button>
+        ) : null}
+      </div>
+      {opened?.type === 'event' ? (
+        <EventDrawer
+          productId={productId}
+          event={opened.event}
+          onClose={close}
+        />
+      ) : opened?.type === 'message' ? (
+        <MessageDrawer
+          productId={productId}
+          deliveryId={opened.delivery.id}
+          listed={opened.delivery}
+          onClose={close}
+        />
+      ) : null}
+    </section>
+  )
+}
+
+/** One person: traits and subscriptions, and everything that happened in one timeline. */
 export function PersonPage() {
   const productId = useProductId()
   const userId = useParams().userId ?? ''
@@ -186,6 +341,9 @@ export function PersonPage() {
         }),
       ),
   })
+  const queryClient = useQueryClient()
+  const refreshing =
+    useIsFetching({ queryKey: ['user', productId, userId] }) > 0
   const data = user.data
   const unknown =
     data != null && data.profile == null && data.events.length === 0
@@ -201,8 +359,8 @@ export function PersonPage() {
   return (
     <section className="space-y-6">
       <div className="space-y-2">
-        <Link to={`/products/${productId}/events`} className={linkLook}>
-          ← Events
+        <Link to={`/products/${productId}/people`} className={linkLook}>
+          ← People
         </Link>
         <PageHeader
           title={userId}
@@ -210,10 +368,14 @@ export function PersonPage() {
           actions={
             <Button
               variant="quiet"
-              disabled={user.isFetching}
-              onClick={() => user.refetch()}
+              disabled={refreshing}
+              onClick={() =>
+                queryClient.invalidateQueries({
+                  queryKey: ['user', productId, userId],
+                })
+              }
             >
-              {user.isFetching ? 'Refreshing…' : 'Refresh'}
+              {refreshing ? 'Refreshing…' : 'Refresh'}
             </Button>
           }
         />
@@ -255,20 +417,7 @@ export function PersonPage() {
               </section>
               {subscriptions}
             </div>
-            <section className="min-w-0">
-              <h2 className="text-base font-semibold">Latest events</h2>
-              <div className="mt-3">
-                {data.events.length > 0 ? (
-                  <EventsTable
-                    productId={productId}
-                    events={data.events}
-                    onePerson
-                  />
-                ) : (
-                  <p className="text-muted">No events yet.</p>
-                )}
-              </div>
-            </section>
+            <Timeline productId={productId} userId={userId} />
           </div>
           <DeleteUser productId={productId} userId={userId} />
         </>

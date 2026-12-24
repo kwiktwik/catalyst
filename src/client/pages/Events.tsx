@@ -6,13 +6,22 @@ import {
 } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
+import {
+  noListenerSentence,
+  notRecordedSentence,
+  outcomeSentence,
+} from '../../worker/explain'
 import { limits } from '../../worker/limits'
+import type { Outcome } from '../../worker/pipeline/outcomes'
 import {
   buildSetupPrompt,
   buildTrackCurl,
   nextAgentKeyName,
 } from '../agent-prompt'
 import { api, live, unwrap } from '../api'
+import { type Status, statusLabels } from '../message-drawer'
+import { messagePath, personPath } from '../paths'
+import { rulePath } from '../rules/model'
 import {
   Button,
   ButtonLink,
@@ -48,43 +57,148 @@ export type EventItem = {
   occurred_at: string
   received_at: string
   properties: Record<string, unknown>
+  /** `null`: not recorded. Empty: no rule listened. */
+  outcomes: OutcomeItem[] | null
 }
 
-export function personPath(productId: string, userId: string): string {
-  return `/products/${productId}/people/${encodeURIComponent(userId)}`
+type OutcomeItem = Outcome & {
+  rule_name?: string | null
+  delivery?: { id: string; status: Status } | null
 }
 
 export function JsonBlock({ value }: { value: unknown }) {
   return <ValueBlock>{JSON.stringify(value, null, 2)}</ValueBlock>
 }
 
+/** One line per rule that listened: whether it matched, and if not, what stopped it. */
+function WhatItDid({
+  productId,
+  event,
+}: {
+  productId: string
+  event: EventItem
+}) {
+  const { outcomes } = event
+  if (outcomes === null) {
+    return <p className="text-muted">{notRecordedSentence}</p>
+  }
+  if (outcomes.length === 0) {
+    return (
+      <p>
+        {noListenerSentence(event.name)}{' '}
+        <Link
+          to={`${rulePath(productId, 'new')}?event=${encodeURIComponent(event.name)}`}
+          className={linkLook}
+        >
+          Create one
+        </Link>
+      </p>
+    )
+  }
+  return (
+    <ul aria-label="What this event did" className="space-y-2">
+      {outcomes.map((item) => (
+        <li key={'rule_id' in item ? item.rule_id : item.result}>
+          {outcomeSentence(
+            item,
+            item.rule_name ?? ('rule_id' in item ? item.rule_id : ''),
+          )}{' '}
+          {item.delivery ? (
+            <Link
+              to={messagePath(productId, item.delivery.id)}
+              className={linkLook}
+            >
+              Message: {statusLabels[item.delivery.status].toLowerCase()}
+            </Link>
+          ) : item.result === 'condition_failed' ? (
+            <Link to={rulePath(productId, item.rule_id)} className={linkLook}>
+              Open rule
+            </Link>
+          ) : null}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function PersonLink({
+  productId,
+  userId,
+}: {
+  productId: string
+  userId: string
+}) {
+  return (
+    <Link
+      to={personPath(productId, userId)}
+      className={`${linkLook} font-mono [overflow-wrap:anywhere]`}
+    >
+      {userId}
+    </Link>
+  )
+}
+
+/** An event's data, and what it did. */
+export function EventDrawer({
+  productId,
+  event,
+  onClose,
+}: {
+  productId: string
+  event: EventItem
+  onClose: () => void
+}) {
+  return (
+    <Drawer
+      title={<span className="font-mono">{event.name}</span>}
+      onClose={onClose}
+    >
+      <Details>
+        <Detail label="User id">
+          <PersonLink productId={productId} userId={event.user_id} />
+        </Detail>
+        <Detail label="event_id">
+          <span className="font-mono">{event.event_id}</span>
+        </Detail>
+        <Detail label="Occurred at">{event.occurred_at}</Detail>
+        <Detail label="Received at">{event.received_at}</Detail>
+        <Detail label="Properties">
+          <JsonBlock value={event.properties} />
+        </Detail>
+      </Details>
+      <section>
+        <h3 className="font-semibold">What this event did</h3>
+        <div className="mt-2 [overflow-wrap:anywhere]">
+          <WhatItDid productId={productId} event={event} />
+        </div>
+      </section>
+    </Drawer>
+  )
+}
+
 /** Event name, user id, properties preview and time; a row opens a drawer with the rest. */
-export function EventsTable({
+function EventsTable({
   productId,
   events,
-  onePerson,
 }: {
   productId: string
   events: EventItem[]
-  /** Every event is the same person's, on that person's page. */
-  onePerson?: boolean
 }) {
   // The event itself, so it stays open when newer ones push it off the list.
-  const [open, setOpen] = useState<EventItem | null>(null)
-  const personLink = (event: EventItem) => (
-    <Link
-      to={personPath(productId, event.user_id)}
-      className={`${linkLook} font-mono [overflow-wrap:anywhere]`}
-    >
-      {event.user_id}
-    </Link>
-  )
+  const [opened, setOpened] = useState<EventItem | null>(null)
+  const open =
+    events.find((event) => event.event_id === opened?.event_id) ?? opened
   const columns: Column<EventItem>[] = [
     {
       label: 'Event',
       cell: (event) => <span className="font-mono">{event.name}</span>,
     },
-    ...(onePerson ? [] : [{ label: 'User id', cell: personLink }]),
+    {
+      label: 'User id',
+      cell: (event) => (
+        <PersonLink productId={productId} userId={event.user_id} />
+      ),
+    },
     {
       label: 'Properties',
       wideOnly: true,
@@ -109,25 +223,14 @@ export function EventsTable({
         columns={columns}
         rows={events}
         rowKey={(event) => event.event_id}
-        onOpen={setOpen}
+        onOpen={setOpened}
       />
       {open ? (
-        <Drawer
-          title={<span className="font-mono">{open.name}</span>}
-          onClose={() => setOpen(null)}
-        >
-          <Details>
-            <Detail label="User id">{personLink(open)}</Detail>
-            <Detail label="event_id">
-              <span className="font-mono">{open.event_id}</span>
-            </Detail>
-            <Detail label="Occurred at">{open.occurred_at}</Detail>
-            <Detail label="Received at">{open.received_at}</Detail>
-            <Detail label="Properties">
-              <JsonBlock value={open.properties} />
-            </Detail>
-          </Details>
-        </Drawer>
+        <EventDrawer
+          productId={productId}
+          event={open}
+          onClose={() => setOpened(null)}
+        />
       ) : null}
     </>
   )

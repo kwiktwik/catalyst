@@ -9,10 +9,12 @@ A customer's server sends an event with one HTTP call. Catalyst puts it on the `
 | Tables `events`, `event_names`, `profiles`                     | `src/worker/db/schema.ts`, `migrations/0003_events_profiles.sql`          |
 | `POST /v1/track`, `POST /v1/identify`, `INGEST_LIMITER`, 32 KB | `src/worker/ingest/index.ts`                                              |
 | The queue message and the `occurred_at` rule                   | `src/worker/pipeline/event-message.ts`                                    |
+| What an event did: `events.outcomes`                           | `src/worker/pipeline/outcomes.ts`, `migrations/0010_outcomes.sql`         |
 | Trait merge (one SQL statement)                                | `src/worker/pipeline/profiles.ts`                                         |
 | The events consumer (store, then match rules: docs/RULES.md)   | `src/worker/pipeline/process-event.ts`, called from `src/worker/queue.ts` |
 | `GET /api/products/:id/events`, `event-names`, `users/:userId` | `src/worker/api/events.ts`                                                |
-| Screens                                                        | `src/client/pages/`: `Events.tsx`, `Person.tsx`, `Home.tsx`               |
+| `GET /api/products/:id/users`, `users/:userId/timeline`        | `src/worker/api/people.ts`                                                |
+| Screens                                                        | `src/client/pages/`: `Events.tsx`, `People.tsx`, `Person.tsx`, `Home.tsx` |
 
 ## `POST /v1/track`
 
@@ -64,13 +66,32 @@ A message for a deleted product is dropped (docs/RETENTION.md). For every other 
 
 Every statement is safe to run twice. On an error the message is retried (not acked); after `max_retries` (5, `wrangler.jsonc`) Cloudflare moves it to `catalyst-dlq`. A message that is not a valid `event` is logged and acked. After the store, `processEvent` matches the product's rules and publishes deliveries (docs/RULES.md); an event more than 24 hours old starts no rule.
 
+## What an event did
+
+The consumer also writes `events.outcomes`, a JSON list with one entry per enabled rule on the event's name, in the same batch as the deliveries:
+
+| Entry                                                                          | Means                                                                                                                       |
+| ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
+| `{ "result": "matched", "rule_id" }`                                           | The rule made a message.                                                                                                    |
+| `{ "result": "condition_failed", "rule_id", "path", "op", "found", "needed" }` | The first condition that did not hold. `found` and `needed` are JSON text (`200`, `"200"`); no `found`: there was no value. |
+| `{ "result": "too_old" }`                                                      | The whole event: it happened more than 24 hours before it arrived.                                                          |
+| `{ "result": "more", "count" }`                                                | This many more did not fit.                                                                                                 |
+
+- **An empty list** means no rule listened. **`NULL`** means not recorded: the event is older than this column, or is being processed now.
+- **At most 4 KB.** `matched` comes first and a value is cut at 100 characters.
+- **The same `event_id` again** may add a rule or turn a result to `matched`, never the reverse. A rule that already made a message for the event stays `matched`, also when it no longer listens. The column is written only if nobody changed it since it was read, else it is merged again, so two runs at once keep both results.
+
+The words for each entry are in `src/worker/explain.ts`.
+
 ## Dashboard API
 
 All need the session and a product of the session's account (`404` otherwise).
 
-- `GET /api/products/:id/events`: newest first by `received_at` (then `event_id`), 50 a page. Filters `name`, `user_id` and `event_id` (exact). `next_before` is the cursor for the next page (`?before=…`), `null` on the last page.
+- `GET /api/products/:id/events`: newest first by `received_at` (then `event_id`), 50 a page. Filters `name`, `user_id` and `event_id` (exact). `next_before` is the cursor for the next page (`?before=…`), `null` on the last page. Each event has `outcomes` (above, or `null`); an entry with a `rule_id` also has `rule_name` and `delivery` (`{ id, status }`, or `null`).
 - `GET /api/products/:id/event-names`: each name once with `first_seen_at` and `last_seen_at`, by name.
 - `GET /api/products/:id/users/:userId`: `profile` (`traits`, `created_at`, `updated_at`, or `null` for an unknown user), that user's latest 50 `events`, `mediums` (those with a per-user address) and `unsubscribed` (`medium`, `source`, `created_at`). An unknown user answers `200` with `profile: null` and no events.
+- `GET /api/products/:id/users`: last updated first by `updated_at`, 50 a page, with `before` as above. `search` keeps the users whose id starts with it (exact case), and those with exactly that address in a trait a channel kind sends to, however it is written. `address_traits` names those traits. An event without traits does not change `updated_at`.
+- `GET /api/products/:id/users/:userId/timeline`: that user's events, messages and unsubscribes together, newest first, 50 a page: `{ type: "event", at, event }`, `{ type: "message", at, delivery }`, `{ type: "unsubscribe", at, medium, source }`. An unsubscribe that was undone is gone.
 - `DELETE /api/products/:id/users/:userId`: removes the user's profile, events and deliveries (docs/RETENTION.md).
 - `POST` and `DELETE /api/products/:id/users/:userId/suppressions/:medium`: unsubscribe the user from a medium, or subscribe them again (docs/UNSUBSCRIBE.md). `400 invalid_medium` for a medium no registered kind has.
 
@@ -80,9 +101,11 @@ How every screen is built: docs/SCREENS.md.
 
 **Home** (default product screen): one-click **Create key & copy prompt** creates a write key and embeds it once inside a complete agent setup prompt (host, product id, key, `/v1/ping`, `/v1/track`, `/v1/identify`, required traits from connected channels, and events/properties/traits from active rules). It also shows live setup status for keys, events, channels, and rules, plus a collapsible manual `curl`.
 
-**Events** (product menu): received time, event name and user id; a row opens a drawer with `event_id`, both times and the properties. Filter by event name and user id (kept in the URL), **Older** loads the next 50. The list updates every 5 seconds while the tab is visible, and an open drawer stays open. With no events it offers the same one-click **Create key & copy prompt** flow and ready `curl` for this host.
+**Events** (product menu): received time, event name and user id; a row opens a drawer with `event_id`, both times, the properties and **What this event did**: one line per rule, like "Big spender: not sent. properties.total was 200, needs at least 1000.", with a link to the message or the rule. With no listener it offers to create a rule for that event. Filter by event name and user id (kept in the URL), **Older** loads the next 50. The list updates every 5 seconds while the tab is visible, and an open drawer stays open. With no events it offers the same one-click **Create key & copy prompt** flow and ready `curl` for this host.
 
-**A person** (`/people/<user id>`): reached by clicking a user id. Traits, a switch per medium (on means this person gets messages there; off says when and how they unsubscribed), then that user's latest 50 events, and **Delete this user**. An unknown user id says so instead of an error.
+**People** (product menu): every user, last updated first, with a search (kept in the URL) by the start of the user id or a whole address.
+
+**A person** (`/people/<user id>`): reached from People, or by clicking a user id. Traits, a switch per medium (on means this person gets messages there; off says when and how they unsubscribed), one timeline of events, messages and unsubscribes, newest first with **Older**, and **Delete this user**. An unknown user id says so instead of an error.
 
 ## When it breaks
 
