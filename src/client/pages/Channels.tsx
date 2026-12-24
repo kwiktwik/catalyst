@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
+import { flushSync } from 'react-dom'
 import { Link, Navigate, useNavigate, useParams } from 'react-router'
 import type { Field } from '../../worker/channels/types'
 import { buildChannelPrompt } from '../agent-prompt'
@@ -45,6 +46,7 @@ import {
   useConfirm,
   useToast,
 } from '../ui'
+import { UnsavedGuard } from '../unsaved'
 import { useProductId } from './Product'
 
 /**
@@ -128,6 +130,7 @@ function ChannelForm({
   onCancel: () => void
 }) {
   const queryClient = useQueryClient()
+  const [dirty, setDirty] = useState(false)
   const save = useMutation({
     mutationFn: (body: { name: string; config: Record<string, unknown> }) =>
       channel
@@ -150,13 +153,16 @@ function ChannelForm({
           queryKey: templatesQuery(productId, channel.id).queryKey,
         })
       }
+      flushSync(() => setDirty(false))
       onDone()
     },
   })
   return (
     <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_22rem] xl:items-start">
+      <UnsavedGuard dirty={dirty} />
       <form
         noValidate
+        onChange={() => setDirty(true)}
         className={`${cardLook} min-w-0 space-y-4 p-4 sm:p-6`}
         onSubmit={(event) => {
           event.preventDefault()

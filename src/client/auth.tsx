@@ -4,9 +4,10 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
-import { Link, Navigate, Outlet, useNavigate } from 'react-router'
+import { Link, Navigate, Outlet } from 'react-router'
 import { ApiError, api, unwrap } from './api'
-import { Button, ErrorState } from './ui'
+import { Button, ErrorState, useConfirm } from './ui'
+import { hasUnsavedChanges, leaveQuestion } from './unsaved'
 
 export type Account = { id: string; email: string }
 
@@ -53,13 +54,11 @@ export function onApiError(queryClient: QueryClient, error: unknown): void {
 
 function Header({ account }: { account: Account }) {
   const queryClient = useQueryClient()
-  const navigate = useNavigate()
+  const confirm = useConfirm()
   const logout = useMutation({
     mutationFn: () => unwrap(api.auth.logout.$post()),
-    onSettled: () => {
-      setSession(queryClient, null)
-      navigate('/login', { replace: true })
-    },
+    // `RequireAuth` then shows Log in.
+    onSettled: () => setSession(queryClient, null),
   })
   return (
     <header className="sticky top-0 z-20 flex h-14 items-center justify-between gap-4 border-b border-line bg-card px-4 sm:px-6">
@@ -76,7 +75,10 @@ function Header({ account }: { account: Account }) {
         <Button
           variant="quiet"
           disabled={logout.isPending}
-          onClick={() => logout.mutate()}
+          onClick={async () => {
+            if (hasUnsavedChanges() && !(await confirm(leaveQuestion))) return
+            logout.mutate()
+          }}
         >
           Log out
         </Button>

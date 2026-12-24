@@ -5,6 +5,12 @@ import type { ApiType } from '../worker/app'
 /** The typed client of `/api`. */
 export const api = hc<ApiType>('/api')
 
+/** Spread into a query to ask again every 5 seconds, while the tab is visible. */
+export const live = {
+  refetchInterval: 5000,
+  refetchIntervalInBackground: false,
+} as const
+
 export class ApiError extends Error {
   readonly status: number
   readonly code: string

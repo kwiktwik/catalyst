@@ -309,8 +309,6 @@ test('T9: Messages lists deliveries newest first with a sentence for each status
     `INSERT INTO deliveries (id, product_id, rule_id, event_id, user_id, channel_id, status, reason, attempts, to_address, rendered, provider_message_id, last_error, sent_at, created_at, updated_at) VALUES ${values.join(', ')}`,
   )
 
-  await page.getByRole('button', { name: 'Refresh' }).click()
-
   // Newest first: the real one, then the seeds from the last written.
   const expectedOrder = ['u_real', ...seeds.map((s) => s.user).reverse()]
   await expect(dataRows(page)).toHaveCount(expectedOrder.length)

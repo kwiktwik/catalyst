@@ -30,6 +30,7 @@ export default defineConfig({
         'signup-closed.spec.ts',
         'channels.spec.ts',
         'rules.spec.ts',
+        'rule-pages.spec.ts',
         'messages.spec.ts',
         'rule-wait.spec.ts',
         'messages-wait.spec.ts',
@@ -50,6 +51,7 @@ export default defineConfig({
       testMatch: [
         'channels.spec.ts',
         'rules.spec.ts',
+        'rule-pages.spec.ts',
         'messages.spec.ts',
         'rule-wait.spec.ts',
         'messages-wait.spec.ts',

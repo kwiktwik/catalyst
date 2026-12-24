@@ -107,6 +107,48 @@ export type Question = {
   body: string
   /** The button that does it, like "Delete". */
   confirm: string
+  /** The button that does not; "Cancel" when left out. */
+  cancel?: string
+}
+
+/** The question itself. Use it through `useConfirm`, unless the router holds the answer. */
+export function ConfirmDialog({
+  question,
+  onAnswer,
+}: {
+  question: Question
+  onAnswer: (yes: boolean) => void
+}) {
+  const titleId = useId()
+  const bodyId = useId()
+  return (
+    <Modal
+      role="alertdialog"
+      labelledBy={titleId}
+      describedBy={bodyId}
+      onClose={() => onAnswer(false)}
+      className="m-auto w-[calc(100%-2rem)] max-w-md rounded-lg border border-line bg-card text-ink"
+    >
+      <div className="space-y-2 p-6">
+        <h2
+          id={titleId}
+          className="text-base font-semibold [overflow-wrap:anywhere]"
+        >
+          {question.title}
+        </h2>
+        <p id={bodyId} className="text-muted">
+          {question.body}
+        </p>
+        {/* Cancel is first, so it has the focus when this opens. */}
+        <div className="flex flex-wrap justify-end gap-2 pt-4">
+          <Button variant="quiet" onClick={() => onAnswer(false)}>
+            {question.cancel ?? 'Cancel'}
+          </Button>
+          <Button onClick={() => onAnswer(true)}>{question.confirm}</Button>
+        </div>
+      </div>
+    </Modal>
+  )
 }
 
 type Ask = (question: Question) => Promise<boolean>
@@ -122,8 +164,6 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
   const [asked, setAsked] = useState<
     (Question & { answer: (yes: boolean) => void }) | null
   >(null)
-  const titleId = useId()
-  const bodyId = useId()
   const ask = useCallback<Ask>(
     (question) =>
       new Promise((resolve) => {
@@ -148,34 +188,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
     <ConfirmContext value={ask}>
       {children}
       {asked ? (
-        <Modal
-          role="alertdialog"
-          labelledBy={titleId}
-          describedBy={bodyId}
-          onClose={() => asked.answer(false)}
-          className="m-auto w-[calc(100%-2rem)] max-w-md rounded-lg border border-line bg-card text-ink"
-        >
-          <div className="space-y-2 p-6">
-            <h2
-              id={titleId}
-              className="text-base font-semibold [overflow-wrap:anywhere]"
-            >
-              {asked.title}
-            </h2>
-            <p id={bodyId} className="text-muted">
-              {asked.body}
-            </p>
-            {/* Cancel is first, so it has the focus when this opens. */}
-            <div className="flex flex-wrap justify-end gap-2 pt-4">
-              <Button variant="quiet" onClick={() => asked.answer(false)}>
-                Cancel
-              </Button>
-              <Button onClick={() => asked.answer(true)}>
-                {asked.confirm}
-              </Button>
-            </div>
-          </div>
-        </Modal>
+        <ConfirmDialog question={asked} onAnswer={asked.answer} />
       ) : null}
     </ConfirmContext>
   )

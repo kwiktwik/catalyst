@@ -20,7 +20,7 @@ All under `/products/:productId`. The menu has only screens that exist.
 | Menu     | Address                                                                          |
 | -------- | -------------------------------------------------------------------------------- |
 | Home     | `/home`                                                                          |
-| Rules    | `/rules`                                                                         |
+| Rules    | `/rules`, `/rules/new`, `/rules/:ruleId`                                         |
 | Messages | `/messages`                                                                      |
 | Events   | `/events`                                                                        |
 | Channels | `/channels`, `/channels/new`, `/channels/new/:kind`, `/channels/:channelId/edit` |
@@ -50,7 +50,15 @@ Old addresses go to the new ones and keep their query, so saved links work: `/se
 | `StatusBadge`, `Callout`                                | A status in one word; a sentence that needs attention                              |
 | `SkeletonRows`, `EmptyState`, `ErrorState`, `NoMatches` | The four states of a list: loading, nothing yet, not readable, filtered to nothing |
 
-An editor is a full page with its own address, not a drawer. The rule editor still opens inside the Rules screen.
+An editor is a full page with its own address, not a drawer.
+
+## Unsaved changes
+
+An editor renders `<UnsavedGuard dirty={…} />` (`src/client/unsaved.tsx`). While `dirty` is true, a link, Back, Forward and **Log out** ask "Leave without saving?", and closing or reloading the tab shows the browser's own question. The rule editor compares the form with what was last saved, so a change that is undone does not ask. An editor that goes to another screen after a save sets `dirty` to false first, inside `flushSync`.
+
+## Lists that update by themselves
+
+Spread `live` (`src/client/api.ts`) into a query to ask again every 5 seconds while the tab is visible. Events and Messages do. Keep the open row's data in state, not only its id: an update can push the row off the list, and its drawer must stay.
 
 ## Checks
 

@@ -170,6 +170,8 @@ for (const { name: size, width, height } of sizes) {
       for (const [path, heading] of [
         ['home', 'Set up with your agent'],
         ['rules', 'No rules yet'],
+        ['rules/new', 'Connect a channel first'],
+        ['rules/none', 'No such rule'],
         ['messages', 'No messages yet'],
         ['events', 'No events yet'],
         ['channels', 'No channels yet'],
@@ -218,10 +220,16 @@ for (const { name: size, width, height } of sizes) {
       await expect(page.getByRole('alertdialog')).toBeVisible()
       await check(page, 'rules delete', size)
       await page.getByRole('button', { name: 'Cancel' }).click()
-      await page.getByRole('button', { name: 'Edit' }).first().click()
+      await page.getByRole('link', { name: 'Edit' }).first().click()
       await page.getByRole('button', { name: 'Add condition' }).click()
       await expect(page.getByText('Rendered with the latest')).toBeVisible()
       await check(page, 'rules editor', size)
+      await page.getByRole('link', { name: 'Back to rules' }).click()
+      await expect(page.getByRole('alertdialog')).toBeVisible()
+      await check(page, 'rules editor leave', size)
+      await page.getByRole('button', { name: 'Leave' }).click()
+      await open('rules/new')
+      await check(page, 'rules new', size)
 
       await open('messages')
       await expect(page.locator('tbody tr')).toHaveCount(2)

@@ -14,6 +14,7 @@ import { MessagesPage } from './pages/Messages'
 import { PersonPage } from './pages/Person'
 import { ProductLayout } from './pages/Product'
 import { ProductsPage } from './pages/Products'
+import { RulePage } from './pages/Rule'
 import { RulesPage } from './pages/Rules'
 import { SettingsLayout, SettingsPage } from './pages/Settings'
 
@@ -49,6 +50,8 @@ export const routes: RouteObject[] = [
           { index: true, element: <Navigate to="home" replace /> },
           { path: 'home', element: <HomePage /> },
           { path: 'rules', element: <RulesPage /> },
+          { path: 'rules/new', element: <RulePage /> },
+          { path: 'rules/:ruleId', element: <RulePage /> },
           { path: 'messages', element: <MessagesPage /> },
           { path: 'people/:userId', element: <PersonPage /> },
           { path: 'events', element: <EventsPage /> },

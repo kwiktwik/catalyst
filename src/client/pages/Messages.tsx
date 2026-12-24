@@ -1,12 +1,9 @@
-import {
-  useInfiniteQuery,
-  useQuery,
-  useQueryClient,
-} from '@tanstack/react-query'
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { limits } from '../../worker/limits'
-import { api, unwrap } from '../api'
+import { api, live, unwrap } from '../api'
+import { rulesQuery } from '../rules/model'
 import {
   Button,
   ButtonLink,
@@ -31,7 +28,6 @@ import {
 } from '../ui'
 import { personPath } from './Events'
 import { useProductId } from './Product'
-import { rulesKey } from './Rules'
 
 /** The Messages screen: every delivery, newest first, with its status and one plain sentence for why. */
 
@@ -304,21 +300,37 @@ function MessagesTable({
   productId: string
   deliveries: Delivery[]
 }) {
-  const [openId, setOpenId] = useState<string | null>(null)
-  const open = deliveries.find((delivery) => delivery.id === openId)
+  const [opened, setOpened] = useState<Delivery | null>(null)
+  const listed = deliveries.find((delivery) => delivery.id === opened?.id)
+  // An update can take the open message off the list: past the last page, or
+  // out of the status filter once it is sent. It is then read by itself.
+  const alone = useQuery({
+    queryKey: ['delivery', productId, opened?.id],
+    enabled: opened !== null && !listed,
+    queryFn: () =>
+      unwrap(
+        api.products[':id'].deliveries[':deliveryId'].$get({
+          param: { id: productId, deliveryId: opened?.id ?? '' },
+        }),
+      ),
+    ...live,
+  })
+  const open = opened && (listed ?? alone.data?.delivery ?? opened)
   return (
     <>
-      <Table
-        label="Messages"
-        columns={columns}
-        rows={deliveries}
-        rowKey={(delivery) => delivery.id}
-        onOpen={(delivery) => setOpenId(delivery.id)}
-      />
+      {deliveries.length > 0 ? (
+        <Table
+          label="Messages"
+          columns={columns}
+          rows={deliveries}
+          rowKey={(delivery) => delivery.id}
+          onOpen={setOpened}
+        />
+      ) : null}
       {open ? (
         <Drawer
           title={`${open.rule_name ?? open.rule_id} → ${open.user_id}`}
-          onClose={() => setOpenId(null)}
+          onClose={() => setOpened(null)}
         >
           <MessageDetail productId={productId} delivery={open} />
         </Drawer>
@@ -387,16 +399,11 @@ function Filters({ rules }: { rules: { id: string; name: string }[] }) {
 
 export function MessagesPage() {
   const productId = useProductId()
-  const queryClient = useQueryClient()
   const [params, setParams] = useSearchParams()
   const status = params.get('status') ?? ''
   const ruleId = params.get('rule_id') ?? ''
   const filtered = status !== '' || ruleId !== ''
-  const rules = useQuery({
-    queryKey: rulesKey(productId),
-    queryFn: () =>
-      unwrap(api.products[':id'].rules.$get({ param: { id: productId } })),
-  })
+  const rules = useQuery(rulesQuery(productId))
   const list = useInfiniteQuery({
     queryKey: ['deliveries', productId, status, ruleId],
     initialPageParam: '',
@@ -412,6 +419,7 @@ export function MessagesPage() {
         }),
       ),
     getNextPageParam: (last) => last.next_before ?? undefined,
+    ...live,
   })
 
   const deliveries: Delivery[] =
@@ -420,25 +428,7 @@ export function MessagesPage() {
 
   return (
     <section className="space-y-6">
-      <PageHeader
-        title="Messages"
-        actions={
-          <Button
-            variant="quiet"
-            disabled={list.isFetching}
-            onClick={() => {
-              void list.refetch()
-              void queryClient.invalidateQueries({
-                queryKey: rulesKey(productId),
-              })
-            }}
-          >
-            {list.isFetching && !list.isFetchingNextPage
-              ? 'Refreshing…'
-              : 'Refresh'}
-          </Button>
-        }
-      >
+      <PageHeader title="Messages">
         Every message your rules made, newest first, and why it went out or did
         not.
       </PageHeader>
@@ -470,9 +460,7 @@ export function MessagesPage() {
           No messages match these filters.
         </NoMatches>
       ) : null}
-      {deliveries.length > 0 ? (
-        <MessagesTable productId={productId} deliveries={deliveries} />
-      ) : null}
+      <MessagesTable productId={productId} deliveries={deliveries} />
       {list.hasNextPage ? (
         <Button
           variant="quiet"

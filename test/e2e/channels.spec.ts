@@ -204,6 +204,8 @@ test('T9: a kind whose verify says "token expired" shows it and saves nothing', 
   await connectFake(page, 'expired')
   await expect(page.getByText('token expired')).toBeVisible()
   await page.getByRole('link', { name: 'Channels', exact: true }).click()
+  // What was typed is not saved, so leaving asks.
+  await page.getByRole('button', { name: 'Leave' }).click()
   await expect(
     page.getByRole('heading', { name: 'No channels yet' }),
   ).toBeVisible()

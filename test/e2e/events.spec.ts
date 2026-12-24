@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { createProduct, expect, logIn, test } from './helpers'
 import { createWriteKey, eventRows } from './ingest'
 
-test('R1: the curl on the empty Events screen, with a real key, answers 202 and the event shows after Refresh within 10 seconds', async ({
+test('R1: the curl on the empty Events screen, with a real key, answers 202 and the event shows by itself within 10 seconds', async ({
   page,
 }) => {
   await logIn(page)
@@ -31,10 +31,7 @@ test('R1: the curl on the empty Events screen, with a real key, answers 202 and 
   })
 
   const sentAt = Date.now()
-  await expect(async () => {
-    await page.getByRole('button', { name: 'Refresh' }).click()
-    await expect(eventRows(page)).toHaveCount(1, { timeout: 1_000 })
-  }).toPass({ timeout: 10_000 })
+  await expect(eventRows(page)).toHaveCount(1, { timeout: 10_000 })
   expect(Date.now() - sentAt).toBeLessThan(10_000)
 
   const row = eventRows(page).first()

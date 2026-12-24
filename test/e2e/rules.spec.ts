@@ -49,7 +49,7 @@ test('T1: the empty Rules screen says what a rule is; a rule is created, edited,
   ).toBeVisible()
 
   // Create.
-  await page.getByRole('button', { name: 'New rule' }).click()
+  await page.getByRole('link', { name: 'New rule' }).click()
   await page.getByLabel('Name', { exact: true }).fill('Welcome')
   await page.getByLabel('When this event arrives').fill('signed_up')
   await page.getByRole('button', { name: 'Add condition' }).click()
@@ -58,7 +58,21 @@ test('T1: the empty Rules screen says what a rule is; a rule is created, edited,
   await page.getByLabel('Condition 1 value', { exact: true }).fill('pro')
   await expect(page.getByLabel('Send through')).toHaveValue(channelId)
   await page.getByLabel('Text').fill('Hi {{ user.id }}')
+  await expect(page.getByText('A new rule is off.')).toBeVisible()
   await page.getByRole('button', { name: 'Create rule' }).click()
+
+  // It is off, on its own page, and turned on there.
+  await expect(
+    page.getByRole('heading', { name: 'Edit Welcome' }),
+  ).toBeVisible()
+  await expect(page.getByText('This rule is off.')).toBeVisible()
+  expect((await listRules(page, productId))[0]?.enabled).toBe(false)
+  await page.getByRole('button', { name: 'Turn on' }).click()
+  await expect(page.getByText('This rule is on.')).toBeVisible()
+  await expect(
+    page.getByRole('button', { name: 'Save and apply now' }),
+  ).toBeVisible()
+  await page.getByRole('link', { name: 'Back to rules' }).click()
 
   const item = ruleItem(page, 'Welcome')
   await expect(item).toContainText(
@@ -75,13 +89,15 @@ test('T1: the empty Rules screen says what a rule is; a rule is created, edited,
   })
 
   // Edit.
-  await item.getByRole('button', { name: 'Edit' }).click()
+  await item.getByRole('link', { name: 'Edit' }).click()
   await expect(
     page.getByRole('heading', { name: 'Edit Welcome' }),
   ).toBeVisible()
   await page.getByLabel('Name', { exact: true }).fill('Welcome pro')
   await page.getByLabel('Text').fill('Hello {{ user.id }}')
-  await page.getByRole('button', { name: 'Save' }).click()
+  await page.getByRole('button', { name: 'Save and apply now' }).click()
+  await expect(page.getByText('Saved', { exact: true })).toBeVisible()
+  await openRules(page, productId)
   const edited = ruleItem(page, 'Welcome pro')
   await expect(edited).toBeVisible()
   ;[rule] = await listRules(page, productId)
@@ -115,7 +131,7 @@ test('T1: a bad condition, an unclosed {{ and a channel removed before Save each
 }) => {
   const { productId, channelId } = await productWithWebhook(page, receiver.url)
   await openRules(page, productId)
-  await page.getByRole('button', { name: 'New rule' }).click()
+  await page.getByRole('link', { name: 'New rule' }).click()
   await page.getByLabel('Name', { exact: true }).fill('Bad one')
   await page.getByLabel('When this event arrives').fill('signed_up')
 
@@ -193,10 +209,10 @@ test('T1: a rule saved with no channel chosen shows the sentence at the channel 
     orphan.getByRole('link', { name: 'Open Channels' }),
   ).toHaveAttribute('href', channelsPath)
   await expect(
-    orphan.getByRole('button', { name: 'Choose channel' }),
+    orphan.getByRole('link', { name: 'Choose channel' }),
   ).toHaveCount(0)
 
-  await orphan.getByRole('button', { name: 'Edit' }).click()
+  await orphan.getByRole('link', { name: 'Edit' }).click()
   await expect(page.getByLabel('Send through')).toHaveValue('')
   await expect(
     main.getByRole('link', { name: 'Connect one on Channels' }),
@@ -220,9 +236,9 @@ test('T1: a rule saved with no channel chosen shows the sentence at the channel 
       })
     ).status,
   ).toBe(201)
-  await page.reload()
+  await page.goto(`/products/${productId}/rules`)
   await ruleItem(page, 'Orphan')
-    .getByRole('button', { name: 'Choose channel' })
+    .getByRole('link', { name: 'Choose channel' })
     .click()
   await expect(
     page.getByText('The channel this rule used was removed. Choose another.'),
@@ -264,7 +280,7 @@ test('T11: the preview renders the latest event of that name and names a variabl
   await waitForStored(page.request, productId, 2)
 
   await openRules(page, productId)
-  await page.getByRole('button', { name: 'New rule' }).click()
+  await page.getByRole('link', { name: 'New rule' }).click()
   await page.getByLabel('When this event arrives').selectOption('signed_up')
   await page
     .getByLabel('Text')

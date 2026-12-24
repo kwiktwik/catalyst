@@ -80,7 +80,7 @@ How every screen is built: docs/SCREENS.md.
 
 **Home** (default product screen): one-click **Create key & copy prompt** creates a write key and embeds it once inside a complete agent setup prompt (host, product id, key, `/v1/ping`, `/v1/track`, `/v1/identify`, required traits from connected channels, and events/properties/traits from active rules). It also shows live setup status for keys, events, channels, and rules, plus a collapsible manual `curl`.
 
-**Events** (product menu): received time, event name and user id; a row opens a drawer with `event_id`, both times and the properties. Filter by event name and user id (kept in the URL), **Older** loads the next 50, **Refresh** loads the newest. With no events it offers the same one-click **Create key & copy prompt** flow and ready `curl` for this host.
+**Events** (product menu): received time, event name and user id; a row opens a drawer with `event_id`, both times and the properties. Filter by event name and user id (kept in the URL), **Older** loads the next 50. The list updates every 5 seconds while the tab is visible, and an open drawer stays open. With no events it offers the same one-click **Create key & copy prompt** flow and ready `curl` for this host.
 
 **A person** (`/people/<user id>`): reached by clicking a user id. Traits, a switch per medium (on means this person gets messages there; off says when and how they unsubscribed), then that user's latest 50 events, and **Delete this user**. An unknown user id says so instead of an error.
 

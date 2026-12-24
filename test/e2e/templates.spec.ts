@@ -154,7 +154,7 @@ test('a rule is made by picking a template: empty values are caught, the preview
     .toBe(1)
 
   await page.goto(`/products/${productId}/rules`)
-  await page.getByRole('button', { name: 'New rule' }).click()
+  await page.getByRole('link', { name: 'New rule' }).click()
   await page.getByLabel('Name', { exact: true }).fill('Sale')
   await page.getByLabel('When this event arrives').selectOption('sale_started')
   await page.getByRole('button', { name: 'Create rule' }).click()
@@ -184,7 +184,7 @@ test('a rule is made by picking a template: empty values are caught, the preview
     fullPage: true,
   })
   await page.getByRole('button', { name: 'Create rule' }).click()
-  await expect(page.getByRole('button', { name: 'Edit' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Edit Sale' })).toBeVisible()
 
   expect((await listRules(page, productId))[0]?.message).toEqual({
     template_name: 'big_sale',
@@ -196,7 +196,7 @@ test('a rule is made by picking a template: empty values are caught, the preview
     button_slots: ['1 url', '2 copy_code'],
     button_params: ['{{ event.properties.slug }}', 'DIWALI'],
   })
-  await page.getByRole('button', { name: 'Edit' }).click()
+  await page.reload()
   await expect(page.getByLabel('Template', { exact: true })).toHaveValue(
     'big_sale/en',
   )
@@ -208,7 +208,7 @@ test('without the account id the name is typed as before; a rule whose template 
 }) => {
   const { productId, channelId } = await whatsApp(page)
   await page.goto(`/products/${productId}/rules`)
-  await page.getByRole('button', { name: 'New rule' }).click()
+  await page.getByRole('link', { name: 'New rule' }).click()
   await expect(
     page.getByText(/Add the WhatsApp Business Account ID/),
   ).toBeVisible()
@@ -219,7 +219,10 @@ test('without the account id the name is typed as before; a rule whose template 
   await page.getByLabel(/^Body parameters/).fill('a\nb')
   await expect(page.getByLabel(/^Button values/)).toHaveCount(0)
   await page.getByRole('button', { name: 'Create rule' }).click()
-  await expect(page.getByRole('button', { name: 'Edit' })).toBeVisible()
+  await page.getByRole('button', { name: 'Turn on' }).click()
+  await expect(page.getByRole('button', { name: 'Turn off' })).toBeVisible()
+  await page.getByRole('link', { name: 'Back to rules' }).click()
+  await expect(page.getByRole('link', { name: 'Edit' })).toBeVisible()
   await expect(page.getByText(/messages will fail/)).toHaveCount(0)
 
   // The account id is added later: the paused template shows on the rule.
@@ -249,7 +252,7 @@ test('templates that cannot be read say what is wrong, and lead to the channel a
     access_token: 'EAAG-expired',
   })
   await page.goto(`/products/${productId}/rules`)
-  await page.getByRole('button', { name: 'New rule' }).click()
+  await page.getByRole('link', { name: 'New rule' }).click()
   const nudge = page.getByRole('alert').filter({ hasText: 'access token' })
   await expect(nudge).toContainText('expired or was revoked')
   await expect(nudge).toContainText('generate a new token')
