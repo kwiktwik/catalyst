@@ -9,6 +9,7 @@ import { createRoot } from 'react-dom/client'
 import { createBrowserRouter, RouterProvider } from 'react-router'
 import { routes } from './App'
 import { onApiError } from './auth'
+import { ConfirmProvider, ToastProvider } from './ui'
 import './styles.css'
 
 const queryClient: QueryClient = new QueryClient({
@@ -29,7 +30,11 @@ if (!root) throw new Error('The page is missing its root element.')
 createRoot(root).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
-      <RouterProvider router={router} />
+      <ToastProvider>
+        <ConfirmProvider>
+          <RouterProvider router={router} />
+        </ConfirmProvider>
+      </ToastProvider>
     </QueryClientProvider>
   </StrictMode>,
 )

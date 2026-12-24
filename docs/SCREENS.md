@@ -1,0 +1,61 @@
+# Screens
+
+How the app a person logs in to is put together. What each screen shows is with its subject: [ACCOUNTS.md](ACCOUNTS.md), [EVENTS.md](EVENTS.md), [CHANNELS.md](CHANNELS.md), [RULES.md](RULES.md), [RETENTION.md](RETENTION.md).
+
+## Where the code is
+
+| Part                                   | File                                    |
+| -------------------------------------- | --------------------------------------- |
+| Every address, and the ones that moved | `src/client/App.tsx`                    |
+| The menu and the product switcher      | `src/client/pages/Product.tsx`          |
+| Colours, type and spacing              | `src/client/styles.css`                 |
+| The shared parts                       | `src/client/ui/`, imported from `../ui` |
+| One file per screen                    | `src/client/pages/`                     |
+| The checks every screen has to pass    | `test/e2e/screens.spec.ts`              |
+
+## Menu and addresses
+
+All under `/products/:productId`. The menu has only screens that exist.
+
+| Menu     | Address                                                                          |
+| -------- | -------------------------------------------------------------------------------- |
+| Home     | `/home`                                                                          |
+| Rules    | `/rules`                                                                         |
+| Messages | `/messages`                                                                      |
+| Events   | `/events`                                                                        |
+| Channels | `/channels`, `/channels/new`, `/channels/new/:kind`, `/channels/:channelId/edit` |
+| Settings | `/settings`, `/settings/keys`                                                    |
+| (none)   | `/people/:userId`, from a user id in Events or Messages                          |
+
+Old addresses go to the new ones and keep their query, so saved links work: `/setup` to `/home`, `/activity` to `/messages`, `/keys` to `/settings/keys`, `/users/:userId` to `/people/:userId`. When you move a screen, add its old address there and to the redirect test.
+
+## Look
+
+- Every colour is a variable in `styles.css`, and each is a Tailwind class (`--color-muted` is `text-muted`). Tailwind's own palette is switched off, so a class like `text-gray-500` does nothing. No screen holds a colour of its own.
+- One accent colour, for the main action, links and focus. Green, amber, red and grey (`good`, `warn`, `bad`, `idle`) are only for status.
+- One sans-serif family. The mono one is only for ids, event names and code.
+- At most one filled (`primary`) button on a screen.
+- To give your own deployment another look, change the variables and nothing else. Keep text at a contrast of 4.5:1; the screen tests fail below it.
+
+## Shared parts
+
+| Part                                                    | Use it for                                                                         |
+| ------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `PageHeader`                                            | The title, one line about the screen, and its actions                              |
+| `Table`                                                 | A list. A `wideOnly` column is left out on a phone; the drawer still shows it      |
+| `RowMenu`                                               | A row shows one action; the rest are behind its `⋯`                                |
+| `Drawer`, `Details`                                     | The details of a row: from the right, the whole screen on a phone                  |
+| `useConfirm`                                            | A question before something that cannot be undone. Never `window.confirm`          |
+| `useToast`                                              | "Copied", "Rule deleted". An error stays on the screen instead                     |
+| `StatusBadge`, `Callout`                                | A status in one word; a sentence that needs attention                              |
+| `SkeletonRows`, `EmptyState`, `ErrorState`, `NoMatches` | The four states of a list: loading, nothing yet, not readable, filtered to nothing |
+
+An editor is a full page with its own address, not a drawer. The rule editor still opens inside the Rules screen.
+
+## Checks
+
+`test/e2e/screens.spec.ts` opens every screen empty and filled, at 1280 and 390 pixels wide, with names and ids as long as a customer may make them. On each one: axe finds nothing serious or critical, the page does not scroll sideways, and every link, button and input is inside the screen. It also follows every old address and uses a drawer, a menu and a question by keyboard alone. Add a new screen, drawer or dialog there. It leaves a picture of each in `test-results/screens/`.
+
+```sh
+pnpm exec playwright test screens.spec.ts
+```

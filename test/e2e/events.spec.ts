@@ -41,7 +41,9 @@ test('R1: the curl on the empty Events screen, with a real key, answers 202 and 
   await expect(row).toContainText('signed_up')
   await expect(row).toContainText('u_1')
   await row.click()
-  await expect(page.getByText('signed_up:u_1')).toBeVisible()
+  await expect(
+    page.getByRole('dialog').getByText('signed_up:u_1'),
+  ).toBeVisible()
   await expect(page.getByText('Occurred at')).toBeVisible()
   await expect(page.getByText('Received at')).toBeVisible()
 })

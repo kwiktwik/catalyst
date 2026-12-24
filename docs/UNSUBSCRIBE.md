@@ -4,20 +4,20 @@ A person who gets a message can stop them, and Catalyst then sends nothing more 
 
 ## Where the code is
 
-| Part                                                                             | File                                                                |
-| -------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
-| Table `suppressions`                                                             | `src/worker/db/schema.ts`, `migrations/0007_suppressions.sql`       |
-| Read, add and remove a suppression                                               | `src/worker/suppressions.ts`                                        |
-| The token and the link                                                           | `src/worker/unsubscribe/token.ts`, `signUnsubscribe` in `crypto.ts` |
-| The public pages `/u/:token`                                                     | `src/worker/unsubscribe/routes.ts`, `page.ts`                       |
-| The check before a send                                                          | `src/worker/pipeline/dispatch.ts`                                   |
-| `List-Unsubscribe` headers and the email footer                                  | `src/worker/channels/email-resend.ts`                               |
-| `POST /v1/unsubscribe`, `POST /v1/resubscribe`                                   | `src/worker/ingest/index.ts`                                        |
-| The switches on the User page and `/api/products/:id/users/:userId/suppressions` | `src/client/pages/User.tsx`, `src/worker/api/events.ts`             |
+| Part                                                            | File                                                                |
+| --------------------------------------------------------------- | ------------------------------------------------------------------- |
+| Table `suppressions`                                            | `src/worker/db/schema.ts`, `migrations/0007_suppressions.sql`       |
+| Read, add and remove a suppression                              | `src/worker/suppressions.ts`                                        |
+| The token and the link                                          | `src/worker/unsubscribe/token.ts`, `signUnsubscribe` in `crypto.ts` |
+| The public pages `/u/:token`                                    | `src/worker/unsubscribe/routes.ts`, `page.ts`                       |
+| The check before a send                                         | `src/worker/pipeline/dispatch.ts`                                   |
+| `List-Unsubscribe` headers and the email footer                 | `src/worker/channels/email-resend.ts`                               |
+| `POST /v1/unsubscribe`, `POST /v1/resubscribe`                  | `src/worker/ingest/index.ts`                                        |
+| The switches on a person's page, `…/users/:userId/suppressions` | `src/client/pages/Person.tsx`, `src/worker/api/events.ts`           |
 
 ## The table
 
-`suppressions` has one row per `(product_id, medium, user_id)`, with `created_at` and `source`: `link` (the page or the mail app's button), `api` (`/v1/unsubscribe`), `dashboard` (the User page) or `reply` (a `STOP`). Unsubscribing again keeps the first row, except that a newer `STOP` updates it. Subscribing again deletes it.
+`suppressions` has one row per `(product_id, medium, user_id)`, with `created_at` and `source`: `link` (the page or the mail app's button), `api` (`/v1/unsubscribe`), `dashboard` (a person's page) or `reply` (a `STOP`). Unsubscribing again keeps the first row, except that a newer `STOP` updates it. Subscribing again deletes it.
 
 ## The check
 

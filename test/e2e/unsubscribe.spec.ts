@@ -143,7 +143,7 @@ test('T9: with JavaScript off and no session the page renders and its button sto
   await context.close()
 })
 
-test('T7: the User page shows the unsubscribe with its source and date, and the switch removes it and adds it back', async ({
+test('T7: a person page shows the unsubscribe with its source and date, and the switch removes it and adds it back', async ({
   page,
 }) => {
   await logIn(page)
@@ -164,22 +164,22 @@ test('T7: the User page shows the unsubscribe with its source and date, and the 
     `UPDATE suppressions SET created_at = ${Date.UTC(2026, 2, 14, 12)} WHERE product_id = ${q(productId)}`,
   )
 
-  await page.goto(`/products/${productId}/users/u_1`)
+  await page.goto(`/products/${productId}/people/u_1`)
   const row = page
     .getByRole('listitem')
     .filter({ has: page.getByText('email', { exact: true }) })
-  const toggle = page.getByRole('switch', { name: 'Unsubscribed from email' })
+  const toggle = page.getByRole('switch', { name: 'Gets email messages' })
   await expect(row).toContainText(/Unsubscribed .*Mar.*, through the API/)
   await expect(row).toContainText('14')
-  await expect(toggle).toBeChecked()
+  await expect(toggle).not.toBeChecked()
 
   await toggle.click()
-  await expect(toggle).not.toBeChecked()
+  await expect(toggle).toBeChecked()
   await expect(row).toContainText('Gets messages')
   expect(rowsOf(productId)).toEqual([])
 
   await toggle.click()
-  await expect(toggle).toBeChecked()
+  await expect(toggle).not.toBeChecked()
   await expect(row).toContainText(/Unsubscribed .*, on the dashboard/)
   expect(rowsOf(productId)).toEqual([
     { medium: 'email', user_id: 'u_1', source: 'dashboard' },

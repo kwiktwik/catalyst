@@ -1,14 +1,11 @@
 import type { ReactNode } from 'react'
 import type { Field } from '../worker/channels/types'
-import { ErrorLine } from './ui'
+import { ErrorLine, inputLook, labelLook } from './ui'
 
 /**
  * The one form drawn from a channel kind's declared fields (`configFields` or
  * `messageFields`). It knows the five field types and no kind.
  */
-
-export const inputLook =
-  'mt-1 w-full rounded-md border border-[#cfc6b8] bg-white px-3 py-2 text-[#1c1915] outline-none focus:border-[#1c1915]'
 
 function textOf(value: unknown): string {
   if (Array.isArray(value)) return value.join('\n')
@@ -89,15 +86,15 @@ function FieldInput({
   }
   return (
     <div>
-      <label htmlFor={id} className="block text-sm font-medium text-[#3f3830]">
+      <label htmlFor={id} className={labelLook}>
         {field.label}
         {field.required ? null : (
-          <span className="font-normal text-[#6d6458]"> (optional)</span>
+          <span className="font-normal text-muted"> (optional)</span>
         )}
       </label>
       {input}
       {field.help ? (
-        <p id={`${id}-help`} className="mt-1 text-xs text-[#6d6458]">
+        <p id={`${id}-help`} className="mt-1 text-xs text-muted">
           {field.help}
         </p>
       ) : null}

@@ -50,8 +50,8 @@ async function openChannels(page: Page): Promise<string> {
 }
 
 async function pickKind(page: Page, label: string) {
-  await page.getByRole('button', { name: 'Connect a channel' }).click()
-  await page.getByRole('button', { name: new RegExp(`^${label}`) }).click()
+  await page.getByRole('link', { name: 'Connect a channel' }).click()
+  await page.getByRole('link', { name: new RegExp(`^${label}`) }).click()
 }
 
 /** The Send test form's own button (the channel row has one with the same name). */
@@ -82,16 +82,17 @@ test('T1: the connect list shows the registry kinds and the webhook form shows i
     'fake',
   ])
 
-  await page.getByRole('button', { name: 'Connect a channel' }).click()
-  const choices = page.getByRole('listitem').getByRole('button')
+  await page.getByRole('link', { name: 'Connect a channel' }).click()
+  await expect(page).toHaveURL(/\/channels\/new$/)
+  const choices = page.getByRole('main').getByRole('listitem').getByRole('link')
   await expect(choices).toHaveCount(kinds.length)
   for (const kind of kinds) {
     await expect(
-      page.getByRole('button', { name: new RegExp(`^${kind.label}`) }),
+      page.getByRole('link', { name: new RegExp(`^${kind.label}`) }),
     ).toBeVisible()
   }
 
-  await page.getByRole('button', { name: /^Webhook/ }).click()
+  await page.getByRole('link', { name: /^Webhook/ }).click()
   await expect(
     page.getByRole('heading', { name: 'Connect Webhook' }),
   ).toBeVisible()
@@ -115,7 +116,7 @@ test('T3, T4: a connected webhook shows only the last 4 of its secret, and Send 
   await page.getByRole('button', { name: 'Connect' }).click()
 
   await expect(page.getByText('Orders hook')).toBeVisible()
-  await expect(page.getByText('OK', { exact: true })).toBeVisible()
+  await expect(page.getByText('Working', { exact: true })).toBeVisible()
   await expect(
     page.getByText(`Signing secret …${secret.slice(-4)}`),
   ).toBeVisible()
@@ -155,7 +156,7 @@ test('T7, T8: the fake kind connects and test-sends from its own fields; channel
     'password',
   )
   await page.getByRole('button', { name: 'Cancel' }).click()
-  await page.getByRole('button', { name: 'Cancel' }).click()
+  await page.getByRole('link', { name: 'Cancel' }).click()
 
   await connectFake(page, 'tok_live_abcdef123456')
   await expect(page.getByText('Fake one')).toBeVisible()
@@ -183,7 +184,7 @@ test('T7, T8: the fake kind connects and test-sends from its own fields; channel
   await expect(page.getByRole('listitem').getByRole('alert')).toHaveText(
     'token revoked',
   )
-  const reconnect = page.getByRole('button', { name: 'Reconnect' })
+  const reconnect = page.getByRole('link', { name: 'Reconnect' })
   await expect(reconnect).toBeVisible()
   await page.screenshot({ path: 'test-results/channel-error.png' })
 
@@ -192,8 +193,8 @@ test('T7, T8: the fake kind connects and test-sends from its own fields; channel
     page.getByRole('heading', { name: 'Edit Fake one' }),
   ).toBeVisible()
   await page.getByRole('button', { name: 'Save' }).click()
-  await expect(page.getByText('OK', { exact: true })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Reconnect' })).toHaveCount(0)
+  await expect(page.getByText('Working', { exact: true })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Reconnect' })).toHaveCount(0)
 })
 
 test('T9: a kind whose verify says "token expired" shows it and saves nothing', async ({
@@ -202,7 +203,7 @@ test('T9: a kind whose verify says "token expired" shows it and saves nothing', 
   await openChannels(page)
   await connectFake(page, 'expired')
   await expect(page.getByText('token expired')).toBeVisible()
-  await page.reload()
+  await page.getByRole('link', { name: 'Channels', exact: true }).click()
   await expect(
     page.getByRole('heading', { name: 'No channels yet' }),
   ).toBeVisible()

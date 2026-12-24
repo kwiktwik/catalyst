@@ -2,17 +2,16 @@ import type { Page } from '@playwright/test'
 import { createProduct, expect, logIn, test } from './helpers'
 import { createWriteKey, eventRows, sendEvents, waitForStored } from './ingest'
 
-/** KWIK-1734 T5 (R5): "Delete this user" on the User page. */
+/** KWIK-1734 T5 (R5): "Delete this user" on a person's page. */
 
-/** Presses the button, answers the confirm, and returns what it asked. */
-async function pressDelete(page: Page, answer: 'accept' | 'dismiss') {
-  const asked = page.waitForEvent('dialog').then(async (dialog) => {
-    expect(dialog.type()).toBe('confirm')
-    await dialog[answer]()
-    return dialog.message()
-  })
+/** Presses the button, answers the question, and returns what it asked. */
+async function pressDelete(page: Page, answer: 'Delete' | 'Cancel') {
   await page.getByRole('button', { name: 'Delete this user' }).click()
-  return asked
+  const asked = page.getByRole('alertdialog')
+  const text = await asked.innerText()
+  await asked.getByRole('button', { name: answer, exact: true }).click()
+  await expect(asked).toHaveCount(0)
+  return text
 }
 
 test('T5: cancelling the confirm deletes nothing; confirming shows the empty state', async ({
@@ -32,19 +31,19 @@ test('T5: cancelling the confirm deletes nothing; confirming shows the empty sta
   page.on('request', (request) => {
     if (request.method() === 'DELETE') deletes.push(request.url())
   })
-  const path = `/products/${productId}/users/u_42`
+  const path = `/products/${productId}/people/u_42`
   const empty = page.getByRole('heading', { name: 'No such user yet' })
   await page.goto(path)
   await expect(eventRows(page)).toHaveCount(2)
 
-  expect(await pressDelete(page, 'dismiss')).toContain('u_42')
+  expect(await pressDelete(page, 'Cancel')).toContain('u_42')
   await page.reload()
   await expect(eventRows(page)).toHaveCount(2)
   await expect(page.getByText('"first_name": "Asha"')).toBeVisible()
   await expect(empty).toHaveCount(0)
   expect(deletes).toEqual([])
 
-  await pressDelete(page, 'accept')
+  await pressDelete(page, 'Delete')
   await expect(empty).toBeVisible()
   await expect(eventRows(page)).toHaveCount(0)
   await expect(page.getByRole('alert')).toHaveCount(0)
@@ -53,6 +52,6 @@ test('T5: cancelling the confirm deletes nothing; confirming shows the empty sta
   await expect(empty).toBeVisible()
 
   // The other user is still there.
-  await page.goto(`/products/${productId}/users/u_7`)
+  await page.goto(`/products/${productId}/people/u_7`)
   await expect(eventRows(page)).toHaveCount(1)
 })

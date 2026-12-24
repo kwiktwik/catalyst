@@ -8,7 +8,7 @@ const closedPort = 5174
 const closedURL = `http://127.0.0.1:${closedPort}`
 
 // A third, whose Worker also holds the fake channel kind and routes the specs'
-// local webhook receiver (channels, rules, activity, unsubscribe and settings specs).
+// local webhook receiver (channels, rules, messages, unsubscribe, settings and screens specs).
 const channelsPort = 5175
 const channelsURL = `http://127.0.0.1:${channelsPort}`
 const channelsState = '.wrangler/e2e-channels'
@@ -30,12 +30,13 @@ export default defineConfig({
         'signup-closed.spec.ts',
         'channels.spec.ts',
         'rules.spec.ts',
-        'activity.spec.ts',
+        'messages.spec.ts',
         'rule-wait.spec.ts',
-        'activity-wait.spec.ts',
+        'messages-wait.spec.ts',
         'unsubscribe.spec.ts',
         'templates.spec.ts',
         'settings.spec.ts',
+        'screens.spec.ts',
       ],
       use: { ...devices['Desktop Chrome'] },
     },
@@ -49,12 +50,13 @@ export default defineConfig({
       testMatch: [
         'channels.spec.ts',
         'rules.spec.ts',
-        'activity.spec.ts',
+        'messages.spec.ts',
         'rule-wait.spec.ts',
-        'activity-wait.spec.ts',
+        'messages-wait.spec.ts',
         'unsubscribe.spec.ts',
         'templates.spec.ts',
         'settings.spec.ts',
+        'screens.spec.ts',
       ],
       use: { ...devices['Desktop Chrome'], baseURL: channelsURL },
     },

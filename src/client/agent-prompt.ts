@@ -133,7 +133,7 @@ function keySection(writeKey: string | null | undefined, productId: string) {
     ]
   }
   return [
-    `Write key: use CATALYST_WRITE_KEY from this server's environment (or create one on this product's Setup or Keys screen — it starts with ck_ and is shown once). Never commit it, and never put it in a browser or mobile app. Where a call says YOUR_WRITE_KEY, send that value.`,
+    `Write key: use CATALYST_WRITE_KEY from this server's environment (or create one on this product's Home screen or under Settings → Write keys — it starts with ck_ and is shown once). Never commit it, and never put it in a browser or mobile app. Where a call says YOUR_WRITE_KEY, send that value.`,
     '',
     `Confirm your setup belongs to product ${productId}.`,
     '',
@@ -425,4 +425,15 @@ export function buildRulePrompt({
   }
 
   return lines.join('\n')
+}
+
+/** Picks a short, readable default name for a key created from the one-click agent setup flow. */
+export function nextAgentKeyName(existing: { name: string }[]): string {
+  const used = new Set(existing.map((key) => key.name))
+  if (!used.has('Agent setup')) return 'Agent setup'
+  for (let i = 2; i < 100; i++) {
+    const candidate = `Agent setup ${i}`
+    if (!used.has(candidate)) return candidate
+  }
+  return 'Agent setup'
 }

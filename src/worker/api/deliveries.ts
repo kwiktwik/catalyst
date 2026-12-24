@@ -9,7 +9,7 @@ import { type AppEnv, apiError, isoTime } from '../http'
 import { limits } from '../limits'
 import { ownProduct } from './own-product'
 
-/** `/api/products/:id/deliveries…`: what the Activity screen reads. Read only. */
+/** `/api/products/:id/deliveries…`: what the Messages screen reads. Read only. */
 
 type DeliveryRow = typeof deliveries.$inferSelect
 

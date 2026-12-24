@@ -85,8 +85,8 @@ it('T12: an expired token (code 190) ends the delivery failed, turns the channel
     status_reason: expired,
   })
 
-  // The Activity screen's list: its sentence for a reason that is not a code
-  // is the reason itself (reasonSentence, src/client/pages/Activity.tsx).
+  // The Messages screen's list: its sentence for a reason that is not a code
+  // is the reason itself (reasonSentence, src/client/pages/Messages.tsx).
   const activity = await call(
     'GET',
     `/api/products/${setup.productId}/deliveries`,

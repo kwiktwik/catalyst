@@ -225,7 +225,7 @@ export const suppressions = sqliteTable(
     /** A channel kind's `medium`: `email`, `whatsapp`. */
     medium: text('medium').notNull(),
     userId: text('user_id').notNull(),
-    /** How the person unsubscribed: the link in a message, `/v1/unsubscribe`, the User page, or a `STOP` reply. */
+    /** How the person unsubscribed: the link in a message, `/v1/unsubscribe`, the person's page, or a `STOP` reply. */
     source: text('source', { enum: suppressionSources }).notNull(),
     createdAt: integer('created_at', { mode: 'number' }).notNull(),
   },

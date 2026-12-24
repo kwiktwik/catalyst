@@ -44,7 +44,7 @@ export const limits = {
   sendAttempts: 6,
   /** `deliveries.rendered`, the message as sent. */
   renderedBytes: 4 * 1024,
-  /** One page of the Activity screen. */
+  /** One page of the Messages screen. */
   deliveriesPerPage: 50,
   leaseQueuedMs: 10 * 60_000,
   leaseSendingMs: 2 * 60_000,

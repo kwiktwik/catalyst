@@ -1,17 +1,16 @@
 import { useQuery } from '@tanstack/react-query'
-import { useState } from 'react'
-import { Link, NavLink, Outlet, useParams } from 'react-router'
+import { NavLink, Outlet, useParams } from 'react-router'
 import { api, unwrap } from '../api'
-import { copyToClipboard, ErrorLine } from '../ui'
+import { ErrorState, Menu, type MenuItem } from '../ui'
+import { productsKey } from './Products'
 
-/** One entry per stage that adds a screen to a product. */
+/** One entry per screen of a product. */
 const menu = [
-  { to: 'setup', label: 'Setup' },
+  { to: 'home', label: 'Home' },
+  { to: 'rules', label: 'Rules' },
+  { to: 'messages', label: 'Messages' },
   { to: 'events', label: 'Events' },
   { to: 'channels', label: 'Channels' },
-  { to: 'rules', label: 'Rules' },
-  { to: 'activity', label: 'Activity' },
-  { to: 'keys', label: 'Keys' },
   { to: 'settings', label: 'Settings' },
 ]
 
@@ -23,7 +22,7 @@ export function useProductId(): string {
   return useParams().productId ?? ''
 }
 
-function SidebarCounts({ productId }: { productId: string }) {
+function ProductMenu({ productId }: { productId: string }) {
   const eventNames = useQuery({
     queryKey: ['event-names', productId],
     queryFn: () =>
@@ -41,11 +40,6 @@ function SidebarCounts({ productId }: { productId: string }) {
     queryFn: () =>
       unwrap(api.products[':id'].rules.$get({ param: { id: productId } })),
   })
-  const keys = useQuery({
-    queryKey: ['keys', productId],
-    queryFn: () =>
-      unwrap(api.products[':id'].keys.$get({ param: { id: productId } })),
-  })
 
   // What each badge counts; `of` completes its tooltip, as in "2 active".
   const badgeFor: Record<string, { count?: number; of: string }> = {
@@ -58,38 +52,30 @@ function SidebarCounts({ productId }: { productId: string }) {
       count: rules.data?.rules.filter((rule) => rule.enabled).length,
       of: 'active',
     },
-    keys: {
-      count: keys.data?.keys.filter((key) => !key.revoked_at).length,
-      of: 'active',
-    },
   }
 
   return (
-    <ul className="flex gap-1 overflow-x-auto lg:flex-col lg:overflow-visible">
+    <ul className="grid grid-cols-3 gap-1 sm:flex lg:flex-col">
       {menu.map((item) => {
         const badge = badgeFor[item.to]
         return (
-          <li key={item.to} className="shrink-0">
+          <li key={item.to}>
             <NavLink
               to={item.to}
               className={({ isActive }) =>
-                `flex items-center justify-between gap-3 rounded-md px-3 py-2 text-sm transition-colors ${isActive ? 'bg-[#1c1915] font-medium text-[#f3efe6]' : 'text-[#3f3830] hover:bg-[#e5ddd0]'}`
+                `flex items-center justify-center gap-2 rounded-md px-3 py-2 lg:justify-between ${isActive ? 'bg-accent-soft font-medium text-accent' : 'hover:bg-subtle'}`
               }
             >
-              {({ isActive }) => (
-                <>
-                  <span>{item.label}</span>
-                  {badge?.count !== undefined ? (
-                    <span
-                      aria-hidden="true"
-                      title={`${badge.count} ${badge.of}`}
-                      className={`rounded-full px-1.5 py-0.5 font-mono text-[11px] leading-none ${isActive ? 'bg-white/15 text-[#f3efe6]' : 'bg-[#e3dacb] text-[#6d6458]'}`}
-                    >
-                      {badge.count}
-                    </span>
-                  ) : null}
-                </>
-              )}
+              <span>{item.label}</span>
+              {badge?.count !== undefined ? (
+                <span
+                  aria-hidden="true"
+                  title={`${badge.count} ${badge.of}`}
+                  className="hidden text-xs text-muted sm:inline"
+                >
+                  {badge.count}
+                </span>
+              ) : null}
             </NavLink>
           </li>
         )
@@ -98,9 +84,42 @@ function SidebarCounts({ productId }: { productId: string }) {
   )
 }
 
+/** The product's name; opens the account's other products. */
+function ProductSwitcher({ id, name }: { id: string; name: string }) {
+  const list = useQuery({
+    queryKey: productsKey,
+    queryFn: () => unwrap(api.products.$get()),
+  })
+  const items: MenuItem[] = (list.data?.products ?? []).map((product) => ({
+    key: product.id,
+    label: product.name,
+    to: `/products/${product.id}/home`,
+    current: product.id === id,
+  }))
+  return (
+    <Menu
+      label={`${name}: switch product`}
+      align="start"
+      trigger={
+        <>
+          <span className="truncate">{name}</span>
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 12 12"
+            className="h-3 w-3 shrink-0 fill-none stroke-current stroke-2 text-muted"
+          >
+            <path d="M2 4l4 4 4-4" />
+          </svg>
+        </>
+      }
+      triggerLook="flex w-full items-center justify-between gap-2 rounded-md border border-line bg-card px-3 py-2 text-left font-semibold hover:bg-subtle"
+      items={[...items, { label: 'All products', to: '/products' }]}
+    />
+  )
+}
+
 export function ProductLayout() {
   const id = useProductId()
-  const [copiedId, setCopiedId] = useState(false)
   const product = useQuery({
     queryKey: productKey(id),
     queryFn: () => unwrap(api.products[':id'].$get({ param: { id } })),
@@ -108,57 +127,32 @@ export function ProductLayout() {
 
   if (product.isError) {
     return (
-      <main className="mx-auto max-w-3xl px-8 py-10">
-        <ErrorLine message={product.error.message} />
+      <main className="mx-auto max-w-content p-4 sm:p-6">
+        <ErrorState
+          message={product.error.message}
+          onRetry={() => product.refetch()}
+        />
       </main>
     )
   }
 
   return (
-    <div className="flex min-h-[calc(100vh-3.5rem)] flex-col lg:flex-row">
-      <aside className="border-b border-[#ddd4c5] bg-[#ece6da]/60 lg:sticky lg:top-14 lg:h-[calc(100vh-3.5rem)] lg:w-64 lg:overflow-y-auto lg:shrink-0 lg:border-r lg:border-b-0">
-        <div className="flex flex-col gap-5 px-4 py-4 lg:min-h-full lg:px-5 lg:py-6">
-          <div>
-            <Link
-              to="/products"
-              className="text-xs font-medium text-[#6d6458] hover:text-[#1c1915]"
-            >
-              ← All products
-            </Link>
-            <div className="mt-3">
-              {product.data ? (
-                <div className="space-y-1.5">
-                  <h1 className="break-words font-serif text-2xl font-normal leading-tight text-[#1c1915]">
-                    {product.data.product.name}
-                  </h1>
-                  <button
-                    type="button"
-                    title="Copy product ID"
-                    onClick={async () => {
-                      if (await copyToClipboard(id)) {
-                        setCopiedId(true)
-                        setTimeout(() => setCopiedId(false), 1500)
-                      }
-                    }}
-                    className="block max-w-full truncate font-mono text-[11px] text-[#6d6458] hover:text-[#1c1915]"
-                  >
-                    {copiedId ? 'Copied ID' : id}
-                  </button>
-                </div>
-              ) : (
-                <div className="h-7 w-32 animate-pulse rounded bg-[#e3dacb]" />
-              )}
-            </div>
-          </div>
-
-          <nav aria-label="Product navigation" className="lg:flex-1">
-            <SidebarCounts productId={id} />
-          </nav>
-        </div>
+    <div className="lg:flex">
+      <aside className="space-y-3 border-b border-line bg-card p-4 lg:sticky lg:top-14 lg:h-[calc(100dvh-3.5rem)] lg:w-60 lg:shrink-0 lg:overflow-y-auto lg:border-r lg:border-b-0">
+        {product.data ? (
+          <ProductSwitcher id={id} name={product.data.product.name} />
+        ) : (
+          <div className="h-10 animate-pulse rounded-md bg-subtle" />
+        )}
+        <nav aria-label="Product">
+          <ProductMenu productId={id} />
+        </nav>
       </aside>
 
-      <main className="min-w-0 flex-1 px-6 py-6 lg:px-10 lg:py-8">
-        <Outlet />
+      <main className="min-w-0 flex-1 px-4 py-6 sm:px-6 lg:px-8">
+        <div className="mx-auto max-w-content">
+          <Outlet />
+        </div>
       </main>
     </div>
   )

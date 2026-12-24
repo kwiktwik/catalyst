@@ -3,41 +3,29 @@ import { useEffect, useRef } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router'
 import { api, unwrap } from '../api'
 import { setSession } from '../auth'
-import { Button, ErrorLine, errorFor, Field, formValue } from '../ui'
+import {
+  Button,
+  buttonLook,
+  ErrorLine,
+  errorFor,
+  Field,
+  formValue,
+} from '../ui'
 
 const providersKey = ['login-providers'] as const
 
 function Shell({ children }: { children: React.ReactNode }) {
   return (
-    <div className="grid min-h-screen lg:grid-cols-[1.15fr_1fr]">
-      <div className="hidden flex-col justify-between bg-[#1c1915] p-12 text-[#f3efe6] lg:flex">
-        <div aria-hidden="true" className="h-4" />
-        <div className="max-w-lg space-y-5">
-          <h2 className="font-serif text-4xl font-normal leading-tight">
-            Turn server events into timely messages.
-          </h2>
-          <p className="text-sm leading-relaxed text-[#cfc6b8]">
-            Send plain HTTP events from your app, connect your own delivery
-            channels, write rules with optional waits and conditions, and
-            inspect every delivery in one place.
-          </p>
-        </div>
-        <p className="text-xs text-[#8f8577]">
-          Open source · Runs on your own Cloudflare account
-        </p>
+    <main className="mx-auto w-full max-w-md px-4 py-10 sm:py-20">
+      <p className="text-base font-semibold">Catalyst</p>
+      <div className="mt-4 rounded-lg border border-line bg-card p-6">
+        <h1 className="text-title font-semibold">Log in</h1>
+        {children}
       </div>
-      <main className="flex flex-col justify-center px-6 py-12 sm:px-12 lg:px-16">
-        <div className="mx-auto w-full max-w-sm">
-          <p className="text-xs font-medium tracking-[0.22em] text-[#6d6458] uppercase lg:fixed lg:top-12 lg:left-12 lg:text-[#b9afa0]">
-            Catalyst
-          </p>
-          <h1 className="mt-3 font-serif text-4xl font-normal lg:mt-0">
-            Log in
-          </h1>
-          {children}
-        </div>
-      </main>
-    </div>
+      <p className="mt-4 text-xs text-muted">
+        Open source. Runs on your own Cloudflare account.
+      </p>
+    </main>
   )
 }
 
@@ -97,11 +85,11 @@ export function LoginPage() {
   const error = search.get('error')
   return (
     <Shell>
-      <p className="mt-3 text-[#3f3830]">
+      <p className="mt-1 text-muted">
         Send events from your app and message your users on WhatsApp or email
         when they match a rule.
       </p>
-      <div className="mt-8 space-y-6">
+      <div className="mt-6 space-y-6">
         {providers.data?.providers.map((provider) =>
           provider.kind === 'email' ? (
             <EmailLogin
@@ -113,16 +101,14 @@ export function LoginPage() {
             <a
               key={provider.id}
               href={provider.startUrl}
-              className="block rounded-md bg-[#1c1915] px-4 py-2 text-center text-sm font-medium text-[#f3efe6]"
+              className={`${buttonLook('primary')} w-full`}
             >
               {provider.label}
             </a>
           ) : null,
         )}
         {providers.data?.providers.length === 0 ? (
-          <p className="text-[#3f3830]">
-            No way to log in is set up for this address.
-          </p>
+          <p>No way to log in is set up for this address.</p>
         ) : null}
         <ErrorLine
           message={
@@ -131,7 +117,7 @@ export function LoginPage() {
           }
         />
         {providers.data && !providers.data.signupOpen ? (
-          <p className="text-sm text-[#3f3830]">
+          <p className="text-muted">
             Sign-up is closed. Only people who already have an account can log
             in.
           </p>
@@ -177,7 +163,7 @@ export function LoginReturnPage() {
 
   return (
     <Shell>
-      <p className="mt-3 text-[#3f3830]">Logging you in…</p>
+      <p className="mt-1 text-muted">Logging you in…</p>
     </Shell>
   )
 }

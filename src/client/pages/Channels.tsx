@@ -1,14 +1,16 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useState } from 'react'
-import { useSearchParams } from 'react-router'
+import { useState } from 'react'
+import { Link, Navigate, useNavigate, useParams } from 'react-router'
 import type { Field } from '../../worker/channels/types'
 import { buildChannelPrompt } from '../agent-prompt'
 import { api, unwrap } from '../api'
-import { FieldInputs, inputLook, readFields } from '../fields'
+import { FieldInputs, readFields } from '../fields'
 import {
+  editChannelPath,
   type Message,
   MessageEditor,
   messageProblem,
+  missingKindItem,
   NoTemplatesNudge,
   Nudge,
   readMessage,
@@ -19,15 +21,30 @@ import {
 } from '../message-editor'
 import {
   Button,
+  ButtonLink,
+  Callout,
   CopyButton,
+  cardLook,
+  copyToClipboard,
+  Drawer,
   EmptyState,
   ErrorLine,
+  ErrorState,
   errorFor,
+  formatTime,
   formValue,
-  MissingKindNote,
+  inputLook,
+  labelLook,
+  linkLook,
+  type MenuItem,
+  PageHeader,
+  RowMenu,
+  SkeletonRows,
+  StatusBadge,
   Field as TextField,
+  useConfirm,
+  useToast,
 } from '../ui'
-import { formatTime } from './Events'
 import { useProductId } from './Product'
 
 /**
@@ -63,23 +80,9 @@ type SendResult =
   | { ok: true; providerMessageId: string | null }
   | { ok: false; retryable: boolean; reason: string; detail?: string }
 
-type Mode =
-  | { type: 'list' }
-  | { type: 'pick' }
-  | { type: 'connect'; kind: Kind }
-  | { type: 'edit'; channel: Channel; kind: Kind }
-  | { type: 'test'; channel: Channel; kind: Kind }
-  | { type: 'templates'; channel: Channel }
-  | { type: 'callback'; channel: Channel }
-
-const kindsKey = ['channel-kinds'] as const
-
 function channelsKey(productId: string) {
   return ['channels', productId] as const
 }
-
-const panel =
-  'space-y-4 rounded-lg border border-[#ddd4c5] bg-white/60 p-6 text-left'
 
 /** One short line per config field: the public value, or `…last4` for a secret. */
 function ConfigSummary({
@@ -104,7 +107,7 @@ function ConfigSummary({
   }
   if (parts.length === 0) return null
   return (
-    <p className="mt-0.5 truncate font-mono text-xs text-[#6d6458]">
+    <p className="mt-0.5 font-mono text-xs text-muted [overflow-wrap:anywhere]">
       {parts.join(' · ')}
     </p>
   )
@@ -151,10 +154,10 @@ function ChannelForm({
     },
   })
   return (
-    <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_22rem] xl:items-start">
+    <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_22rem] xl:items-start">
       <form
         noValidate
-        className={panel}
+        className={`${cardLook} min-w-0 space-y-4 p-4 sm:p-6`}
         onSubmit={(event) => {
           event.preventDefault()
           const form = event.currentTarget
@@ -164,9 +167,6 @@ function ChannelForm({
           })
         }}
       >
-        <h3 className="font-medium">
-          {channel ? `Edit ${channel.name}` : `Connect ${kind.label}`}
-        </h3>
         <TextField
           label="Name"
           name="name"
@@ -180,7 +180,7 @@ function ChannelForm({
           last4={channel?.secret_last4}
           errorFor={(name) => errorFor(save.error, name)}
         />
-        <div className="flex gap-3">
+        <div className="flex gap-2">
           <Button type="submit" disabled={save.isPending}>
             {save.isPending ? 'Checking…' : channel ? 'Save' : 'Connect'}
           </Button>
@@ -190,8 +190,8 @@ function ChannelForm({
         </div>
         <ErrorLine message={errorFor(save.error, null)} />
       </form>
-      <aside className="space-y-3 rounded-lg border border-[#ddd4c5] bg-white/50 p-5 text-sm text-[#3f3830]">
-        <h4 className="font-medium text-[#1c1915]">About {kind.label}</h4>
+      <aside className="space-y-2">
+        <h2 className="text-base font-semibold">About {kind.label}</h2>
         <p>
           {kind.recipientTrait ? (
             <>
@@ -204,7 +204,7 @@ function ChannelForm({
             'Messages are delivered to the single endpoint you configure here.'
           )}
         </p>
-        <p className="text-xs text-[#6d6458]">
+        <p className="text-muted">
           Secrets are encrypted at rest and never shown again after saving.
           Catalyst verifies your credentials before storing this channel.
         </p>
@@ -218,12 +218,10 @@ function TestForm({
   productId,
   kind,
   channel,
-  onClose,
 }: {
   productId: string
   kind: Kind
   channel: Channel
-  onClose: () => void
 }) {
   const queryClient = useQueryClient()
   const [result, setResult] = useState<SendResult | null>(null)
@@ -250,95 +248,76 @@ function TestForm({
       queryClient.invalidateQueries({ queryKey: channelsKey(productId) }),
   })
   return (
-    <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_22rem] xl:items-start">
-      <form
-        noValidate
-        className={panel}
-        onChange={(event) => {
-          const form = event.currentTarget
-          setProblem(null)
-          setMessage((current) =>
-            readMessage(form, kind.messageFields, current),
-          )
-        }}
-        onSubmit={(event) => {
-          event.preventDefault()
-          const form = event.currentTarget
-          setResult(null)
-          const whole = readMessage(form, kind.messageFields, message)
-          const found = messageProblem(
-            templates.data,
-            kind.messageFields,
-            whole,
-            true,
-          )
-          setProblem(found)
-          if (found) return
-          send.mutate({
-            ...(kind.recipientTrait ? { to: formValue(form, 'to') } : {}),
-            message: whole,
-          })
-        }}
-      >
-        <h3 className="font-medium">Send a test with {channel.name}</h3>
-        <p className="text-sm text-[#3f3830]">
-          Sends one message with a sample event and user. It is not recorded as
-          a delivery.
-        </p>
-        {kind.recipientTrait ? (
-          <TextField
-            label={`To (${kind.recipientTrait})`}
-            name="to"
-            error={errorFor(send.error, 'to')}
-          />
-        ) : null}
-        <MessageEditor
-          productId={productId}
-          channelId={channel.id}
-          fields={kind.messageFields}
-          hasTemplates={kind.templates === true}
-          message={message}
-          errorFor={(name) =>
-            problem?.name === name
-              ? problem.message
-              : errorFor(send.error, name)
-          }
-          onChange={setMessage}
+    <form
+      noValidate
+      className="space-y-4"
+      onChange={(event) => {
+        const form = event.currentTarget
+        setProblem(null)
+        setMessage((current) => readMessage(form, kind.messageFields, current))
+      }}
+      onSubmit={(event) => {
+        event.preventDefault()
+        const form = event.currentTarget
+        setResult(null)
+        const whole = readMessage(form, kind.messageFields, message)
+        const found = messageProblem(
+          templates.data,
+          kind.messageFields,
+          whole,
+          true,
+        )
+        setProblem(found)
+        if (found) return
+        send.mutate({
+          ...(kind.recipientTrait ? { to: formValue(form, 'to') } : {}),
+          message: whole,
+        })
+      }}
+    >
+      <p className="text-muted">
+        Sends one message with a sample event and user, to check the credentials
+        and the format. It is not on Messages and is not retried.
+      </p>
+      {kind.recipientTrait ? (
+        <TextField
+          label={`To (${kind.recipientTrait})`}
+          name="to"
+          error={errorFor(send.error, 'to')}
         />
-        <div className="flex gap-3">
-          <Button type="submit" disabled={send.isPending}>
-            {send.isPending ? 'Sending…' : 'Send test'}
-          </Button>
-          <Button variant="quiet" onClick={onClose}>
-            Close
-          </Button>
-        </div>
-        <ErrorLine message={errorFor(send.error, null)} />
-        {result ? (
-          result.ok ? (
-            <p role="status" className="text-sm font-medium text-[#2f6b3a]">
-              Sent.
-            </p>
-          ) : (
-            <div role="alert" className="text-sm text-[#a8321f]">
-              <p className="font-medium">Not sent: {result.reason}</p>
-              {result.detail ? (
-                <pre className="mt-1 overflow-x-auto font-mono text-xs whitespace-pre-wrap">
-                  {result.detail}
-                </pre>
-              ) : null}
-            </div>
-          )
-        ) : null}
-      </form>
-      <aside className="space-y-3 rounded-lg border border-[#ddd4c5] bg-white/50 p-5 text-sm text-[#3f3830]">
-        <h4 className="font-medium text-[#1c1915]">Test delivery</h4>
-        <p className="text-xs text-[#6d6458]">
-          Use this to confirm credentials and template formatting before wiring
-          up rules. Test sends skip Activity logs and retries.
-        </p>
-      </aside>
-    </div>
+      ) : null}
+      <MessageEditor
+        productId={productId}
+        channelId={channel.id}
+        fields={kind.messageFields}
+        hasTemplates={kind.templates === true}
+        message={message}
+        errorFor={(name) =>
+          problem?.name === name ? problem.message : errorFor(send.error, name)
+        }
+        onChange={setMessage}
+      />
+      <Button type="submit" disabled={send.isPending}>
+        {send.isPending ? 'Sending…' : 'Send test'}
+      </Button>
+      <ErrorLine message={errorFor(send.error, null)} />
+      {result ? (
+        result.ok ? (
+          <p role="status" className="font-medium text-good">
+            Sent.
+          </p>
+        ) : (
+          <div role="alert" className="text-bad">
+            <p className="font-medium">Not sent: {result.reason}</p>
+            {result.detail ? (
+              <p className="mt-1 font-mono text-xs whitespace-pre-wrap [overflow-wrap:anywhere]">
+                {result.detail}
+              </p>
+            ) : null}
+          </div>
+        )
+      ) : null}
+    </form>
   )
 }
 
@@ -346,11 +325,9 @@ function TestForm({
 function TemplatesPanel({
   productId,
   channel,
-  onClose,
 }: {
   productId: string
   channel: Channel
-  onClose: () => void
 }) {
   const [search, setSearch] = useState('')
   const list = useQuery(templatesQuery(productId, channel.id))
@@ -360,23 +337,21 @@ function TemplatesPanel({
       item.name.toLowerCase().includes(wanted),
     ) ?? []
   return (
-    <div className={panel}>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h3 className="font-medium">Templates of {channel.name}</h3>
-        <div className="flex gap-2">
-          <Button
-            variant="quiet"
-            disabled={list.isFetching}
-            onClick={() => list.refetch()}
-          >
-            {list.isFetching ? 'Loading…' : 'Refresh'}
-          </Button>
-          <Button variant="quiet" onClick={onClose}>
-            Close
-          </Button>
-        </div>
-      </div>
-      {list.isError ? <ErrorLine message={list.error.message} /> : null}
+    <div className="space-y-4">
+      <Button
+        variant="quiet"
+        disabled={list.isFetching}
+        onClick={() => list.refetch()}
+      >
+        {list.isFetching ? 'Loading…' : 'Refresh'}
+      </Button>
+      {list.isPending ? <SkeletonRows /> : null}
+      {list.isError ? (
+        <ErrorState
+          message={list.error.message}
+          onRetry={() => list.refetch()}
+        />
+      ) : null}
       {list.data?.problem ? (
         <TemplateNudge
           problem={list.data.problem}
@@ -390,14 +365,14 @@ function TemplatesPanel({
       {list.data && !list.data.problem ? (
         <>
           <NoTemplatesNudge list={list.data} />
-          <p className="text-sm text-[#3f3830]">
+          <p>
             To use one, choose it in a rule.{' '}
             {list.data.manage_url ? (
               <a
                 href={list.data.manage_url}
                 target="_blank"
                 rel="noreferrer"
-                className="underline underline-offset-2"
+                className={linkLook}
               >
                 Create or edit templates at the provider
               </a>
@@ -413,17 +388,17 @@ function TemplatesPanel({
             />
           )}
           {list.data.truncated ? (
-            <p className="text-sm text-[#6d6458]">
+            <p className="text-muted">
               Only the first {list.data.templates.length} are shown.
             </p>
           ) : null}
-          <ul className="divide-y divide-[#ddd4c5]">
+          <ul className="divide-y divide-line">
             {shown.map((template) => (
               <li key={template.id} className="space-y-2 py-4">
                 <div className="flex items-center justify-between gap-4">
-                  <p className="min-w-0 break-words">
+                  <p className="min-w-0">
                     <span className="font-mono text-sm">{template.name}</span>{' '}
-                    <span className="text-sm text-[#6d6458]">
+                    <span className="text-muted">
                       {[template.language, template.category]
                         .filter(Boolean)
                         .join(' · ')}
@@ -432,7 +407,7 @@ function TemplatesPanel({
                   <TemplateStatus status={template.status} />
                 </div>
                 {template.problem ? (
-                  <p className="text-sm text-[#a8321f]">{template.problem}</p>
+                  <p className="text-bad">{template.problem}</p>
                 ) : null}
                 <TemplatePreview template={template} />
               </li>
@@ -447,9 +422,9 @@ function TemplatesPanel({
 function CopyRow({ label, value }: { label: string; value: string }) {
   return (
     <div>
-      <p className="text-sm font-medium text-[#3f3830]">{label}</p>
+      <p className={labelLook}>{label}</p>
       <div className="mt-1 flex items-center gap-2">
-        <code className="min-w-0 flex-1 rounded-md border border-[#ddd4c5] bg-white px-3 py-2 text-xs break-all">
+        <code className="min-w-0 flex-1 rounded-md border border-line bg-page px-3 py-2 font-mono text-xs break-all">
           {value}
         </code>
         <CopyButton variant="quiet" label="Copy" text={value} />
@@ -462,13 +437,9 @@ function CopyRow({ label, value }: { label: string; value: string }) {
 function CallbackPanel({
   productId,
   channel,
-  onEdit,
-  onClose,
 }: {
   productId: string
   channel: Channel
-  onEdit: () => void
-  onClose: () => void
 }) {
   const info = useQuery({
     queryKey: ['channel-callback', productId, channel.id],
@@ -481,10 +452,9 @@ function CallbackPanel({
   })
   const data = info.data
   return (
-    <div className={panel}>
-      <h3 className="font-medium">Delivery updates for {channel.name}</h3>
-      <p className="text-sm text-[#3f3830]">
-        Shows on Activity whether each message was delivered and read, and stops
+    <div className="space-y-4">
+      <p>
+        Shows on Messages whether each one was delivered and read, and stops
         messages to a person who replies STOP.
       </p>
       {info.isError ? <ErrorLine message={info.error.message} /> : null}
@@ -492,316 +462,364 @@ function CallbackPanel({
         <>
           {data.missing ? (
             <Nudge tone="info" title={data.missing}>
-              <Button onClick={onEdit}>Edit the channel</Button>
+              <ButtonLink to={editChannelPath(productId, channel.id)}>
+                Edit the channel
+              </ButtonLink>
             </Nudge>
           ) : null}
-          <ol className="list-decimal space-y-1 pl-5 text-sm">
+          <ol className="list-decimal space-y-1 pl-5">
             {data.steps.map((step) => (
               <li key={step}>{step}</li>
             ))}
           </ol>
           <CopyRow label="Callback URL" value={data.url} />
           <CopyRow label="Verify token" value={data.token} />
-          <p className="text-sm text-[#6d6458]">
+          <p className="text-muted">
             {data.last_received_at
               ? `Last update received ${formatTime(data.last_received_at)}.`
               : 'No update received yet. One arrives after the next message is delivered.'}
           </p>
           {data.last_received_at ? null : (
-            <p className="text-sm break-words text-[#6d6458]">
-              {data.if_silent}
-            </p>
+            <p className="text-muted">{data.if_silent}</p>
           )}
         </>
       ) : null}
-      <div className="flex gap-3">
-        <Button
-          variant="quiet"
-          disabled={info.isFetching}
-          onClick={() => info.refetch()}
-        >
-          {info.isFetching ? 'Checking…' : 'Check again'}
-        </Button>
-        <Button variant="quiet" onClick={onClose}>
-          Close
-        </Button>
-      </div>
-    </div>
-  )
-}
-
-function KindPicker({
-  kinds,
-  onPick,
-  onCancel,
-}: {
-  kinds: Kind[]
-  onPick: (kind: Kind) => void
-  onCancel: () => void
-}) {
-  return (
-    <div className={panel}>
-      <h3 className="font-medium">Connect a channel</h3>
-      <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        {kinds.map((kind) => (
-          <li key={kind.kind}>
-            <button
-              type="button"
-              onClick={() => onPick(kind)}
-              className="h-full w-full rounded-md border border-[#cfc6b8] bg-white px-4 py-4 text-left transition-colors hover:border-[#1c1915]"
-            >
-              <span className="block font-medium">{kind.label}</span>
-              <span className="mt-1 block text-xs text-[#6d6458]">
-                {kind.recipientTrait
-                  ? `Sends to each user's ${kind.recipientTrait}`
-                  : 'Sends to one address of yours'}
-              </span>
-            </button>
-          </li>
-        ))}
-      </ul>
-      <Button variant="quiet" onClick={onCancel}>
-        Cancel
+      <Button
+        variant="quiet"
+        disabled={info.isFetching}
+        onClick={() => info.refetch()}
+      >
+        {info.isFetching ? 'Checking…' : 'Check again'}
       </Button>
     </div>
   )
 }
 
-export function ChannelsPage() {
-  const productId = useProductId()
-  const queryClient = useQueryClient()
-  const [mode, setMode] = useState<Mode>({ type: 'list' })
-  const kinds = useQuery({
-    queryKey: kindsKey,
-    queryFn: () => unwrap(api['channel-kinds'].$get()),
-  })
-  const list = useQuery({
+const kindsQuery = {
+  queryKey: ['channel-kinds'] as const,
+  queryFn: () => unwrap(api['channel-kinds'].$get()),
+}
+
+function channelsQuery(productId: string) {
+  return {
     queryKey: channelsKey(productId),
     queryFn: () =>
       unwrap(api.products[':id'].channels.$get({ param: { id: productId } })),
-  })
+  }
+}
+
+/** `/channels/new` picks a kind; `/channels/new/:kind` connects it. */
+export function ConnectPage() {
+  const productId = useProductId()
+  const { kind: name } = useParams()
+  const navigate = useNavigate()
+  const toast = useToast()
+  const kinds = useQuery(kindsQuery)
+  const list: Kind[] = kinds.data?.kinds ?? []
+  const kind = list.find((item) => item.kind === name)
+  const channels = `/products/${productId}/channels`
+  if (kinds.data && name && !kind) {
+    return <Navigate to={`${channels}/new`} replace />
+  }
+  return (
+    <section className="space-y-6">
+      <PageHeader title={kind ? `Connect ${kind.label}` : 'Connect a channel'}>
+        {kind ? null : 'Choose how Catalyst sends your messages.'}
+      </PageHeader>
+      {kinds.isPending ? <SkeletonRows /> : null}
+      {kinds.isError ? (
+        <ErrorState
+          message={kinds.error.message}
+          onRetry={() => kinds.refetch()}
+        />
+      ) : null}
+      {kind ? (
+        <ChannelForm
+          productId={productId}
+          kind={kind}
+          onDone={() => {
+            toast('Channel connected')
+            navigate(channels)
+          }}
+          onCancel={() => navigate(`${channels}/new`)}
+        />
+      ) : (
+        <>
+          <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {list.map((item) => (
+              <li key={item.kind}>
+                <Link
+                  to={`${channels}/new/${encodeURIComponent(item.kind)}`}
+                  className="block h-full rounded-lg border border-line bg-card p-4 hover:border-accent"
+                >
+                  <span className="block font-semibold">{item.label}</span>
+                  <span className="mt-1 block text-muted">
+                    {item.recipientTrait
+                      ? `Sends to each user's ${item.recipientTrait}`
+                      : 'Sends to one address of yours'}
+                  </span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+          <ButtonLink to={channels}>Cancel</ButtonLink>
+        </>
+      )}
+    </section>
+  )
+}
+
+/** `/channels/:channelId/edit` */
+export function ChannelEditPage() {
+  const productId = useProductId()
+  const { channelId } = useParams()
+  const navigate = useNavigate()
+  const toast = useToast()
+  const kinds = useQuery(kindsQuery)
+  const list = useQuery(channelsQuery(productId))
+  const channels: Channel[] = list.data?.channels ?? []
+  const kindList: Kind[] = kinds.data?.kinds ?? []
+  const channel = channels.find((item) => item.id === channelId)
+  const kind = kindList.find((item) => item.kind === channel?.kind)
+  const back = `/products/${productId}/channels`
+  const failed = list.error ?? kinds.error
+  if (list.isPending || kinds.isPending) return <SkeletonRows />
+  if (failed) {
+    return (
+      <ErrorState
+        message={failed.message}
+        onRetry={() => {
+          void list.refetch()
+          void kinds.refetch()
+        }}
+      />
+    )
+  }
+  if (!channel || !kind) {
+    return (
+      <EmptyState
+        title="No such channel"
+        action={
+          <ButtonLink to={back} variant="primary">
+            Go to Channels
+          </ButtonLink>
+        }
+      >
+        It was removed, or this product never had it.
+      </EmptyState>
+    )
+  }
+  return (
+    <section className="space-y-6">
+      <PageHeader title={`Edit ${channel.name}`} />
+      <ChannelForm
+        key={channel.id}
+        productId={productId}
+        kind={kind}
+        channel={channel}
+        onDone={() => {
+          toast('Saved')
+          navigate(back)
+        }}
+        onCancel={() => navigate(back)}
+      />
+    </section>
+  )
+}
+
+/** What a channel's drawer shows. */
+type Panel = 'test' | 'templates' | 'callback'
+
+function ChannelCard({
+  productId,
+  channel,
+  kind,
+  kindsLoading,
+}: {
+  productId: string
+  channel: Channel
+  kind: Kind | undefined
+  kindsLoading: boolean
+}) {
+  const queryClient = useQueryClient()
+  const confirm = useConfirm()
+  const toast = useToast()
+  const [panel, setPanel] = useState<Panel | null>(null)
   const remove = useMutation({
-    mutationFn: (channelId: string) =>
+    mutationFn: () =>
       unwrap(
         api.products[':id'].channels[':channelId'].$delete({
-          param: { id: productId, channelId },
+          param: { id: productId, channelId: channel.id },
         }),
       ),
+    onSuccess: () => toast('Channel removed'),
     onSettled: () =>
       queryClient.invalidateQueries({ queryKey: channelsKey(productId) }),
   })
+  const askRemove = async () => {
+    const yes = await confirm({
+      title: `Remove "${channel.name}"?`,
+      body: 'Rules that send through it will stop sending.',
+      confirm: 'Remove',
+    })
+    if (yes) remove.mutate()
+  }
+  const editPath = editChannelPath(productId, channel.id)
+  const broken = channel.status === 'error'
+  const items: MenuItem[] = kind
+    ? [
+        {
+          label: 'Copy for agent',
+          onSelect: async () => {
+            const text = buildChannelPrompt({
+              origin: window.location.origin,
+              productId,
+              channel,
+              kind,
+            })
+            toast(
+              (await copyToClipboard(text))
+                ? 'Copied for your agent'
+                : 'Your browser did not allow the copy',
+            )
+          },
+        },
+        { label: 'Edit', to: editPath },
+        ...(broken
+          ? [{ label: 'Send test', onSelect: () => setPanel('test') }]
+          : []),
+        ...(kind.templates
+          ? [{ label: 'Templates', onSelect: () => setPanel('templates') }]
+          : []),
+        ...(kind.callback
+          ? [
+              {
+                label: 'Delivery updates',
+                onSelect: () => setPanel('callback'),
+              },
+            ]
+          : []),
+      ]
+    : [missingKindItem(kindsLoading)]
+  return (
+    <li className={`${cardLook} space-y-3 p-4`}>
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h2 className="font-semibold">
+            {channel.name}{' '}
+            <span className="font-normal text-muted">
+              · {channel.kind_label}
+            </span>
+          </h2>
+          <ConfigSummary channel={channel} kind={kind} />
+        </div>
+        <StatusBadge tone={broken ? 'bad' : 'good'}>
+          {broken ? 'Error' : 'Working'}
+        </StatusBadge>
+      </div>
+      {broken ? (
+        <Callout tone="bad" role="alert">
+          {channel.status_reason ?? 'This channel stopped working.'}
+        </Callout>
+      ) : null}
+      <div className="flex gap-2">
+        {!kind ? null : broken ? (
+          <ButtonLink to={editPath}>Reconnect</ButtonLink>
+        ) : (
+          <Button variant="quiet" onClick={() => setPanel('test')}>
+            Send test
+          </Button>
+        )}
+        <RowMenu
+          of={channel.name}
+          items={[
+            ...items,
+            {
+              label: 'Remove',
+              disabled: remove.isPending,
+              onSelect: askRemove,
+            },
+          ]}
+        />
+      </div>
+      <ErrorLine message={errorFor(remove.error, null)} />
+      {panel && kind ? (
+        <Drawer
+          title={
+            {
+              test: `Send a test with ${channel.name}`,
+              templates: `Templates of ${channel.name}`,
+              callback: `Delivery updates for ${channel.name}`,
+            }[panel]
+          }
+          onClose={() => setPanel(null)}
+        >
+          {panel === 'test' ? (
+            <TestForm productId={productId} kind={kind} channel={channel} />
+          ) : panel === 'templates' ? (
+            <TemplatesPanel productId={productId} channel={channel} />
+          ) : (
+            <CallbackPanel productId={productId} channel={channel} />
+          )}
+        </Drawer>
+      ) : null}
+    </li>
+  )
+}
 
+export function ChannelsPage() {
+  const productId = useProductId()
+  const kinds = useQuery(kindsQuery)
+  const list = useQuery(channelsQuery(productId))
   const kindList: Kind[] = kinds.data?.kinds ?? []
-  const kindOf = (name: string) => kindList.find((kind) => kind.kind === name)
   const channels: Channel[] = list.data?.channels ?? []
-  const back = () => setMode({ type: 'list' })
-  // `?edit=<channel>`: a nudge on another screen sent the person here to fix it.
-  const [params, setParams] = useSearchParams()
-  const editId = params.get('edit')
-  const wanted = channels.find((channel) => channel.id === editId)
-  const wantedKind = wanted && kindOf(wanted.kind)
-  useEffect(() => {
-    if (!wanted || !wantedKind) return
-    setMode({ type: 'edit', channel: wanted, kind: wantedKind })
-    setParams({}, { replace: true })
-  }, [wanted, wantedKind, setParams])
   const connectButton = (
-    <Button onClick={() => setMode({ type: 'pick' })}>Connect a channel</Button>
+    <ButtonLink to={`/products/${productId}/channels/new`} variant="primary">
+      Connect a channel
+    </ButtonLink>
   )
 
   return (
-    <section>
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h2 className="font-serif text-2xl">Channels</h2>
-          <p className="mt-1 text-sm text-[#6d6458]">
-            Connect where Catalyst delivers messages using your own provider
-            credentials.
-          </p>
-        </div>
-        {channels.length > 0 && mode.type === 'list' ? connectButton : null}
-      </div>
-      <div className="mt-6 space-y-6">
-        {list.isError ? <ErrorLine message={list.error.message} /> : null}
-        {kinds.isError ? <ErrorLine message={kinds.error.message} /> : null}
-        {mode.type === 'pick' ? (
-          <KindPicker
-            kinds={kindList}
-            onPick={(kind) => setMode({ type: 'connect', kind })}
-            onCancel={back}
-          />
-        ) : mode.type === 'connect' ? (
-          <ChannelForm
-            productId={productId}
-            kind={mode.kind}
-            onDone={back}
-            onCancel={() => setMode({ type: 'pick' })}
-          />
-        ) : mode.type === 'edit' ? (
-          <ChannelForm
-            key={mode.channel.id}
-            productId={productId}
-            kind={mode.kind}
-            channel={mode.channel}
-            onDone={back}
-            onCancel={back}
-          />
-        ) : mode.type === 'test' ? (
-          <TestForm
-            key={mode.channel.id}
-            productId={productId}
-            kind={mode.kind}
-            channel={mode.channel}
-            onClose={back}
-          />
-        ) : mode.type === 'templates' ? (
-          <TemplatesPanel
-            key={mode.channel.id}
-            productId={productId}
-            channel={mode.channel}
-            onClose={back}
-          />
-        ) : mode.type === 'callback' ? (
-          <CallbackPanel
-            key={mode.channel.id}
-            productId={productId}
-            channel={mode.channel}
-            onEdit={() => {
-              const kind = kindOf(mode.channel.kind)
-              if (kind) setMode({ type: 'edit', channel: mode.channel, kind })
-            }}
-            onClose={back}
-          />
-        ) : list.data && channels.length === 0 ? (
-          <EmptyState title="No channels yet" action={connectButton}>
-            A channel is how Catalyst sends a message: a kind and your own
-            credentials for it. Rules send through the channels you connect
-            here.
-          </EmptyState>
-        ) : null}
-        {channels.length > 0 ? (
-          <ul className="grid gap-4 xl:grid-cols-2">
-            {channels.map((channel) => {
-              const kind = kindOf(channel.kind)
-              return (
-                <li
-                  key={channel.id}
-                  className="flex flex-col justify-between rounded-xl border border-[#ddd4c5] bg-white/70 px-5 py-4"
-                >
-                  <div>
-                    <div className="flex items-start justify-between gap-4">
-                      <div className="min-w-0">
-                        <p className="font-medium">
-                          {channel.name}{' '}
-                          <span className="text-sm font-normal text-[#6d6458]">
-                            · {channel.kind_label}
-                          </span>
-                        </p>
-                        <ConfigSummary channel={channel} kind={kind} />
-                      </div>
-                      <span
-                        className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-medium ${channel.status === 'ok' ? 'bg-[#dcebdc] text-[#2f6b3a]' : 'bg-[#f6dcd5] text-[#a8321f]'}`}
-                      >
-                        {channel.status === 'ok' ? 'OK' : 'Error'}
-                      </span>
-                    </div>
-                    {channel.status === 'error' ? (
-                      <div className="mt-3 flex flex-wrap items-center gap-3 rounded-md bg-[#f6dcd5]/60 px-3 py-2">
-                        <p
-                          role="alert"
-                          className="flex-1 text-sm text-[#a8321f]"
-                        >
-                          {channel.status_reason ??
-                            'This channel stopped working.'}
-                        </p>
-                        {kind ? (
-                          <Button
-                            onClick={() =>
-                              setMode({ type: 'edit', channel, kind })
-                            }
-                          >
-                            Reconnect
-                          </Button>
-                        ) : null}
-                      </div>
-                    ) : null}
-                  </div>
-                  <div className="mt-4 flex flex-wrap gap-2 border-t border-[#e8e1d4] pt-3">
-                    {kind ? (
-                      <>
-                        <CopyButton
-                          variant="quiet"
-                          label="Copy for agent"
-                          text={buildChannelPrompt({
-                            origin: window.location.origin,
-                            productId,
-                            channel,
-                            kind,
-                          })}
-                        />
-                        <Button
-                          variant="quiet"
-                          onClick={() =>
-                            setMode({ type: 'edit', channel, kind })
-                          }
-                        >
-                          Edit
-                        </Button>
-                        <Button
-                          variant="quiet"
-                          onClick={() =>
-                            setMode({ type: 'test', channel, kind })
-                          }
-                        >
-                          Send test
-                        </Button>
-                        {kind.templates ? (
-                          <Button
-                            variant="quiet"
-                            onClick={() =>
-                              setMode({ type: 'templates', channel })
-                            }
-                          >
-                            Templates
-                          </Button>
-                        ) : null}
-                        {kind.callback ? (
-                          <Button
-                            variant="quiet"
-                            onClick={() =>
-                              setMode({ type: 'callback', channel })
-                            }
-                          >
-                            Delivery updates
-                          </Button>
-                        ) : null}
-                      </>
-                    ) : (
-                      <MissingKindNote loading={kinds.isPending} />
-                    )}
-                    <Button
-                      variant="quiet"
-                      disabled={remove.isPending}
-                      onClick={() => {
-                        if (
-                          window.confirm(
-                            `Remove "${channel.name}"? Rules that send through it will stop sending.`,
-                          )
-                        ) {
-                          remove.mutate(channel.id)
-                        }
-                      }}
-                    >
-                      Remove
-                    </Button>
-                  </div>
-                </li>
-              )
-            })}
-          </ul>
-        ) : null}
-        <ErrorLine message={errorFor(remove.error, null)} />
-      </div>
+    <section className="space-y-6">
+      <PageHeader
+        title="Channels"
+        actions={channels.length > 0 ? connectButton : null}
+      >
+        Where Catalyst sends your messages, with your own provider's
+        credentials.
+      </PageHeader>
+      {list.isPending ? <SkeletonRows /> : null}
+      {list.isError ? (
+        <ErrorState
+          message={list.error.message}
+          onRetry={() => list.refetch()}
+        />
+      ) : null}
+      {kinds.isError ? (
+        <ErrorState
+          message={kinds.error.message}
+          onRetry={() => kinds.refetch()}
+        />
+      ) : null}
+      {list.data && channels.length === 0 ? (
+        <EmptyState title="No channels yet" action={connectButton}>
+          A channel is how Catalyst sends a message: a kind and your own
+          credentials for it. Rules send through the channels you connect here.
+        </EmptyState>
+      ) : null}
+      {channels.length > 0 ? (
+        <ul className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+          {channels.map((channel) => (
+            <ChannelCard
+              key={channel.id}
+              productId={productId}
+              channel={channel}
+              kind={kindList.find((kind) => kind.kind === channel.kind)}
+              kindsLoading={kinds.isPending}
+            />
+          ))}
+        </ul>
+      ) : null}
     </section>
   )
 }

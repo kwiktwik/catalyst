@@ -1,6 +1,6 @@
-# Rules, deliveries and the Activity screen
+# Rules, deliveries and the Messages screen
 
-A person writes a rule on the Rules screen: when event E arrives and its conditions hold, wait W, then send this message on that channel, unless event U happened since. The events consumer matches each event against the product's rules and writes one **delivery** per match; with no wait the sends consumer sends it within seconds, with a wait the every-minute cron hands it over when it is due. A send that fails for a passing reason is tried again on a ladder, and rows stuck by a crash are repaired by the cron. The Activity screen shows every delivery and why it ended as it did.
+A person writes a rule on the Rules screen: when event E arrives and its conditions hold, wait W, then send this message on that channel, unless event U happened since. The events consumer matches each event against the product's rules and writes one **delivery** per match; with no wait the sends consumer sends it within seconds, with a wait the every-minute cron hands it over when it is due. A send that fails for a passing reason is tried again on a ladder, and rows stuck by a crash are repaired by the cron. The Messages screen shows every delivery and why it ended as it did.
 
 Waits and retries are rows in `deliveries` with a `due_at`: no delayed queue message, no queue retry of a send, no Workflow or Durable Object alarm. Who may not be messaged: docs/UNSUBSCRIBE.md.
 
@@ -18,7 +18,7 @@ Waits and retries are rows in `deliveries` with a `due_at`: no delayed queue mes
 | The cron: `tick(env, now)` (repair, claim due rows); `oldestOverdueSeconds` | `src/worker/pipeline/tick.ts`, called from `src/worker/scheduled.ts` |
 | `/api/products/:id/rules…`                                                  | `src/worker/api/rules.ts`                                            |
 | `/api/products/:id/deliveries…`                                             | `src/worker/api/deliveries.ts`                                       |
-| Screens                                                                     | `src/client/pages/Rules.tsx`, `src/client/pages/Activity.tsx`        |
+| Screens                                                                     | `src/client/pages/Rules.tsx`, `src/client/pages/Messages.tsx`        |
 | Every number on this page: limits, waits, the retry ladder, leases          | `src/worker/limits.ts`                                               |
 
 ## A rule
@@ -123,7 +123,7 @@ All need the session and a product of the session's account (`404` otherwise).
 | `GET /api/products/:id/deliveries`             | Newest first by `created_at`, 50 a page, `next_before` for the next. Filters `status`, `rule_id`, `user_id`. Each item: `id, rule_id, rule_name, event_id, user_id, channel_id, channel_name, channel_kind_label, status, reason, attempts, to_address, rendered, provider_message_id, last_error, due_at, sent_at, delivered_at, read_at, created_at, updated_at`. |
 | `GET /api/products/:id/deliveries/:deliveryId` | `{ delivery }`.                                                                                                                                                                                                                                                                                                                                                     |
 
-`GET /api/products/:id/events` also takes `event_id`, which the Activity screen links to.
+`GET /api/products/:id/events` also takes `event_id`, which the Messages screen links to.
 
 Errors (`{ error: { code, message } }`):
 
@@ -140,11 +140,11 @@ Errors (`{ error: { code, message } }`):
 
 ## Screens
 
-**Rules** (product menu): each rule with its name, event, number of conditions, channel, wait ("at once", "after 2 hours"), "unless" event and On or Off, with Copy for agent (a prompt for a coding agent with the identify and track calls that rule needs; shown once the rule's channel kind has loaded), Edit, Turn off/on and Delete. With no rules it says what a rule is; with no channel it points to the Channels screen. The editor has the name, the event (suggestions from the events seen), the conditions builder (field, comparison, value and its type: text, number, true or false), the wait (a number and minutes, hours or days), the "unless" event (the same suggestions as the trigger), the channel, the message fields of that channel's kind (the same form component as the Channels screen), a preview rendered with the latest event of that name that names each variable with no value, and the list of variables. A refused save shows the server's sentence at its field.
+**Rules** (product menu): each rule with its name, event, number of conditions, channel, wait ("at once", "after 2 hours"), "unless" event and On or Off, with Edit, and behind `⋯` Copy for agent (a prompt for a coding agent with the identify and track calls that rule needs; shown once the rule's channel kind has loaded), Turn off/on and Delete. With no rules it says what a rule is; with no channel it points to the Channels screen. The editor has the name, the event (suggestions from the events seen), the conditions builder (field, comparison, value and its type: text, number, true or false), the wait (a number and minutes, hours or days), the "unless" event (the same suggestions as the trigger), the channel, the message fields of that channel's kind (the same form component as the Channels screen), a preview rendered with the latest event of that name that names each variable with no value, and the list of variables. A refused save shows the server's sentence at its field.
 
 For a channel with provider templates the message is a picker with one input per value and a preview of the whole message. A rule that is on whose template was paused, rejected or changed says "This rule's messages will fail" and why. A list that cannot be read says what is wrong and what to do.
 
-**Activity** (product menu): deliveries newest first with time, rule, user, channel, a status label and one sentence for the reason. A sent one reads Delivered or Read once the provider reports it (docs/CHANNELS.md, "Provider callbacks"). A waiting delivery says "Scheduled for <time>"; a retrying one says "Retrying at <time>, attempt N of 6" with the last error. Filters by status and rule (kept in the URL), **Older** and **Refresh**. A row opens to show the rendered message, the address, the provider's id, the error, the attempts and a link to the event. With no deliveries it says what will appear there.
+**Messages** (product menu): deliveries newest first with time, rule, user, channel, a status label and one sentence for the reason. A sent one reads Delivered or Read once the provider reports it (docs/CHANNELS.md, "Provider callbacks"). A waiting delivery says "Scheduled for <time>"; a retrying one says "Retrying at <time>, attempt N of 6" with the last error. Filters by status and rule (kept in the URL), **Older** and **Refresh**. A row opens a drawer with the rendered message, the address, the provider's id, the error, the attempts and a link to the event. With no deliveries it says what will appear there.
 
 | `reason`                                                                                               | Sentence                                                                               |
 | ------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------- |
@@ -154,7 +154,7 @@ For a channel with provider templates the message is a picker with one input per
 | `no_address`                                                                                           | This user has no `<trait>` (the trait "`<trait>`" is not set).                         |
 | `unsubscribed`                                                                                         | This person unsubscribed from `<medium>`.                                              |
 | `missing_variable`                                                                                     | The message uses `{{ <path> }}`, this user has no value for it, and it has no default. |
-| `invalid_address`, `provider_rejected`, `provider_unavailable`, `retries_exhausted`, `outcome_unknown` | One sentence each, in `reasonSentence` in `Activity.tsx`.                              |
+| `invalid_address`, `provider_rejected`, `provider_unavailable`, `retries_exhausted`, `outcome_unknown` | One sentence each, in `reasonSentence` in `Messages.tsx`.                              |
 | anything else                                                                                          | The channel's own sentence, as it is (a failed send).                                  |
 
 ## When it breaks
