@@ -13,6 +13,8 @@ export type AppEnv = {
     productId: string
     /** Set by the `/v1` write-key check. */
     writeKeyId: string
+    /** Set by the `/mcp` agent-key check. */
+    agentKeyId: string
   }
 }
 
@@ -53,4 +55,10 @@ export function isoTime(ms: number): string
 export function isoTime(ms: number | null): string | null
 export function isoTime(ms: number | null): string | null {
   return ms == null ? null : new Date(ms).toISOString()
+}
+
+/** The address of this app for a link: `PUBLIC_URL`, or where the request came to when that is not an address. */
+export function appOrigin(env: Bindings, requestUrl: string): string {
+  return new URL(URL.canParse(env.PUBLIC_URL) ? env.PUBLIC_URL : requestUrl)
+    .origin
 }

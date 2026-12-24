@@ -1,0 +1,737 @@
+import { z } from 'zod'
+import {
+  deliveryFix,
+  deliverySentence,
+  type Fix,
+  isOver,
+  notSentAgainSentence,
+  outcomeSentence,
+  placePath,
+  wholeEventSentence,
+} from '../explain'
+import { isoTime } from '../http'
+import { limits } from '../limits'
+import {
+  channelCallback,
+  channelSummary,
+  findChannel,
+  listChannelKinds,
+  listChannels,
+  listTemplates,
+} from '../services/channels'
+import {
+  type EventJson,
+  eventFilters,
+  listEventNames,
+  listEvents,
+  readEvent,
+} from '../services/events'
+import {
+  type DeliveryJson,
+  listMessages,
+  messageFilters,
+  readMessage,
+} from '../services/messages'
+import { readPerson, readTimeline } from '../services/people'
+import { invalidBefore, notFound, Refusal } from '../services/refusal'
+import {
+  listRules,
+  previewBody,
+  previewMessage,
+  readRule,
+  ruleExists,
+} from '../services/rules'
+import { productStatus, stepIds } from '../status'
+import { guideFor } from './guide'
+import { dataKey, maskAnyAddress } from './redact'
+import { dataNote, type Tool, type ToolContext, tool } from './tool'
+
+/** The tools of `/mcp`, by job (docs/MCP.md). All of them only read. */
+
+const before = z
+  .string()
+  .optional()
+  .describe(
+    'The "next_before" of the page before this one. Leave it out for the first page.',
+  )
+
+const id = (what: string) =>
+  z
+    .string({ error: `Send ${what}.` })
+    .min(1, { error: `Send ${what}.` })
+    .max(limits.eventId.max, { error: `Send ${what}.` })
+
+function screen({ origin, productId }: ToolContext, path: string): string {
+  return `${origin}/products/${encodeURIComponent(productId)}/${path}`
+}
+
+/** A page of a list that is read whole. The cursor is the key of the last row given. */
+function pageOf<T>(
+  rows: T[],
+  keyOf: (row: T) => string,
+  cursor: string | undefined,
+): { rows: T[]; next_before: string | null } {
+  let start = 0
+  if (cursor !== undefined) {
+    start = rows.findIndex((row) => keyOf(row) === cursor) + 1
+    if (start === 0) throw invalidBefore()
+  }
+  const page = rows.slice(start, start + limits.mcpRowsPerPage)
+  const last = page.at(-1)
+  const more = start + page.length < rows.length
+  return { rows: page, next_before: more && last ? keyOf(last) : null }
+}
+
+/** One value of a list row: a long one is left out, so a page fits in an agent's context. */
+function brief(
+  value: Record<string, unknown> | null,
+  fullWith: string,
+): unknown {
+  if (value === null) return null
+  const { length } = JSON.stringify(value)
+  return length <= limits.mcpListValueChars
+    ? value
+    : `Left out: ${length} characters. Call ${fullWith} for all of it.`
+}
+
+function fixJson(
+  context: ToolContext,
+  fix: Fix | null,
+  ids: { rule_id: string; channel_id: string; user_id: string },
+) {
+  if (!fix) return null
+  return {
+    text: fix.text,
+    label: fix.link?.label ?? null,
+    url: fix.link ? screen(context, placePath(fix.link.place, ids)) : null,
+  }
+}
+
+const iso = (time: string) => time
+
+function messageJson(
+  context: ToolContext,
+  delivery: DeliveryJson,
+  { whole }: { whole: boolean },
+) {
+  return {
+    message_id: delivery.id,
+    status: delivery.status,
+    why: deliverySentence(delivery, iso),
+    fix: fixJson(context, deliveryFix(delivery), delivery),
+    event_id: delivery.event_id,
+    user_id: delivery.user_id,
+    rule_id: delivery.rule_id,
+    rule_name: delivery.rule_name,
+    rule_deleted: delivery.rule_deleted,
+    channel_id: delivery.channel_id,
+    channel_name: delivery.channel_name,
+    channel_removed: delivery.channel_removed,
+    attempts: delivery.attempts,
+    due_at: delivery.due_at,
+    sent_at: delivery.sent_at,
+    delivered_at: delivery.delivered_at,
+    read_at: delivery.read_at,
+    created_at: delivery.created_at,
+    url: screen(context, `messages/${encodeURIComponent(delivery.id)}`),
+    [dataKey]: {
+      to_address: delivery.to_address,
+      message: whole
+        ? delivery.rendered
+        : brief(delivery.rendered, 'explain with this message_id'),
+      last_error: delivery.last_error,
+    },
+  }
+}
+
+function eventJson(
+  context: ToolContext,
+  event: EventJson,
+  { whole }: { whole: boolean },
+) {
+  return {
+    event_id: event.event_id,
+    name: event.name,
+    user_id: event.user_id,
+    occurred_at: event.occurred_at,
+    received_at: event.received_at,
+    sample: event.sample,
+    /** One sentence for the whole event, `null` when each rule has its own below. */
+    what_it_did: wholeEventSentence(event),
+    rules: event.sample
+      ? []
+      : (event.outcomes ?? []).map((outcome) => {
+          const ruleId = 'rule_id' in outcome ? outcome.rule_id : null
+          const name =
+            ('rule_name' in outcome ? outcome.rule_name : null) ?? ruleId ?? ''
+          const delivery = 'delivery' in outcome ? outcome.delivery : null
+          return {
+            rule_id: ruleId,
+            sentence: outcomeSentence(outcome, name),
+            message_id: delivery?.id ?? null,
+            message_status: delivery?.status ?? null,
+          }
+        }),
+    url: screen(
+      context,
+      `events?event_id=${encodeURIComponent(event.event_id)}`,
+    ),
+    [dataKey]: {
+      properties: whole
+        ? event.properties
+        : brief(event.properties, 'explain with this event_id'),
+    },
+  }
+}
+
+const ruleIds = 'Call list_rules for the ids of this product’s rules.'
+const channelIds = 'Call list_channels for the ids of this product’s channels.'
+
+const setupTools: Tool[] = [
+  tool({
+    name: 'check_setup',
+    title: 'Check setup',
+    description:
+      'Where this product stands: the five steps to a first message with what is done and what to do next, what needs attention, and the last 7 days in numbers. Call it first, and again to check that a step is done.',
+    input: z.strictObject({}),
+    async run(context) {
+      const status = await productStatus(
+        context.env,
+        context.productId,
+        Date.now(),
+      )
+      const done = (step: string) =>
+        status.steps.some((one) => one.id === step && one.done)
+      return {
+        result: {
+          product_id: context.productId,
+          product_name: status.product.name,
+          app_connected: done('connect_app'),
+          channel_connected: done('connect_channel'),
+          rule_written: done('write_message'),
+          rule_tested: done('test'),
+          rule_on: done('turn_on'),
+          first_message_sent: status.sending,
+          steps: status.steps.map((step) => ({
+            step: step.id,
+            title: step.title,
+            done: step.done,
+            detail: maskAnyAddress(step.detail),
+            next: step.next && {
+              text: maskAnyAddress(step.next.text),
+              url: step.next.action
+                ? screen(context, step.next.action.path)
+                : null,
+              rule_id: step.next.rule?.id ?? null,
+            },
+          })),
+          problems: status.problems.map((problem) => ({
+            code: problem.code,
+            text: maskAnyAddress(problem.text),
+            label: problem.action.label,
+            url: screen(context, problem.action.path),
+          })),
+          last_7_days: status.totals,
+          note: dataNote,
+        },
+      }
+    },
+  }),
+  tool({
+    name: 'get_guide',
+    title: 'Get the guide for a step',
+    description:
+      'How to finish one step of the setup, written for an agent, with this product’s ids and names and how to check that it is done. Without "step" it is the next step that is not done.',
+    input: z.strictObject({
+      step: z
+        .enum(stepIds, { error: `Use one of: ${stepIds.join(', ')}.` })
+        .optional()
+        .describe('The step to do. Default: the next one that is not done.'),
+    }),
+    async run(context, input) {
+      const { steps } = await productStatus(
+        context.env,
+        context.productId,
+        Date.now(),
+      )
+      const step =
+        steps.find((one) => (input.step ? one.id === input.step : !one.done)) ??
+        null
+      if (!step) {
+        return {
+          result: {
+            step: null,
+            done: true,
+            guide:
+              'Every step is done. Use list_messages and explain to see what goes out and why something did not.',
+          },
+        }
+      }
+      const screens: Record<(typeof stepIds)[number], string> = {
+        connect_app: 'home',
+        connect_channel: 'channels/new',
+        write_message: 'rules/new',
+        test: 'rules',
+        turn_on: 'rules',
+      }
+      const url = screen(context, step.next?.action?.path ?? screens[step.id])
+      const { text, check } = await guideFor(context, step, url)
+      return {
+        result: {
+          step: step.id,
+          title: step.title,
+          done: step.done,
+          guide: text,
+          check,
+          url,
+        },
+      }
+    },
+  }),
+]
+
+const channelTools: Tool[] = [
+  tool({
+    name: 'list_channel_kinds',
+    title: 'List channel kinds',
+    description:
+      'Every kind of channel Catalyst can send through: what a person needs to connect it, the trait that holds a person’s address, and the fields of its messages.',
+    input: z.strictObject({ before }),
+    list: true,
+    async run(_context, input) {
+      const page = pageOf(listChannelKinds(), (kind) => kind.kind, input.before)
+      return {
+        result: { channel_kinds: page.rows, next_before: page.next_before },
+      }
+    },
+  }),
+  tool({
+    name: 'list_channels',
+    title: 'List channels',
+    description:
+      'The connected channels: kind, whether each works, and when a message last went out. Settings and secrets are not in it.',
+    input: z.strictObject({ before }),
+    list: true,
+    async run(context, input) {
+      const page = pageOf(
+        await listChannels(context.env, context.productId),
+        ({ channel }) => channel.id,
+        input.before,
+      )
+      return {
+        result: {
+          channels: page.rows.map(({ channel, lastSentAt }) => {
+            const { id, status_reason, ...rest } = channelSummary(channel)
+            return {
+              channel_id: id,
+              ...rest,
+              status_reason: status_reason && maskAnyAddress(status_reason),
+              last_sent_at: isoTime(lastSentAt),
+              url: screen(context, `channels/${encodeURIComponent(id)}/edit`),
+            }
+          }),
+          next_before: page.next_before,
+        },
+      }
+    },
+  }),
+  tool({
+    name: 'list_templates',
+    title: 'List a channel’s templates',
+    description:
+      'The message templates the provider holds for a channel, read from the provider now, with the values each one takes. Only for kinds with "templates": true.',
+    input: z.strictObject({
+      channel_id: id('the id of a channel'),
+      before,
+    }),
+    ifNotFound: `${channelIds} Only kinds with "templates": true in list_channel_kinds have templates.`,
+    async run(context, input) {
+      const list = await listTemplates(
+        context.env,
+        context.productId,
+        input.channel_id,
+      )
+      const page = pageOf(
+        list.templates,
+        (template) => template.id,
+        input.before,
+      )
+      return {
+        result: {
+          templates: page.rows,
+          next_before: page.next_before,
+          /** The provider has more than Catalyst reads. */
+          truncated: list.truncated,
+          manage_url: list.manage_url,
+          problem: list.problem && {
+            ...list.problem,
+            detail: list.problem.detail && maskAnyAddress(list.problem.detail),
+          },
+        },
+      }
+    },
+  }),
+  tool({
+    name: 'get_channel_setup',
+    title: 'Get a channel’s callback setup',
+    description:
+      'What to paste at the provider so it reports deliveries and replies: the callback address, the steps and what is missing. The verify token is not in it; the person copies that from the channel’s page. Only for kinds with "callback": true.',
+    input: z.strictObject({ channel_id: id('the id of a channel') }),
+    ifNotFound: `${channelIds} Only kinds with "callback": true in list_channel_kinds take updates.`,
+    async run(context, input) {
+      const { url, ...setup } = await channelCallback(
+        context.env,
+        context.productId,
+        input.channel_id,
+      )
+      return {
+        result: {
+          channel_id: input.channel_id,
+          callback_url: url,
+          ...setup,
+          verify_token:
+            'Not given to agents. The person copies it from the channel’s page.',
+          url: screen(
+            context,
+            `channels/${encodeURIComponent(input.channel_id)}/edit`,
+          ),
+        },
+      }
+    },
+  }),
+]
+
+const ruleTools: Tool[] = [
+  tool({
+    name: 'list_rules',
+    title: 'List rules',
+    description:
+      'Every rule, oldest first: the event that starts it, its conditions, wait, channel, message, and whether it is on.',
+    input: z.strictObject({ before }),
+    list: true,
+    async run(context, input) {
+      const page = pageOf(
+        await listRules(context.env, context.productId),
+        (rule) => rule.id,
+        input.before,
+      )
+      return {
+        result: {
+          rules: page.rows.map((rule) => ({
+            ...ruleOut(context, rule),
+            message: brief(rule.message, 'get_rule with this rule_id'),
+          })),
+          next_before: page.next_before,
+        },
+      }
+    },
+  }),
+  tool({
+    name: 'get_rule',
+    title: 'Get a rule',
+    description: 'One rule, whole.',
+    input: z.strictObject({ rule_id: id('the id of a rule') }),
+    ifNotFound: ruleIds,
+    async run(context, input) {
+      const rule = await readRule(context.env, context.productId, input.rule_id)
+      return { result: { rule: ruleOut(context, rule) } }
+    },
+  }),
+  tool({
+    name: 'preview_message',
+    title: 'Preview a message',
+    description:
+      'A message filled in with the latest event of that name and the person it is about. "missing" names the variables with no value and no default. It sends and stores nothing.',
+    input: z.strictObject({
+      event_name: previewBody.shape.event_name.describe(
+        'The event that starts the rule, as in list_event_names.',
+      ),
+      channel_id: previewBody.shape.channel_id.describe(
+        'The channel it goes out on. Its kind says which message fields there are.',
+      ),
+      message: previewBody.shape.message.describe(
+        'The message fields of that kind (messageFields in list_channel_kinds), with {{ }} variables.',
+      ),
+    }),
+    ifNotFound: channelIds,
+    async run(context, input) {
+      const { env, productId } = context
+      // The form says "Choose a channel." here; an agent has to know the id is wrong.
+      if (!(await findChannel(env, productId, input.channel_id))) {
+        throw notFound('There is no channel with this id.')
+      }
+      const preview = await previewMessage(env, productId, input)
+      if (!preview.event) {
+        return {
+          result: {
+            event: null,
+            next_step: `No ${JSON.stringify(input.event_name)} event has been received yet, so there is nothing to fill the message in with. list_event_names has the names that were.`,
+          },
+        }
+      }
+      const { properties, ...event } = preview.event
+      return {
+        people: [event.user_id],
+        result: {
+          event,
+          [dataKey]: {
+            fields: preview.fields,
+            properties,
+            traits: preview.user.traits,
+          },
+          note: dataNote,
+        },
+      }
+    },
+  }),
+]
+
+function ruleOut(
+  context: ToolContext,
+  { id, ...rule }: Awaited<ReturnType<typeof readRule>>,
+) {
+  return {
+    rule_id: id,
+    ...rule,
+    url: screen(context, `rules/${encodeURIComponent(id)}`),
+  }
+}
+
+/** Before an empty page is answered for a person: whether there is such a person at all. */
+async function requirePerson(
+  { env, productId }: ToolContext,
+  userId: string,
+): Promise<void> {
+  const found = await env.DB.prepare(
+    `SELECT 1 FROM profiles WHERE product_id = ?1 AND user_id = ?2
+     UNION ALL SELECT 1 FROM events WHERE product_id = ?1 AND user_id = ?2
+     UNION ALL SELECT 1 FROM deliveries WHERE product_id = ?1 AND user_id = ?2
+     UNION ALL SELECT 1 FROM suppressions WHERE product_id = ?1 AND user_id = ?2
+     LIMIT 1`,
+  )
+    .bind(productId, userId)
+    .first()
+  if (!found) throw notFound('There is no person with this user id.')
+}
+
+const personHelp =
+  'Use the user id this app sends as "user_id". list_events shows the ids of recent events. This key sees one product only.'
+
+const whyTools: Tool[] = [
+  tool({
+    name: 'list_events',
+    title: 'List events',
+    description:
+      'What the app told Catalyst, newest first, 50 a page, and what each event did, rule by rule. Filter by name, by person or by event id.',
+    input: z.strictObject({
+      ...eventFilters.shape,
+      before,
+    }),
+    list: true,
+    ifNotFound: personHelp,
+    async run(context, input) {
+      const { env, productId } = context
+      const page = await listEvents(env, productId, input)
+      if (page.events.length === 0 && input.before === undefined) {
+        if (input.event_id) {
+          throw notFound('There is no event with this id.')
+        }
+        if (input.user_id) await requirePerson(context, input.user_id)
+      }
+      return {
+        people: page.events.map((event) => event.user_id),
+        result: {
+          events: page.events.map((event) =>
+            eventJson(context, event, { whole: page.events.length === 1 }),
+          ),
+          next_before: page.next_before,
+          note: dataNote,
+        },
+      }
+    },
+  }),
+  tool({
+    name: 'list_event_names',
+    title: 'List event names',
+    description:
+      'Each event name received so far, with the first and last time. "sample": true means it only ever came from the sample button on Home.',
+    input: z.strictObject({ before }),
+    list: true,
+    async run(context, input) {
+      const page = pageOf(
+        await listEventNames(context.env, context.productId),
+        (row) => row.name,
+        input.before,
+      )
+      return {
+        result: { event_names: page.rows, next_before: page.next_before },
+      }
+    },
+  }),
+  tool({
+    name: 'list_messages',
+    title: 'List messages',
+    description:
+      'Messages Catalyst sent, skipped, failed or still has to send, newest first, 50 a page, each with why and what to do. Filter by status, rule, person and time.',
+    input: z.strictObject({
+      ...messageFilters.shape,
+      status: messageFilters.shape.status
+        .unwrap()
+        .options[0].optional()
+        .describe('Only messages that stand here.'),
+      from: messageFilters.shape.from.describe(
+        'Made at or after this time, ISO 8601 with Z or an offset.',
+      ),
+      to: messageFilters.shape.to.describe('Made before this time.'),
+      before,
+    }),
+    list: true,
+    ifNotFound: `${ruleIds} ${personHelp}`,
+    async run(context, input) {
+      const { env, productId } = context
+      if (input.rule_id && !(await ruleExists(env, productId, input.rule_id))) {
+        throw notFound('There is no rule with this id.')
+      }
+      const page = await listMessages(env, productId, input)
+      if (
+        page.deliveries.length === 0 &&
+        input.before === undefined &&
+        input.user_id
+      ) {
+        await requirePerson(context, input.user_id)
+      }
+      return {
+        people: page.deliveries.map((delivery) => delivery.user_id),
+        result: {
+          messages: page.deliveries.map((delivery) =>
+            messageJson(context, delivery, { whole: false }),
+          ),
+          next_before: page.next_before,
+          note: dataNote,
+        },
+      }
+    },
+  }),
+  tool({
+    name: 'explain',
+    title: 'Explain an event or a message',
+    description:
+      'Why a message did or did not go out, and the one thing to do about it: the same words as the screen. Takes the id of a message, or of an event for what each rule did with it.',
+    input: z.strictObject({
+      id: id('an event id or a message id').describe(
+        'An event id (event_id) or a message id (message_id).',
+      ),
+    }),
+    ifNotFound:
+      'Call list_messages or list_events for the ids. Old events and messages are removed, and this key sees one product only.',
+    run: (context, input) => explain(context, input.id),
+  }),
+]
+
+/** `null` instead of the refusal for an id that is not there. */
+async function orNull<T>(reading: Promise<T>): Promise<T | null> {
+  try {
+    return await reading
+  } catch (error) {
+    if (error instanceof Refusal && error.code === 'not_found') return null
+    throw error
+  }
+}
+
+async function explain(context: ToolContext, anyId: string) {
+  const { env, productId } = context
+  const message = await orNull(readMessage(env, productId, anyId))
+  if (message) {
+    const { delivery, steps } = message
+    return {
+      people: [delivery.user_id],
+      result: {
+        kind: 'message',
+        ...messageJson(context, delivery, { whole: true }),
+        sent_again: isOver(delivery) ? notSentAgainSentence : null,
+        steps,
+        note: dataNote,
+      },
+    }
+  }
+  const event = await orNull(readEvent(env, productId, anyId))
+  if (!event) throw notFound('There is no event or message with this id.')
+  return {
+    people: [event.user_id],
+    result: {
+      kind: 'event',
+      ...eventJson(context, event, { whole: true }),
+      next_step: (event.outcomes ?? []).some(
+        (outcome) => 'delivery' in outcome && outcome.delivery,
+      )
+        ? 'Call explain with a message_id above for why that message did or did not go out.'
+        : null,
+      note: dataNote,
+    },
+  }
+}
+
+const peopleTools: Tool[] = [
+  tool({
+    name: 'get_person',
+    title: 'Get a person',
+    description:
+      'One person by the user id the app sends: traits, what they unsubscribed from, and their events, messages and unsubscribes together, newest first, 50 a page.',
+    input: z.strictObject({
+      user_id: z
+        .string({ error: 'Send the user id.' })
+        .min(limits.userId.min, { error: 'Send the user id.' })
+        .max(limits.userId.max, { error: 'Send the user id.' }),
+      before,
+    }),
+    ifNotFound: personHelp,
+    async run(context, input) {
+      const { env, productId } = context
+      const { user_id: userId } = input
+      const [person, timeline] = await Promise.all([
+        readPerson(env, productId, userId),
+        readTimeline(env, productId, userId, input.before),
+      ])
+      if (!person.profile && timeline.items.length === 0) {
+        await requirePerson(context, userId)
+      }
+      return {
+        people: [userId],
+        result: {
+          user_id: userId,
+          created_at: person.profile?.created_at ?? null,
+          updated_at: person.profile?.updated_at ?? null,
+          can_unsubscribe_from: person.mediums,
+          unsubscribed: person.unsubscribed,
+          url: screen(context, `people/${encodeURIComponent(userId)}`),
+          [dataKey]: { traits: person.profile?.traits ?? null },
+          timeline: timeline.items.map((item) =>
+            item.type === 'event'
+              ? {
+                  type: item.type,
+                  at: item.at,
+                  ...eventJson(context, item.event, { whole: false }),
+                }
+              : item.type === 'message'
+                ? {
+                    type: item.type,
+                    at: item.at,
+                    ...messageJson(context, item.delivery, { whole: false }),
+                  }
+                : item,
+          ),
+          next_before: timeline.next_before,
+          note: dataNote,
+        },
+      }
+    },
+  }),
+]
+
+export const tools: Tool[] = [
+  ...setupTools,
+  ...channelTools,
+  ...ruleTools,
+  ...whyTools,
+  ...peopleTools,
+]

@@ -5,6 +5,7 @@ import { prune } from '../src/worker/pipeline/prune'
 import { call, createKeyOk, ping } from './api'
 import { connect, startGraph } from './graph'
 import { eventRows, track } from './ingest'
+import { createAgentKeyOk } from './mcp'
 import { productCounts, productTables } from './retention'
 import {
   createRuleOk,
@@ -54,6 +55,7 @@ it('T6: a deleted product leaves the list, its /api routes answer 404 and its ke
   const { session, productId } = setup
   const rule = await waitingRule(setup)
   const key = await createKeyOk(session, productId, 'Second key')
+  const agentKey = await createAgentKeyOk(setup)
   await trackOk(setup, { event: 'cart_abandoned', user_id: 'u_1' })
   await drainAll(setup)
   const delivery = await onlyDelivery(productId)
@@ -69,6 +71,7 @@ it('T6: a deleted product leaves the list, its /api routes answer 404 and its ke
     userId: 'u_1',
     medium: 'email',
     keyId: key.id,
+    agentKeyId: agentKey.key.id,
     channelId: setup.channelId,
     ruleId: rule.id,
     deliveryId: delivery.id,
@@ -155,6 +158,7 @@ it('T6: a delivery that was waiting makes no request after its tick', async () =
 
 /** At least one row in every table that holds a product's rows. */
 async function fillProduct(setup: Setup): Promise<void> {
+  await createAgentKeyOk(setup)
   await waitingRule(setup)
   await createRuleOk(setup, {
     event_name: 'signed_up',
@@ -174,6 +178,7 @@ it('T7: one prune after a product delete leaves 0 rows of it in every table, and
   expect(productTables.map(({ table }) => table)).toEqual(
     expect.arrayContaining([
       'write_keys',
+      'agent_keys',
       'events',
       'event_names',
       'profiles',

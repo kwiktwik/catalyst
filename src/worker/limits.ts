@@ -10,6 +10,15 @@ export const limits = {
   userId: { min: 1, max: 200 },
   eventId: { min: 1, max: 200 },
   activeWriteKeysPerProduct: 5,
+  agentKeyName: { min: 1, max: 100 },
+  activeAgentKeysPerProduct: 10,
+  /** How often `agent_keys.last_used_at` is written. */
+  agentKeySeenEveryMs: 60_000,
+  /** One request to `/mcp`, and the rows one tool returns at most. */
+  mcpBodyBytes: 256 * 1024,
+  mcpRowsPerPage: 50,
+  /** One value of a list row (properties, a message) an agent gets without asking for it. */
+  mcpListValueChars: 2000,
   channelsPerProduct: 20,
   channelName: { min: 1, max: 100 },
   /** One text value of a channel's config or message. */

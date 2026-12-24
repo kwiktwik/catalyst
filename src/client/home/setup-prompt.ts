@@ -1,11 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { limits } from '../../worker/limits'
 import {
   buildSetupPrompt,
   buildTrackCurl,
   nextAgentKeyName,
-} from '../agent-prompt'
+} from '../../worker/agent-prompt'
+import { limits } from '../../worker/limits'
 import { api, unwrap } from '../api'
 import { productKey } from '../pages/Product'
 import { channelsQuery, kindsQuery, rulesQuery } from '../rules/model'

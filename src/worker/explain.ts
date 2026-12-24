@@ -17,6 +17,23 @@ export type Fix = {
   link: { place: Place; label: string } | null
 }
 
+/** The address of a place, below `/products/<id>/`. */
+export function placePath(
+  place: Place,
+  ids: { rule_id: string; channel_id: string; user_id: string },
+): string {
+  switch (place) {
+    case 'rule':
+      return `rules/${encodeURIComponent(ids.rule_id)}`
+    case 'new_rule':
+      return 'rules/new'
+    case 'channel':
+      return `channels/${encodeURIComponent(ids.channel_id)}/edit`
+    case 'person':
+      return `people/${encodeURIComponent(ids.user_id)}`
+  }
+}
+
 type Explained = {
   /** `detail` is the delivery's `last_error`. */
   sentence: (detail: string | null) => string
@@ -257,6 +274,14 @@ export function deliveryFix(delivery: ExplainedDelivery): Fix | null {
   return fix
 }
 
+/** A skipped or failed message is over: said next to its fix. */
+export const notSentAgainSentence =
+  'This message is not sent again. A change counts from the next event on.'
+
+export function isOver(delivery: Pick<ExplainedDelivery, 'status'>): boolean {
+  return delivery.status === 'skipped' || delivery.status === 'failed'
+}
+
 /** One step in the life of a message. */
 export type Step = { at: string; text: string }
 
@@ -393,3 +418,14 @@ export function noListenerSentence(eventName: string): string {
 
 export const notRecordedSentence =
   'Not recorded. This event arrived before Catalyst kept results, or it is being read right now.'
+
+/** What an event did when that is one sentence for the whole event, or `null` when each rule has its own. */
+export function wholeEventSentence(event: {
+  name: string
+  sample: boolean
+  outcomes: readonly unknown[] | null
+}): string | null {
+  if (event.sample) return sampleSentence
+  if (event.outcomes === null) return notRecordedSentence
+  return event.outcomes.length === 0 ? noListenerSentence(event.name) : null
+}

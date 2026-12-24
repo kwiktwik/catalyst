@@ -2,6 +2,7 @@ import type { Context } from 'hono'
 import { Hono } from 'hono'
 import { createMiddleware } from 'hono/factory'
 import { HTTPException } from 'hono/http-exception'
+import { agentKeyRoutes } from './api/agent-keys'
 import { channelKindRoutes, channelRoutes } from './api/channels'
 import { deliveryRoutes } from './api/deliveries'
 import { eventRoutes } from './api/events'
@@ -13,8 +14,10 @@ import { authRoutes } from './auth/routes'
 import { requireSession } from './auth/session'
 import { callbackRoutes } from './callbacks'
 import { readMeta } from './db/meta'
-import { type AppEnv, apiError } from './http'
+import { type AppEnv, apiError, appOrigin } from './http'
 import { ingestRoutes } from './ingest'
+import { llmsText } from './mcp/llms'
+import { mcpRoutes } from './mcp/routes'
 import { pruneMeta } from './pipeline/prune'
 import { oldestOverdueSeconds } from './pipeline/tick'
 import { Refusal } from './services/refusal'
@@ -131,6 +134,7 @@ const api = new Hono<AppEnv>()
   .route('/products/:id', ruleRoutes)
   .route('/products/:id', deliveryRoutes)
   .route('/products/:id', statusRoutes)
+  .route('/products/:id', agentKeyRoutes)
   .route('/channel-kinds', channelKindRoutes)
 
 api.all('*', notFound)
@@ -140,6 +144,10 @@ app.route('/api', api)
 app.route('/v1/callbacks', callbackRoutes)
 app.route('/v1', ingestRoutes)
 app.all('/v1/*', notFound)
+app.route('/mcp', mcpRoutes)
+// Clients look here after a `401`: they must not get the web page.
+app.all('/.well-known/*', notFound)
+app.get('/llms.txt', (c) => c.text(llmsText(appOrigin(c.env, c.req.url))))
 app.route('/u', unsubscribeRoutes)
 app.all('/u', notFound)
 app.all('/u/*', notFound)

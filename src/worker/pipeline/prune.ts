@@ -24,7 +24,17 @@ const productTables = [
   'rules',
   'channels',
   'write_keys',
+  'agent_keys',
 ] as const
+
+/**
+ * The tables of that list with no foreign key to `products`. A row can outlive
+ * its product there: written just as the product went, or while a Worker ran
+ * that did not know the table.
+ */
+const looseTables = [
+  'agent_keys',
+] as const satisfies readonly (typeof productTables)[number][]
 
 const prunedTables = [...productTables, 'products', 'sessions'] as const
 
@@ -64,6 +74,12 @@ function ofDeletedProducts(table: (typeof productTables)[number]): string {
   return `${rows} AND NOT EXISTS (
     SELECT 1 FROM rules r WHERE r.product_id = t.product_id AND r.channel_id = t.id
   )`
+}
+
+/** Rows whose product is already gone. */
+function ofMissingProducts(table: (typeof looseTables)[number]): string {
+  return `SELECT t.rowid FROM ${table} t
+    WHERE NOT EXISTS (SELECT 1 FROM products p WHERE p.id = t.product_id)`
 }
 
 /** A deleted product itself, once no table holds a row of it. */
@@ -124,6 +140,9 @@ export async function prune(
     await remove(table, ofDeletedProducts(table))
   }
   await remove('products', emptyDeletedProducts)
+  for (const table of looseTables) {
+    await remove(table, ofMissingProducts(table))
+  }
 
   await remove('deliveries', oldDeliveries, now - deliveryDays * dayMs)
   await remove('events', oldEvents, now - eventDays * dayMs)

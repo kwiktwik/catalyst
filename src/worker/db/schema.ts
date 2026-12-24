@@ -93,6 +93,34 @@ export const writeKeys = sqliteTable(
   ],
 )
 
+/**
+ * Keys a person gives to a coding agent, for `/mcp`. `product_id` has no
+ * foreign key, as in every table added since the redesign: a Worker that does
+ * not know the table yet must still be able to remove a product. The nightly
+ * prune removes the rows whose product is gone.
+ */
+export const agentKeys = sqliteTable(
+  'agent_keys',
+  {
+    id: text('id').primaryKey(),
+    productId: text('product_id').notNull(),
+    name: text('name').notNull(),
+    /** SHA-256 (hex) of the key. The key itself is never stored. */
+    keyHash: text('key_hash').notNull(),
+    last4: text('last4').notNull(),
+    /** `read` looks only. `build` may also set things up. */
+    access: text('access', { enum: ['read', 'build'] }).notNull(),
+    createdAt: integer('created_at', { mode: 'number' }).notNull(),
+    /** Written at most once a minute. */
+    lastUsedAt: integer('last_used_at', { mode: 'number' }),
+    revokedAt: integer('revoked_at', { mode: 'number' }),
+  },
+  (table) => [
+    uniqueIndex('agent_keys_key_hash_unique').on(table.keyHash),
+    index('agent_keys_product_id').on(table.productId),
+  ],
+)
+
 export const events = sqliteTable(
   'events',
   {

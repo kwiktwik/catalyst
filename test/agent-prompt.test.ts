@@ -4,7 +4,7 @@ import {
   buildRulePrompt,
   buildSetupPrompt,
   extractRuleRequirements,
-} from '../src/client/agent-prompt'
+} from '../src/worker/agent-prompt'
 
 describe('agent-prompt', () => {
   it('embeds the write key, connected channel traits, and active rule expectations', () => {

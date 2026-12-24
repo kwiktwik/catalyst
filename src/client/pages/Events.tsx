@@ -7,18 +7,13 @@ import {
 import { useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import {
-  noListenerSentence,
-  notRecordedSentence,
-  outcomeSentence,
-  sampleSentence,
-} from '../../worker/explain'
-import { limits } from '../../worker/limits'
-import type { Outcome } from '../../worker/pipeline/outcomes'
-import {
   buildSetupPrompt,
   buildTrackCurl,
   nextAgentKeyName,
-} from '../agent-prompt'
+} from '../../worker/agent-prompt'
+import { outcomeSentence, wholeEventSentence } from '../../worker/explain'
+import { limits } from '../../worker/limits'
+import type { Outcome } from '../../worker/pipeline/outcomes'
 import { api, live, unwrap } from '../api'
 import { type Status, statusLabels } from '../message-drawer'
 import { messagePath, personPath } from '../paths'
@@ -82,14 +77,13 @@ function WhatItDid({
   event: EventItem
 }) {
   const { outcomes } = event
-  if (event.sample) return <p>{sampleSentence}</p>
-  if (outcomes === null) {
-    return <p className="text-muted">{notRecordedSentence}</p>
-  }
+  const whole = wholeEventSentence(event)
+  if (event.sample) return <p>{whole}</p>
+  if (outcomes === null) return <p className="text-muted">{whole}</p>
   if (outcomes.length === 0) {
     return (
       <p>
-        {noListenerSentence(event.name)}{' '}
+        {whole}{' '}
         <Link
           to={`${rulePath(productId, 'new')}?event=${encodeURIComponent(event.name)}`}
           className={linkLook}

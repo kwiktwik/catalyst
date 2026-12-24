@@ -97,6 +97,10 @@ it('declares the Worker, D1, queues, crons, rate limiters, secret and vars', () 
     '/v1/*',
     '/u/*',
     '/health',
+    '/mcp',
+    '/mcp/*',
+    '/.well-known/*',
+    '/llms.txt',
   ])
 
   expect(config.d1_databases).toEqual([
@@ -140,6 +144,11 @@ it('declares the Worker, D1, queues, crons, rate limiters, secret and vars', () 
       name: 'INGEST_LIMITER',
       namespace_id: '1002',
       simple: { limit: 1000, period: 60 },
+    },
+    {
+      name: 'AGENT_LIMITER',
+      namespace_id: '1003',
+      simple: { limit: 120, period: 60 },
     },
   ])
   expect(config.secrets.required).toEqual(['ENCRYPTION_KEY'])

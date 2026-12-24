@@ -4,8 +4,8 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
+import { buildRulePrompt } from '../../worker/agent-prompt'
 import { templateOf, templateProblem } from '../../worker/channels/templates'
-import { buildRulePrompt } from '../agent-prompt'
 import { api, unwrap } from '../api'
 import {
   missingKindItem,
