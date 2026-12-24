@@ -477,6 +477,9 @@ it('G4: with flows off there are no tools for them, and a waiting request turns 
   const llms = await (await call('GET', '/llms.txt', { env: off })).text()
   expect(llms).toContain('create_rule')
   expect(llms).not.toContain('create_flow')
+  expect(llms).not.toContain('"flows"')
+  const guideTool = tools.find(({ name }) => name === 'get_guide')
+  expect(JSON.stringify(guideTool)).not.toContain('flow')
   const guide = await without.tool('get_guide', { step: 'flows' })
   expect(guide.json).toMatchObject({ error: { code: 'invalid_step' } })
 

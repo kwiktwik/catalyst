@@ -35,7 +35,7 @@ import {
   sourceExists,
 } from '../services/messages'
 import { readPerson, readTimeline } from '../services/people'
-import { invalid, notFound, Refusal } from '../services/refusal'
+import { notFound, Refusal } from '../services/refusal'
 import { requireRule } from '../services/rule-writes'
 import {
   listRules,
@@ -163,7 +163,8 @@ function eventJson(
 /** The steps of the setup, and one more subject that is not a step. */
 const guideIds = [...stepIds, 'flows'] as const
 
-const setupTools: Tool[] = [
+/** `flows`: whether they are on. */
+const setupTools = (flows: boolean): Tool[] => [
   tool({
     name: 'check_setup',
     title: 'Check setup',
@@ -225,19 +226,17 @@ const setupTools: Tool[] = [
   tool({
     name: 'get_guide',
     title: 'Get the guide for a step',
-    description:
-      'How to finish one step of the setup, written for an agent, with this product’s ids and names and how to check that it is done. Without "step" it is the next step that is not done. "flows" is the format of a flow, with a full example.',
+    description: `How to finish one step of the setup, written for an agent, with this product’s ids and names and how to check that it is done. Without "step" it is the next step that is not done.${flows ? ' "flows" is the format of a flow, with a full example.' : ''}`,
     input: z.strictObject({
       step: z
-        .enum(guideIds, { error: `Use one of: ${guideIds.join(', ')}.` })
+        .enum(flows ? guideIds : stepIds, {
+          error: `Use one of: ${(flows ? guideIds : stepIds).join(', ')}.`,
+        })
         .optional()
         .describe('The step to do. Default: the next one that is not done.'),
     }),
     async run(context, input) {
       if (input.step === 'flows') {
-        if (!previewOn(context.env, 'flows')) {
-          throw invalid('step', `Use one of: ${stepIds.join(', ')}.`)
-        }
         return {
           result: {
             step: 'flows',
@@ -655,7 +654,7 @@ const peopleTools: Tool[] = [
     name: 'get_person',
     title: 'Get a person',
     description:
-      'One person by the user id the app sends: traits, what they unsubscribed from, the flows they are in now, and their events, messages, steps in flows and unsubscribes together, newest first, 50 a page.',
+      'One person by the user id the app sends: traits, what they unsubscribed from, and their events, messages, steps in flows and unsubscribes together, newest first, 50 a page.',
     input: z.strictObject({
       user_id: userId,
       before,
@@ -723,8 +722,8 @@ const peopleTools: Tool[] = [
   }),
 ]
 
-const tools: Tool[] = [
-  ...setupTools,
+const toolsWith = (flows: boolean): Tool[] => [
+  ...setupTools(flows),
   ...channelTools,
   ...ruleTools,
   ...flowReadTools,
@@ -735,7 +734,12 @@ const tools: Tool[] = [
   ...flowTools,
 ]
 
+const withFlows = toolsWith(true)
+const withoutFlows = toolsWith(false)
+
 /** Those of parts that are switched off are not there at all. */
 export function toolsOn(env: Pick<Bindings, 'PREVIEW_FEATURES'>): Tool[] {
-  return tools.filter(({ preview }) => !preview || previewOn(env, preview))
+  return (previewOn(env, 'flows') ? withFlows : withoutFlows).filter(
+    ({ preview }) => !preview || previewOn(env, preview),
+  )
 }
