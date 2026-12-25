@@ -699,3 +699,323 @@ test('10.1: a step is dragged into a condition, and leaving saves first', async 
   const [step] = (await readFlow(page, demo, id)).draft.steps
   expect(step).toMatchObject({ id: 'c1', no: [{ id: 'w1' }] })
 })
+
+// KWIK-2326: the same flow drawn on a canvas.
+
+const lookAt = async (page: Page, look: 'List' | 'Visual') => {
+  const button = page.getByRole('button', { name: look, exact: true })
+  await button.click()
+  await expect(button).toHaveAttribute('aria-pressed', 'true')
+  const canvas = page.getByRole('group', { name: 'Flow, drawn' })
+  await expect(canvas).toHaveCount(look === 'Visual' ? 1 : 0)
+}
+
+/** The steps drawn, that lie over each other. */
+const overlapping = (page: Page) =>
+  page.locator('.react-flow [data-part]').evaluateAll((cards) => {
+    const boxes = cards.map((card) => card.getBoundingClientRect())
+    return boxes.flatMap((a, index) =>
+      boxes
+        .slice(index + 1)
+        .filter(
+          (b) =>
+            a.left < b.right &&
+            b.left < a.right &&
+            a.top < b.bottom &&
+            b.top < a.bottom,
+        )
+        .map((b) => [a.toJSON(), b.toJSON()]),
+    )
+  })
+
+for (const { name: size, width, height } of sizes) {
+  const phone = size === 'phone'
+  const close = async (page: Page) => {
+    if (phone) await page.getByRole('button', { name: 'Close' }).click()
+  }
+
+  test.describe(`canvas, ${size}`, () => {
+    test.use({ viewport: { width, height } })
+    test.setTimeout(120_000)
+
+    test('KWIK-2326: the cart reminder is built on the canvas, goes on in the list, is tested and turned on', async ({
+      page,
+    }) => {
+      const demo = await shop(page)
+      await sendEvents(page.request, demo.key, [cart('u_test')])
+      await waitForStored(page.request, demo.productId, 1)
+      const id = await openFlow(page, demo, [], { exit_events: ['order_paid'] })
+      // The list is what a person sees first, without the library.
+      const loaded: string[] = []
+      page.on('request', (request) => loaded.push(request.url()))
+      const library = () => loaded.filter((url) => /\/canvas[.-]/.test(url))
+      await page.reload()
+      await expect(
+        page.getByRole('button', { name: 'List', exact: true }),
+      ).toHaveAttribute('aria-pressed', 'true')
+      await saved(page)
+      expect(library()).toEqual([])
+      await lookAt(page, 'Visual')
+      expect(library()).not.toEqual([])
+
+      const write = async (subject: string) => {
+        await page.getByLabel('Subject').fill(subject)
+        await page.getByLabel('HTML body').fill('<p>Hi</p>')
+      }
+      await expect(
+        page.getByRole('button', {
+          name: 'Leaves early when order_paid arrives',
+        }),
+      ).toBeAttached()
+      await page.getByRole('button', { name: 'Add the first step' }).click()
+      await page.getByRole('menuitem', { name: /^Wait/ }).click()
+      await page.getByRole('button', { name: '1 hour', exact: true }).click()
+      await close(page)
+      await add(page, 'after step 1', 'Message')
+      await write('You left something')
+      await close(page)
+      await add(page, 'after step 2', 'Wait')
+      await close(page)
+      await add(page, 'after step 3', 'Condition')
+      await page.getByLabel('Condition 1 field').fill('traits.plan')
+      await page.getByLabel('Condition 1 value', { exact: true }).fill('pro')
+      await close(page)
+      await add(page, 'at the start of Yes in step 4', 'Message')
+      await write('A gift for you')
+      await close(page)
+      // On a phone the side of No is outside the view.
+      await page.getByRole('button', { name: 'Fit to screen' }).click()
+      await add(page, 'at the start of No in step 4', 'End')
+      const steps = [
+        /^Wait 1 hour/,
+        /^Message · Shop email.*You left something/,
+        /^Wait 1 day/,
+        /^If traits\.plan is "pro"/,
+        /^Message · Shop email.*A gift for you/,
+        /^End/,
+      ]
+      await close(page)
+      await expect(stepButtons(page)).toHaveText(steps)
+      await expect(
+        page.getByRole('group', { name: 'Step 5, in Yes of step 4' }),
+      ).toBeAttached()
+      expect(await overlapping(page)).toEqual([])
+      await page.getByRole('button', { name: 'Fit to screen' }).click()
+      await check(page, 'canvas built', size)
+
+      // The list shows the same, with the same step open; an edit not saved yet comes along.
+      await page
+        .getByRole('button', { name: /^Message · Shop email.*A gift/ })
+        .click()
+      await page.getByLabel('Subject').fill('A present for you')
+      await close(page)
+      await lookAt(page, 'List')
+      steps[4] = /^Message · Shop email.*A present for you/
+      await expect(stepButtons(page)).toHaveText(steps)
+      if (!phone) {
+        await expect(page.getByLabel('Subject')).toHaveValue(
+          'A present for you',
+        )
+        await expect(
+          page.getByRole('button', { name: /^Message.*A present/ }),
+        ).toHaveAttribute('aria-current', 'true')
+      }
+      await page.getByRole('button', { name: /^Wait 1 day/ }).click()
+      await page.getByRole('button', { name: '1 hour', exact: true }).click()
+      await close(page)
+      await lookAt(page, 'Visual')
+      steps[2] = /^Wait 1 hour/
+      await expect(stepButtons(page)).toHaveText(steps)
+      await saved(page)
+      expect((await readFlow(page, demo, id)).draft.steps).toMatchObject([
+        { type: 'wait', seconds: 3600 },
+        { type: 'message', message: { subject: 'You left something' } },
+        { type: 'wait', seconds: 3600 },
+        {
+          type: 'condition',
+          yes: [{ message: { subject: 'A present for you' } }],
+          no: [{ type: 'end' }],
+        },
+      ])
+
+      // It is remembered in this browser.
+      await page.reload()
+      await expect(stepButtons(page)).toHaveText(steps)
+      await expect(page.locator('.react-flow')).toBeVisible()
+
+      await page.getByRole('button', { name: 'Test', exact: true }).click()
+      await page.getByRole('button', { name: 'Show the path' }).click()
+      await expect(page.getByText('u_test would go this way.')).toBeVisible()
+      if (phone) {
+        await page.getByRole('button', { name: 'See it on the steps' }).click()
+      }
+      await expect(page.getByText('Starts here')).toBeVisible()
+      await expect(page.getByText('Would send')).toHaveCount(2)
+      await expect(page.getByText('Goes to Yes')).toBeAttached()
+      await expect(page.getByText('Not on this path')).toHaveCount(1)
+      await page.getByRole('button', { name: 'Fit to screen' }).click()
+      await check(page, 'canvas path', size)
+
+      await page.getByRole('button', { name: 'Turn on', exact: true }).click()
+      await answer(page, 'Turn on')
+      await expect(page.getByText('On', { exact: true })).toBeVisible()
+
+      // Who is where, on the same drawing.
+      await sendEvents(page.request, demo.key, [cart('u_inside')])
+      await expect(page.getByText('1 person inside')).toBeVisible({
+        timeout: 20_000,
+      })
+      await page.getByRole('tab', { name: 'People' }).click()
+      await expect(
+        page.locator('.react-flow [data-part]').nth(1),
+      ).toContainText('waiting here 1 · passed 0', { timeout: 20_000 })
+      await expect(page.getByRole('button', { name: /^Add a/ })).toHaveCount(0)
+      await page.getByRole('button', { name: 'Fit to screen' }).click()
+      await check(page, 'canvas people', size)
+    })
+
+    test('KWIK-2326: problems and warnings stand on their step, and a step is opened, moved and removed by keyboard', async ({
+      page,
+    }) => {
+      const demo = await shop(page)
+      const id = await openFlow(page, demo, [
+        email('m1', demo.channelId, 'One'),
+        email('m2', demo.channelId, 'Two'),
+        { id: 'w1', type: 'wait', seconds: null },
+        { id: 'c1', type: 'condition', all: [], yes: [], no: [] },
+      ])
+      await lookAt(page, 'Visual')
+      await expect(
+        page
+          .locator('.react-flow [data-part="m2"]')
+          .getByText(/There is no wait between this message/),
+      ).toBeVisible()
+      await expect(
+        page
+          .locator('.react-flow [data-part="w1"]')
+          .getByText('Enter how long to wait.'),
+      ).toBeAttached()
+      expect(await overlapping(page)).toEqual([])
+      await page.getByRole('button', { name: 'Fit to screen' }).click()
+      await check(page, 'canvas with a problem', size)
+      await page.getByRole('button', { name: 'Zoom in' }).click()
+
+      const { keyboard } = page
+      const inOrder = async () => {
+        await saved(page)
+        const tell = (steps: FlowJson['draft']['steps']): string =>
+          steps
+            .map((step) =>
+              step.type === 'condition'
+                ? `${step.id}(${tell(step.yes as never)}|${tell(step.no as never)})`
+                : step.id,
+            )
+            .join(' ')
+        return tell((await readFlow(page, demo, id)).draft.steps)
+      }
+      const more = page.getByRole('button', { name: /^More for step \d, Wait/ })
+      const choose = async (keys: string[]) => {
+        await more.focus()
+        await keyboard.press('Enter')
+        await expect(
+          page.getByRole('menuitem', { name: 'Move up' }),
+        ).toBeFocused()
+        for (const key of keys) await keyboard.press(key)
+        await keyboard.press('Enter')
+      }
+      // Into Yes, into No, and it stays in the view with the keyboard on it.
+      await choose(['ArrowDown'])
+      await expect(more).toBeFocused()
+      expect(await inOrder()).toBe('m1 m2 c1(w1|)')
+      await choose(['ArrowDown'])
+      await expect(more).toBeFocused()
+      await expect(more).toBeInViewport()
+      expect(await inOrder()).toBe('m1 m2 c1(|w1)')
+      await expect(
+        page.getByRole('group', { name: 'Step 4, in No of step 3' }),
+      ).toBeAttached()
+
+      const open = page.getByRole('button', { name: /^Wait/ })
+      await open.focus()
+      await keyboard.press('Enter')
+      await expect(
+        page.getByRole('heading', { name: 'Step 4: Wait' }),
+      ).toBeVisible()
+      await page.getByRole('button', { name: '1 hour', exact: true }).click()
+      await keyboard.press('Escape')
+      await expect(open).toBeFocused()
+
+      await choose(['End'])
+      await expect(more).toHaveCount(0)
+      await expect(page.getByRole('button', { name: /^If/ })).toBeFocused()
+      expect(await inOrder()).toBe('m1 m2 c1(|)')
+
+      const plus = page.getByRole('button', {
+        name: 'Add a step after step 1',
+        exact: true,
+      })
+      await plus.focus()
+      await expect(plus).toBeInViewport()
+      await keyboard.press('Enter')
+      await expect(
+        page.getByRole('menuitem', { name: 'Message' }),
+      ).toBeFocused()
+      await keyboard.press('End')
+      await keyboard.press('Enter')
+      await expect(
+        page.getByRole('heading', { name: 'Step 2: End' }),
+      ).toBeVisible()
+      expect(await inOrder()).toMatch(/^m1 end_\w+ m2 c1\(\|\)$/)
+    })
+  })
+}
+
+test('KWIK-2326: the largest flow is readable on the canvas, a step is dragged into a condition, and a step that a link names is in the view', async ({
+  page,
+}) => {
+  test.setTimeout(60_000)
+  const demo = await shop(page)
+  const deep = (level: number, id: string): object => ({
+    id,
+    type: 'condition',
+    all: [{ path: 'traits.plan', op: 'eq', value: 'pro' }],
+    yes: level === 3 ? [wait(`${id}y`)] : [deep(level + 1, `${id}y`)],
+    no: level === 3 ? [wait(`${id}n`)] : [deep(level + 1, `${id}n`)],
+  })
+  const id = await openFlow(page, demo, [
+    wait('a'),
+    wait('b'),
+    deep(1, 'c'),
+    wait('x'),
+    wait('y'),
+    email('z', demo.channelId, 'Last'),
+  ])
+  await lookAt(page, 'Visual')
+  await expect(stepButtons(page)).toHaveCount(20)
+  expect(await overlapping(page)).toEqual([])
+  // Never smaller than 70%, until the person asks for all of it.
+  const card = page.locator('.react-flow [data-part="a"]')
+  expect((await card.boundingBox())?.width).toBeGreaterThanOrEqual(280 * 0.7)
+  await page.getByRole('button', { name: 'Fit to screen' }).click()
+  await expect(page.locator('.react-flow [data-part="z"]')).toBeInViewport()
+  await check(page, 'canvas largest', 'laptop')
+
+  // A drag to the wrong place would leave it where it was.
+  await page
+    .locator('[data-handle="b"]')
+    .dragTo(page.locator('[data-gap="c.no/0"]'))
+  await expect(
+    page.getByRole('group', { name: /^Step \d+, in No of step 2$/ }).first(),
+  ).toBeAttached()
+  await saved(page)
+  const { steps } = (await readFlow(page, demo, id)).draft
+  expect(steps.map((step) => step.id)).toEqual(['a', 'c', 'x', 'y', 'z'])
+  expect(steps[1]).toMatchObject({ no: [{ id: 'b' }, { id: 'cn' }] })
+
+  await page.goto(`/products/${demo.productId}/flows/${id}?step=z`)
+  await expect(page.getByRole('button', { name: /^Message/ })).toBeInViewport({
+    ratio: 0.99,
+  })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await check(page, 'canvas largest', 'phone')
+})

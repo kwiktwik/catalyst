@@ -64,6 +64,7 @@ import {
   replaceStep,
 } from './tree'
 import { TestPanel, type Tried } from './try'
+import { LookSwitch, sideBySide, useLook } from './visual'
 
 /** Where a problem is shown: on its step, at the start, or at what ends the flow early. */
 function partOf({ step_id, field }: Problem): string {
@@ -187,6 +188,7 @@ export function FlowBuilder({
   const navigate = useNavigate()
   const wide = useWide()
   const copyBlock = useCopyBlock(productId)
+  const { look, choose } = useLook()
   const auto = useAutosave(productId, flow)
   const { name, draft } = auto
   // A link may name the part to open: the step of a message, or Test.
@@ -541,9 +543,11 @@ export function FlowBuilder({
           over.
         </Callout>
       ) : null}
-      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(20rem,26rem)]">
+      <div className={sideBySide[look]}>
         <div className="min-w-0">
+          <LookSwitch look={look} onChoose={choose} />
           <Steps
+            look={look}
             draft={draft}
             channels={channels}
             kinds={kinds}
@@ -721,6 +725,8 @@ export function FlowBuilder({
               flowId={flow.id}
               channels={channels}
               kinds={kinds}
+              look={look}
+              onLook={choose}
             />
           ) : (
             editor

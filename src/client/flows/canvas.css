@@ -1,0 +1,32 @@
+@import "@xyflow/react/dist/base.css";
+
+/* React Flow's own colours, from the ones in styles.css. */
+.flow-canvas {
+  --xy-background-color: var(--color-page);
+  --xy-background-pattern-color: var(--color-line);
+  --xy-edge-stroke: var(--color-line-strong);
+  --xy-edge-stroke-width: 1.5;
+  --xy-attribution-background-color: transparent;
+}
+
+.flow-canvas .react-flow__attribution a {
+  color: var(--color-muted);
+}
+
+.flow-canvas .line-taken {
+  stroke: var(--color-good);
+  stroke-width: 3;
+}
+
+.flow-canvas .line-dead {
+  stroke-dasharray: 4 4;
+}
+
+/* Only where a line starts: nobody draws lines by hand. */
+.flow-canvas .react-flow__handle {
+  width: 1px;
+  min-width: 0;
+  height: 1px;
+  min-height: 0;
+  opacity: 0;
+}

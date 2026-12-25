@@ -21,6 +21,7 @@ import { people, useWide } from './model'
 import { stepWords } from './step-words'
 import { Card, startPart } from './steps'
 import { allSteps } from './tree'
+import { type Look, LookSwitch, sideBySide, Visual } from './visual'
 
 /**
  * The People view of a flow (docs/FLOWS.md, "People in a flow"): the steps as
@@ -131,64 +132,74 @@ function StepPeople({
 
 type Counted = { waiting: number; passed: number }
 
-/** The steps to look at only, with the counts on each. */
-function PlainSteps({
-  steps,
-  countsOf,
-  ...shown
+/** One step to look at only, with its counts. */
+function PlainStep({
+  step,
+  counted,
+  channels,
+  kinds,
+  open,
+  onOpen,
 }: {
-  steps: DraftStep[]
-  countsOf: (stepId: string) => Counted
+  step: DraftStep
+  counted: Counted | undefined
   channels: Channel[]
   kinds: Kind[]
   open: string | null
   onOpen: (stepId: string) => void
 }) {
+  const { title, detail } = stepWords(step, channels, kinds)
+  const { waiting, passed } = counted ?? { waiting: 0, passed: 0 }
+  return (
+    <Card
+      part={step.id}
+      icon={step.type}
+      title={title}
+      detail={detail}
+      open={open === step.id}
+      problems={[]}
+      mark={
+        <p className="mt-1">
+          <span className={waiting > 0 ? 'font-medium' : 'text-muted'}>
+            waiting here {count(waiting)}
+          </span>
+          <span className="text-muted"> · passed {count(passed)}</span>
+        </p>
+      }
+      onOpen={onOpen}
+    />
+  )
+}
+
+/** The steps under each other, as `drawStep` draws each. */
+function PlainSteps({
+  steps,
+  drawStep,
+}: {
+  steps: DraftStep[]
+  drawStep: (step: DraftStep) => ReactNode
+}) {
   return (
     <ol className="space-y-2">
-      {steps.map((step) => {
-        const { title, detail } = stepWords(step, shown.channels, shown.kinds)
-        const { waiting, passed } = countsOf(step.id)
-        return (
-          <li key={step.id} className="space-y-2">
-            <Card
-              part={step.id}
-              icon={step.type}
-              title={title}
-              detail={detail}
-              open={shown.open === step.id}
-              problems={[]}
-              mark={
-                <p className="mt-1">
-                  <span className={waiting > 0 ? 'font-medium' : 'text-muted'}>
-                    waiting here {count(waiting)}
-                  </span>
-                  <span className="text-muted"> · passed {count(passed)}</span>
-                </p>
-              }
-              onOpen={shown.onOpen}
-            />
-            {step.type === 'condition'
-              ? (['yes', 'no'] as const).map((side) => (
-                  <div
-                    key={side}
-                    className="ml-3 border-l-2 border-line-strong pl-3 sm:ml-5"
-                  >
-                    <p className="pb-1 text-xs font-medium text-muted">
-                      {side === 'yes' ? 'Yes' : 'No'}
-                      {step[side].length === 0 ? ': goes on below' : null}
-                    </p>
-                    <PlainSteps
-                      {...shown}
-                      steps={step[side]}
-                      countsOf={countsOf}
-                    />
-                  </div>
-                ))
-              : null}
-          </li>
-        )
-      })}
+      {steps.map((step) => (
+        <li key={step.id} className="space-y-2">
+          {drawStep(step)}
+          {step.type === 'condition'
+            ? (['yes', 'no'] as const).map((side) => (
+                <div
+                  key={side}
+                  className="ml-3 border-l-2 border-line-strong pl-3 sm:ml-5"
+                >
+                  <p className="pb-1 text-xs font-medium text-muted">
+                    {side === 'yes' ? 'Yes' : 'No'}
+                    {step[side].length === 0 ? ': goes on below' : null}
+                  </p>
+                  <PlainSteps steps={step[side]} drawStep={drawStep} />
+                </div>
+              ))
+            : null}
+        </li>
+      ))}
     </ol>
   )
 }
@@ -198,11 +209,15 @@ export function FlowPeople({
   flowId,
   channels,
   kinds,
+  look,
+  onLook,
 }: {
   productId: string
   flowId: string
   channels: Channel[]
   kinds: Kind[]
+  look: Look
+  onLook: (look: Look) => void
 }) {
   const wide = useWide()
   const [chosen, setChosen] = useState<string | null>(null)
@@ -253,6 +268,32 @@ export function FlowPeople({
     : waitWords(before?.wait_seconds ?? null)
   const { trigger } = definition
 
+  const start = (
+    <div
+      data-part={startPart}
+      className="rounded-md border border-line-strong bg-card p-3"
+    >
+      <p className="font-medium [overflow-wrap:anywhere]">
+        When {trigger.event} arrives
+      </p>
+      {trigger.conditions.length > 0 ? (
+        <p className="text-muted [overflow-wrap:anywhere]">
+          and {trigger.conditions.map(conditionText).join(' and ')}
+        </p>
+      ) : null}
+      <p className="mt-1 text-muted">came in {count(entered)}</p>
+    </div>
+  )
+  const drawStep = (one: DraftStep) => (
+    <PlainStep
+      step={one}
+      counted={counts.get(one.id)}
+      channels={channels}
+      kinds={kinds}
+      open={open}
+      onOpen={setChosen}
+    />
+  )
   const body: ReactNode =
     open === null ? null : (
       <StepPeople
@@ -270,30 +311,22 @@ export function FlowPeople({
         The steps of version {version.number}, which new people get. "Passed"
         counts the last {days} days. Choose a step to see who is there.
       </p>
-      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(20rem,26rem)]">
+      <div className={sideBySide[look]}>
         <div className="min-w-0 space-y-2">
-          <div
-            data-part={startPart}
-            className="rounded-md border border-line-strong bg-card p-3"
-          >
-            <p className="font-medium [overflow-wrap:anywhere]">
-              When {trigger.event} arrives
-            </p>
-            {trigger.conditions.length > 0 ? (
-              <p className="text-muted [overflow-wrap:anywhere]">
-                and {trigger.conditions.map(conditionText).join(' and ')}
-              </p>
-            ) : null}
-            <p className="mt-1 text-muted">came in {count(entered)}</p>
-          </div>
-          <PlainSteps
-            steps={definition.steps}
-            countsOf={(id) => counts.get(id) ?? { waiting: 0, passed: 0 }}
-            channels={channels}
-            kinds={kinds}
-            open={open}
-            onOpen={setChosen}
-          />
+          <LookSwitch look={look} onChoose={onLook} />
+          {look === 'visual' ? (
+            <Visual
+              steps={definition.steps}
+              open={open}
+              start={start}
+              drawStep={drawStep}
+            />
+          ) : (
+            <>
+              {start}
+              <PlainSteps steps={definition.steps} drawStep={drawStep} />
+            </>
+          )}
           {earlier.length > 0 ? (
             <section className="space-y-2 pt-4">
               <h2 className="text-base font-semibold">

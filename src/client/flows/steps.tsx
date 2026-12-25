@@ -13,8 +13,11 @@ import {
   isInside,
   moveBy,
   type Place,
+  sideNamed,
   sideOf,
+  stepBefore,
 } from './tree'
+import { type Look, Visual } from './visual'
 
 /** What is open beside the steps: a step's id, or one of the parts that are always there. */
 export type Open = string | null
@@ -60,21 +63,22 @@ const kindsOfStep: { type: DraftStep['type']; label: string; note: string }[] =
     { type: 'end', label: 'End', note: 'Leave the flow here' },
   ]
 
+/** Where a gap is, like "after step 2". */
+function gapWords({ draft, numbers }: ListProps, place: Place): string {
+  const before = stepBefore(draft.steps, place)
+  if (before) return `after step ${numbers.get(before.id)}`
+  const side = sideNamed(place.list)
+  return side
+    ? `at the start of ${side.word} in step ${numbers.get(side.stepId)}`
+    : 'at the start'
+}
+
 /** The gap between two steps: adds one there, and takes one that is dragged. */
-function Gap({
-  place,
-  label,
-  first,
-  ...list
-}: ListProps & {
-  place: Place
-  /** Where it is, like "after step 2". */
-  label: string
-  /** With no step yet, it says what to do. */
-  first?: boolean
-}) {
+function Gap({ place, ...list }: ListProps & { place: Place }) {
   const [over, setOver] = useState(false)
   const { dragged, draft } = list
+  // With no step yet, it says what to do.
+  const first = list.numbers.size === 0
   const step = dragged === null ? null : findStep(draft.steps, dragged)
   const takes = step !== null && !isInside(step, place)
   const full = list.numbers.size >= limits.stepsPerFlow
@@ -104,7 +108,9 @@ function Gap({
       }}
     >
       <Menu
-        label={first ? 'Add the first step' : `Add a step ${label}`}
+        label={
+          first ? 'Add the first step' : `Add a step ${gapWords(list, place)}`
+        }
         align="start"
         trigger={
           <>
@@ -249,7 +255,7 @@ function Handle({
       title="Drag to move"
       draggable
       data-handle={stepId}
-      className="hidden shrink-0 cursor-grab pt-2 text-muted lg:block"
+      className="nopan hidden shrink-0 cursor-grab pt-2 text-muted lg:block"
       onDragStart={(event) => {
         event.dataTransfer.effectAllowed = 'move'
         event.dataTransfer.setData('text/plain', stepId)
@@ -290,167 +296,177 @@ function Side({
       <p aria-hidden="true" className="pt-2 text-xs font-medium text-muted">
         {word}
       </p>
-      <StepList
-        {...list}
-        steps={step[side]}
-        name={sideOf(step.id, side)}
-        at={`at the start of ${word} in step ${list.numbers.get(step.id)}`}
-      />
+      <StepList {...list} steps={step[side]} name={sideOf(step.id, side)} />
     </fieldset>
+  )
+}
+
+/** A step with its settings behind it, and its moves behind `⋯`. */
+function StepCard({ step, ...list }: ListProps & { step: DraftStep }) {
+  const { draft, way } = list
+  const { title, detail } = stepWords(step, list.channels, list.kinds)
+  return (
+    <Card
+      part={step.id}
+      icon={step.type}
+      title={title}
+      detail={detail}
+      open={list.open === step.id}
+      problems={list.problemsOf(step.id)}
+      warnings={list.warningsOf(step.id)}
+      mark={way ? <PathMark at={way.steps.get(step.id)} /> : null}
+      onOpen={list.onOpen}
+      handle={<Handle stepId={step.id} onDrag={list.onDrag} />}
+      menu={
+        <RowMenu
+          of={`step ${list.numbers.get(step.id)}, ${title}`}
+          items={[
+            {
+              label: 'Move up',
+              disabled: moveBy(draft.steps, step.id, -1) === null,
+              onSelect: () => list.onMove(step.id, -1),
+            },
+            {
+              label: 'Move down',
+              disabled: moveBy(draft.steps, step.id, 1) === null,
+              onSelect: () => list.onMove(step.id, 1),
+            },
+            {
+              label: 'Remove',
+              note:
+                step.type === 'condition' &&
+                step.yes.length + step.no.length > 0
+                  ? 'With the steps inside it'
+                  : undefined,
+              onSelect: () => list.onRemove(step.id),
+            },
+          ]}
+        />
+      }
+    />
   )
 }
 
 function StepList({
   steps,
   name,
-  at,
   ...list
 }: ListProps & {
   steps: DraftStep[]
   /** As `Place` calls the list. */
   name: string
-  /** How its first gap is called. */
-  at: string
 }) {
-  const { draft, numbers, way } = list
   return (
     <ol>
       <li>
-        <Gap
-          {...list}
-          place={{ list: name, index: 0 }}
-          label={at}
-          first={numbers.size === 0}
-        />
+        <Gap {...list} place={{ list: name, index: 0 }} />
       </li>
-      {steps.map((step, index) => {
-        const { title, detail } = stepWords(step, list.channels, list.kinds)
-        const number = numbers.get(step.id)
-        return (
-          <li key={step.id}>
-            <Card
-              part={step.id}
-              icon={step.type}
-              title={title}
-              detail={detail}
-              open={list.open === step.id}
-              problems={list.problemsOf(step.id)}
-              warnings={list.warningsOf(step.id)}
-              mark={way ? <PathMark at={way.steps.get(step.id)} /> : null}
-              onOpen={list.onOpen}
-              handle={<Handle stepId={step.id} onDrag={list.onDrag} />}
-              menu={
-                <RowMenu
-                  of={`step ${number}, ${title}`}
-                  items={[
-                    {
-                      label: 'Move up',
-                      disabled: moveBy(draft.steps, step.id, -1) === null,
-                      onSelect: () => list.onMove(step.id, -1),
-                    },
-                    {
-                      label: 'Move down',
-                      disabled: moveBy(draft.steps, step.id, 1) === null,
-                      onSelect: () => list.onMove(step.id, 1),
-                    },
-                    {
-                      label: 'Remove',
-                      note:
-                        step.type === 'condition' &&
-                        step.yes.length + step.no.length > 0
-                          ? 'With the steps inside it'
-                          : undefined,
-                      onSelect: () => list.onRemove(step.id),
-                    },
-                  ]}
-                />
-              }
-            />
-            {step.type === 'condition' ? (
-              <div className="ml-3 space-y-1 sm:ml-5">
-                <Side {...list} step={step} side="yes" />
-                <Side {...list} step={step} side="no" />
-              </div>
-            ) : null}
-            <Gap
-              {...list}
-              place={{ list: name, index: index + 1 }}
-              label={`after step ${number}`}
-            />
-          </li>
-        )
-      })}
+      {steps.map((step, index) => (
+        <li key={step.id}>
+          <StepCard {...list} step={step} />
+          {step.type === 'condition' ? (
+            <div className="ml-3 space-y-1 sm:ml-5">
+              <Side {...list} step={step} side="yes" />
+              <Side {...list} step={step} side="no" />
+            </div>
+          ) : null}
+          <Gap {...list} place={{ list: name, index: index + 1 }} />
+        </li>
+      ))}
     </ol>
   )
 }
 
 /** The whole flow, top to bottom: what starts it, its steps, what ends it early. */
-export function Steps(props: Shared) {
+export function Steps({ look, ...props }: Shared & { look: Look }) {
   const { draft, open, way, problemsOf, onOpen } = props
   const [dragged, setDragged] = useState<string | null>(null)
   const { trigger, exit_events } = draft
   const exits = exit_events.filter((name) => name !== '')
-  const numbers = new Map(
-    allSteps(draft.steps).map((step, index) => [step.id, index + 1]),
+  const list: ListProps = {
+    ...props,
+    numbers: new Map(
+      allSteps(draft.steps).map((step, index) => [step.id, index + 1]),
+    ),
+    dragged,
+    onDrag: setDragged,
+  }
+  const start = (
+    <Card
+      part={startPart}
+      icon="start"
+      title={
+        trigger.event
+          ? `When ${trigger.event} arrives`
+          : 'When an event arrives'
+      }
+      detail={
+        trigger.conditions.length > 0
+          ? `and ${trigger.conditions.map(conditionText).join(' and ')}`
+          : null
+      }
+      open={open === startPart}
+      problems={problemsOf(startPart)}
+      mark={
+        way ? (
+          way.stops.length === 0 ? (
+            <Mark tone="good">Starts here</Mark>
+          ) : (
+            <>
+              <Mark tone="warn">This event would not go through</Mark>
+              <ul className="mt-1 text-xs text-muted">
+                {way.stops.map((sentence) => (
+                  <li key={sentence}>{sentence}</li>
+                ))}
+              </ul>
+            </>
+          )
+        ) : null
+      }
+      onOpen={onOpen}
+    />
   )
+  const exit = (
+    <Card
+      part={exitPart}
+      icon="exit"
+      title={
+        exits.length > 0
+          ? `Leaves early when ${exits.join(' or ')} arrives`
+          : 'Nobody leaves early'
+      }
+      detail={exits.length > 0 ? null : 'Add an event that ends the flow'}
+      open={open === exitPart}
+      problems={problemsOf(exitPart)}
+      mark={null}
+      onOpen={onOpen}
+    />
+  )
+  if (look === 'visual') {
+    return (
+      <Visual
+        steps={draft.steps}
+        open={open}
+        start={start}
+        exit={exit}
+        drawStep={(step) => <StepCard {...list} step={step} />}
+        drawGap={(place) => <Gap {...list} place={place} />}
+        took={
+          way
+            ? (stepId) => {
+                const at = way.steps.get(stepId)
+                return at?.type === 'condition' ? at.took : undefined
+              }
+            : undefined
+        }
+      />
+    )
+  }
   return (
     <>
-      <Card
-        part={startPart}
-        icon="start"
-        title={
-          trigger.event
-            ? `When ${trigger.event} arrives`
-            : 'When an event arrives'
-        }
-        detail={
-          trigger.conditions.length > 0
-            ? `and ${trigger.conditions.map(conditionText).join(' and ')}`
-            : null
-        }
-        open={open === startPart}
-        problems={problemsOf(startPart)}
-        mark={
-          way ? (
-            way.stops.length === 0 ? (
-              <Mark tone="good">Starts here</Mark>
-            ) : (
-              <>
-                <Mark tone="warn">This event would not go through</Mark>
-                <ul className="mt-1 text-xs text-muted">
-                  {way.stops.map((sentence) => (
-                    <li key={sentence}>{sentence}</li>
-                  ))}
-                </ul>
-              </>
-            )
-          ) : null
-        }
-        onOpen={onOpen}
-      />
-      <StepList
-        {...props}
-        steps={draft.steps}
-        name=""
-        at="at the start"
-        numbers={numbers}
-        dragged={dragged}
-        onDrag={setDragged}
-      />
-      <Card
-        part={exitPart}
-        icon="exit"
-        title={
-          exits.length > 0
-            ? `Leaves early when ${exits.join(' or ')} arrives`
-            : 'Nobody leaves early'
-        }
-        detail={exits.length > 0 ? null : 'Add an event that ends the flow'}
-        open={open === exitPart}
-        problems={problemsOf(exitPart)}
-        mark={null}
-        onOpen={onOpen}
-      />
+      {start}
+      <StepList {...list} steps={draft.steps} name="" />
+      {exit}
     </>
   )
 }

@@ -162,9 +162,28 @@ A flow is `finishing` until its runs **and their messages** are over; a message 
 
 `live_version` in an answer is the number of the last published version, `unpublished_changes` says whether the draft differs from it, and `people_inside` counts the active runs on every version.
 
+## The builder: List and Visual
+
+The switch above the steps shows one flow in two ways: **List**, the steps under each other, and **Visual**, the same steps drawn as a canvas. It changes nothing in the flow. Both show one draft and use one set of edit functions, so saving, the checks, Test, publishing and the MCP tools know nothing about it. The choice is kept in the browser (`localStorage`, `catalyst.flow-look`); List is the default.
+
+| Part                                                       | File                                       |
+| ---------------------------------------------------------- | ------------------------------------------ |
+| The switch, and the loading of the canvas                  | `src/client/flows/visual.tsx`              |
+| Steps to parts, their places and the lines: `drawFlow`     | `src/client/flows/graph.ts`                |
+| The drawing with React Flow, zoom, and what is in the view | `src/client/flows/canvas.tsx`              |
+| The cards, the `+` and the `⋯` of both views               | `src/client/flows/steps.tsx`, `people.tsx` |
+| Every edit of the steps                                    | `src/client/flows/tree.ts`                 |
+
+- **The places are worked out, not stored.** A list of steps is a straight column; under a condition stand the columns of Yes and No, each as wide as what is in it, and they join where the flow goes on. So parts cannot overlap, and nobody drags a card to a place or draws a line: the definition has no loops or jumps that a line could stand for.
+- A side that reaches an `end` has no line out. Steps behind an `end` are drawn on a dashed line, because nobody gets there.
+- A `+` is on every line that someone can take. A step is moved by dragging it to a `+`, or with **Move up** and **Move down** in its `⋯`, as in the list.
+- After Test, the lines the event took are green, and the marks on the steps are those of the list. **People** has the same switch, with the counts on the steps and no `+`.
+- The canvas opens at the top, no smaller than 70%. **Fit to screen** shows all of it. The open step, and whatever gets the keyboard's focus, is moved into the view.
+- React Flow (`@xyflow/react`, MIT) is loaded when the canvas is first opened, and by no other page. Import it only in `canvas.tsx`, and load that file only through `visual.tsx`.
+
 ## People in a flow
 
-**People**, beside **Steps** in the builder (`?view=people`), shows the live version with two counts on each step: `waiting here 38 · passed 412`. Choosing a step lists the people there with when their wait ends, the first one on top.
+**People**, beside **Steps** in the builder (`?view=people`), shows the live version, as a list or [drawn](#the-builder-list-and-visual), with two counts on each step: `waiting here 38 · passed 412`. Choosing a step lists the people there with when their wait ends, the first one on top.
 
 - **Waiting** is the active runs at that step now, on every version that has it. Only a wait keeps people.
 - **Passed** counts the runs that passed the step in the last 30 days (`limits.flowPeopleDays`), also on every version. In a flow with `entry: every_time` one person counts once per run.

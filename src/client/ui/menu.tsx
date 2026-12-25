@@ -84,7 +84,8 @@ export function Menu({
         role="menu"
         aria-label={label}
         style={place}
-        className="fixed inset-auto m-0 max-h-80 w-60 overflow-y-auto rounded-md border border-line bg-card p-1 text-ink shadow-lg"
+        // On the flow canvas, a press or a scroll in here does not move the drawing.
+        className="nopan nowheel fixed inset-auto m-0 max-h-80 w-60 overflow-y-auto rounded-md border border-line bg-card p-1 text-ink shadow-lg"
         onBeforeToggle={(event) => {
           if (event.newState !== 'open' || !button.current) return
           const at = button.current.getBoundingClientRect()
