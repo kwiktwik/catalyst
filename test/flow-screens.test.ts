@@ -397,30 +397,38 @@ it('11.2: Needs attention covers flows: a broken or removed channel, an event th
   expect(await problems(off)).toEqual([])
   await aged(0)
 
-  const addSkipped = (reason: string, count: number, stepId = 's1') =>
+  const addSkipped = (
+    reason: string,
+    count: number,
+    stepId = 's1',
+    missing = 'user.traits.first_name',
+  ) =>
     env.DB.batch(
       Array.from({ length: count }, (_, index) =>
         env.DB.prepare(
           `INSERT INTO deliveries (id, product_id, rule_id, event_id, user_id, channel_id, status, reason,
              last_error, created_at, updated_at, flow_run_id, flow_step_id)
-           VALUES (?1, ?2, ?3, ?1, 'u_1', ?4, 'skipped', ?5, 'user.traits.first_name', ?6, ?6, 'run_x', ?7)`,
+           VALUES (?1, ?2, ?3, ?1, 'u_1', ?4, 'skipped', ?5, ?8, ?6, ?6, 'run_x', ?7)`,
         ).bind(
-          `dlv_${reason}_${stepId}_${index}`,
+          `dlv_${reason}_${stepId}_${missing}_${index}`,
           setup.productId,
           flow.id,
           setup.channelId,
           reason,
           Date.now() - minute,
           stepId,
+          missing,
         ),
       ),
     )
   // The person did what ends the flow: that is no fault.
   await addSkipped('exit_event_happened', 20)
   expect(await problems()).toEqual([])
-  // The link opens the step most of them are from.
-  await addSkipped('missing_variable', 15)
-  await addSkipped('missing_variable', 5, 's9')
+  // The link opens the step most of them are from, also when they miss
+  // different variables there and another step has more of one variable.
+  await addSkipped('missing_variable', 6)
+  await addSkipped('missing_variable', 6, 's1', 'user.traits.city')
+  await addSkipped('missing_variable', 8, 's9')
   const [stopped, ...rest] = await problems()
   expect(rest).toEqual([])
   expect(stopped).toEqual([

@@ -378,6 +378,9 @@ const chosen: ReadonlySet<string> = new Set<ReasonCode>([
   'version_stopped',
 ])
 
+/** The step of a flow a row is from, or its rule. */
+const placeOf = (row: EndedRow) => `${row.rule_id} ${row.step_id ?? ''}`
+
 /**
  * At least 20 messages in 24 hours with over 10% skipped or failed for one
  * reason: first for each rule and flow by itself, so a busy one cannot hide a
@@ -407,9 +410,17 @@ function stoppedMessages(
     }
     for (const [key, group] of byReason) {
       const n = group.reduce((sum, row) => sum + row.n, 0)
-      // The one to name: where most of them are.
-      const top = group.reduce((most, row) => (row.n > most.n ? row : most))
       if (n <= total * limits.attention.share) continue
+      // The one to name: where most of them are. One step can have several
+      // rows, one for each missing variable, trait or medium.
+      const at = new Map<string, number>()
+      for (const row of group) {
+        at.set(placeOf(row), (at.get(placeOf(row)) ?? 0) + row.n)
+      }
+      const inPlace = (row: EndedRow) => at.get(placeOf(row)) ?? 0
+      const top = group.reduce((most, row) =>
+        (inPlace(row) - inPlace(most) || row.n - most.n) > 0 ? row : most,
+      )
       if (ruleId === null && told.has(key)) continue
       told.add(key)
       const explained = {
