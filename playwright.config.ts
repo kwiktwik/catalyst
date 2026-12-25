@@ -23,6 +23,11 @@ const signInPort = 5177
 const signInURL = `http://127.0.0.1:${signInPort}`
 const signInState = '.wrangler/e2e-sign-in'
 
+// CI runs the projects in parts (.github/workflows/ci.yml); a part starts only
+// its own dev servers. Unset: everything.
+const only = process.env.E2E_PROJECTS?.split(',')
+const runs = ({ name }: { name: string }) => !only || only.includes(name)
+
 export default defineConfig({
   testDir: 'test/e2e',
   fullyParallel: false,
@@ -98,15 +103,17 @@ export default defineConfig({
       testMatch: 'sign-in.spec.ts',
       use: { ...devices['Desktop Chrome'], baseURL: signInURL },
     },
-  ],
+  ].filter(runs),
   webServer: [
     {
+      name: 'chromium',
       command: `test -f .dev.vars || cp .dev.vars.example .dev.vars; grep -q '^LOGIN_PROVIDERS=' .dev.vars || echo 'LOGIN_PROVIDERS=dev' >> .dev.vars; pnpm db:migrate:local && pnpm dev --host 127.0.0.1 --port ${port} --strictPort`,
       url: `${baseURL}/health`,
       reuseExistingServer: process.env.CI !== 'true',
       timeout: 120_000,
     },
     {
+      name: 'signup-closed',
       command: `test -f .dev.vars || cp .dev.vars.example .dev.vars; grep -q '^LOGIN_PROVIDERS=' .dev.vars || echo 'LOGIN_PROVIDERS=dev' >> .dev.vars; pnpm exec vite --config test/e2e/signup-closed.vite.config.ts --host 127.0.0.1 --port ${closedPort} --strictPort`,
       // Its D1 is empty, so /health answers 503; this route needs no table.
       url: `${closedURL}/api/auth/providers`,
@@ -114,22 +121,25 @@ export default defineConfig({
       timeout: 120_000,
     },
     {
+      name: 'channels',
       command: `test -f .dev.vars || cp .dev.vars.example .dev.vars; grep -q '^LOGIN_PROVIDERS=' .dev.vars || echo 'LOGIN_PROVIDERS=dev' >> .dev.vars; pnpm exec wrangler d1 migrations apply catalyst --local --persist-to ${channelsState} && pnpm exec vite --config test/e2e/channels.vite.config.ts --host 127.0.0.1 --port ${channelsPort} --strictPort`,
       url: `${channelsURL}/health`,
       reuseExistingServer: process.env.CI !== 'true',
       timeout: 120_000,
     },
     {
+      name: 'flows-off',
       command: `test -f .dev.vars || cp .dev.vars.example .dev.vars; grep -q '^LOGIN_PROVIDERS=' .dev.vars || echo 'LOGIN_PROVIDERS=dev' >> .dev.vars; pnpm exec wrangler d1 migrations apply catalyst --local --persist-to ${flowsOffState} && pnpm exec vite --config test/e2e/flows-off.vite.config.ts --host 127.0.0.1 --port ${flowsOffPort} --strictPort`,
       url: `${flowsOffURL}/health`,
       reuseExistingServer: process.env.CI !== 'true',
       timeout: 120_000,
     },
     {
+      name: 'sign-in',
       command: `test -f .dev.vars || cp .dev.vars.example .dev.vars; grep -q '^LOGIN_PROVIDERS=' .dev.vars || echo 'LOGIN_PROVIDERS=dev' >> .dev.vars; pnpm exec wrangler d1 migrations apply catalyst --local --persist-to ${signInState} && pnpm exec vite --config test/e2e/sign-in.vite.config.ts --host 127.0.0.1 --port ${signInPort} --strictPort`,
       url: `${signInURL}/health`,
       reuseExistingServer: process.env.CI !== 'true',
       timeout: 120_000,
     },
-  ],
+  ].filter(runs),
 })

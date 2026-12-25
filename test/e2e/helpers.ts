@@ -1,6 +1,6 @@
-import { execFileSync } from 'node:child_process'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { test as base, expect, type Page } from '@playwright/test'
+import { d1 } from './local-d1'
 
 /**
  * Every test calls from its own IP. `AUTH_LIMITER` allows 10 logins
@@ -22,24 +22,8 @@ export function newEmail(): string {
 /** Rows in the local D1 `accounts` table with this email, read the way an operator would. */
 export function countAccounts(email: string): number {
   const sql = `SELECT count(*) AS n FROM accounts WHERE email = '${email.toLowerCase().replaceAll("'", "''")}'`
-  const out = execFileSync(
-    'pnpm',
-    [
-      'exec',
-      'wrangler',
-      'd1',
-      'execute',
-      'catalyst',
-      '--local',
-      '--json',
-      '--command',
-      sql,
-    ],
-    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
-  )
-  const parsed = JSON.parse(out) as Array<{ results: Array<{ n: number }> }>
-  const n = parsed[0]?.results[0]?.n
-  if (typeof n !== 'number') throw new Error(`Unexpected D1 output: ${out}`)
+  const n = d1(sql, '.wrangler/state')[0]?.n
+  if (typeof n !== 'number') throw new Error(`Unexpected D1 output: ${n}`)
   return n
 }
 

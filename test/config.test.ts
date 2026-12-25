@@ -162,3 +162,33 @@ it('declares the Worker, D1, queues, crons, rate limiters, secret and vars', () 
   })
   expect(config.vars.PUBLIC_URL).toMatch(/^https:\/\/.+/)
 })
+
+it('CI runs every Playwright project in exactly one part', () => {
+  const root = join(dirname(fileURLToPath(import.meta.url)), '..')
+  const read = (file: string) => readFileSync(join(root, file), 'utf8')
+  const projects = [
+    ...read('playwright.config.ts').matchAll(
+      /^ {6}name: '([^']+)',\n {6}test/gm,
+    ),
+  ].map((match) => match[1])
+  const parts = [
+    ...read('.github/workflows/ci.yml').matchAll(
+      /^ +projects: (\S+)\n +shard: (\d+)\/(\d+)$/gm,
+    ),
+  ].map(([, names, shard, of]) => ({ names, shard: Number(shard), of }))
+  // A project's shards are 1/n … n/n, each once.
+  const covered = new Map<string, number>()
+  for (const { names, of } of parts) {
+    const shards = parts.filter((part) => part.names === names)
+    expect(shards.map((part) => part.shard)).toEqual(
+      Array.from({ length: Number(of) }, (_, index) => index + 1),
+    )
+    for (const name of names?.split(',') ?? []) {
+      covered.set(name, (covered.get(name) ?? 0) + 1 / Number(of))
+    }
+  }
+  expect(projects.length).toBeGreaterThan(0)
+  expect(Object.fromEntries(covered)).toEqual(
+    Object.fromEntries(projects.map((name) => [name, 1])),
+  )
+})
