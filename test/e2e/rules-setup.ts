@@ -1,8 +1,9 @@
-import { spawnSync } from 'node:child_process'
 import { createServer, type IncomingMessage, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import type { Page } from '@playwright/test'
 import { createProduct, expect, logIn } from './helpers'
+
+export { d1 } from './local-d1'
 
 /**
  * Shared by `rules.spec.ts` and `messages.spec.ts`. Both run on the dev
@@ -139,31 +140,6 @@ export async function createRule(
   )
   expect(created.status).toBe(201)
   return created.body.rule
-}
-
-/** One SQL statement on the D1 state of a dev server (port 5175 unless told), the way an operator would run it. */
-export function d1(
-  sql: string,
-  state = '.wrangler/e2e-channels',
-): Array<Record<string, unknown>> {
-  const args = ['exec', 'wrangler', 'd1', 'execute', 'catalyst', '--local']
-  args.push('--persist-to', state, '--json', '--command', sql)
-  const run = () => spawnSync('pnpm', args, { encoding: 'utf8' })
-  let ran = run()
-  // The dev server was writing: nothing was done, so once more is the same.
-  for (
-    let again = 0;
-    again < 4 && ran.stdout.includes('SQLITE_BUSY');
-    again++
-  ) {
-    ran = run()
-  }
-  // The reason is in the output.
-  if (ran.status !== 0) throw new Error(`d1: ${ran.stdout}${ran.stderr}`)
-  const parsed = JSON.parse(ran.stdout) as Array<{
-    results: Array<Record<string, unknown>>
-  }>
-  return parsed[0]?.results ?? []
 }
 
 /** A SQL string literal. */
