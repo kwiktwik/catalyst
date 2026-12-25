@@ -166,11 +166,13 @@ it('declares the Worker, D1, queues, crons, rate limiters, secret and vars', () 
 it('CI runs every Playwright project in exactly one part', () => {
   const root = join(dirname(fileURLToPath(import.meta.url)), '..')
   const read = (file: string) => readFileSync(join(root, file), 'utf8')
-  const projects = [
-    ...read('playwright.config.ts').matchAll(
-      /^ {6}name: '([^']+)',\n {6}test/gm,
-    ),
-  ].map((match) => match[1])
+  const [projectList = ''] = read('playwright.config.ts')
+    .split('  projects: [')
+    .slice(1)
+    .map((rest) => rest.split('  webServer: [')[0] ?? '')
+  const projects = [...projectList.matchAll(/^ {6}name: '([^']+)',$/gm)].map(
+    (match) => match[1],
+  )
   const parts = [
     ...read('.github/workflows/ci.yml').matchAll(
       /^ +projects: (\S+)\n +shard: (\d+)\/(\d+)$/gm,
@@ -187,7 +189,7 @@ it('CI runs every Playwright project in exactly one part', () => {
       covered.set(name, (covered.get(name) ?? 0) + 1 / Number(of))
     }
   }
-  expect(projects.length).toBeGreaterThan(0)
+  expect(projects).toContain('channels')
   expect(Object.fromEntries(covered)).toEqual(
     Object.fromEntries(projects.map((name) => [name, 1])),
   )
