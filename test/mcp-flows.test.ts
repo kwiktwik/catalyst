@@ -1,6 +1,7 @@
 import { env } from 'cloudflare:test'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { call } from './api'
+import { connectWebhookOk } from './channels'
 import {
   createFlowOk,
   end,
@@ -13,9 +14,11 @@ import {
   newFlowSetup,
   onlyRun,
   pump,
+  republish,
   runRows,
   textsSent,
   tickPump,
+  turnOff,
   wait,
 } from './flows'
 import { connectMcp, createAgentKeyOk, type Mcp } from './mcp'
@@ -460,6 +463,64 @@ it('13.1: a flow is deleted once a person approves it', async () => {
   )
   expect(await onlyRun(setup.productId)).toMatchObject({
     exit_reason: 'flow_off',
+  })
+})
+
+it('KWIK-2165: the page for removing a channel names each live rule and flow that stops', async () => {
+  const { productId, channelId, session } = setup
+  const other = (await connectWebhookOk(session, productId)).id
+  const through = (id: string) => flowOf([wait('w1', 3600), message('m1', id)])
+  await createRuleOk(setup, {
+    name: 'Rule',
+    event_name: 'signed_up',
+    channel_id: channelId,
+    message: { text: 'Hi' },
+  })
+  await liveFlow(
+    setup,
+    flowOf([
+      {
+        id: 'c1',
+        type: 'condition',
+        all: [{ path: 'properties.total', op: 'exists' }],
+        yes: [message('m1', channelId)],
+        no: [],
+      },
+    ]),
+    'Inside a condition',
+  )
+  const moved = await liveFlow(setup, through(channelId), 'Older version')
+  const finishing = await liveFlow(setup, through(channelId), 'Finishing')
+  const left = await liveFlow(setup, through(channelId), 'Nobody inside')
+  await enter()
+  await pump(setup)
+  await republish(setup, moved.id, through(other))
+  await turnOff(setup, finishing.id, 'finish')
+  await turnOff(setup, left.id, 'stop')
+  await liveFlow(setup, through(other), 'Other channel')
+  await createFlowOk(setup, through(channelId), 'Draft')
+  const gone = await liveFlow(setup, through(channelId), 'Deleted')
+  await flowCall(setup, 'DELETE', `/${gone.id}`)
+
+  const asked = await mcp.tool('remove_channel', {
+    channel_id: channelId,
+    revision: 1,
+  })
+  const page = async (workerEnv: Cloudflare.Env) => {
+    const response = await call('GET', approvalPath(asked.json.approval_id), {
+      session,
+      env: workerEnv,
+    })
+    return ((await response.json()) as { channel: Json }).channel
+  }
+  expect(await page(flowsOn)).toMatchObject({
+    live_rules: ['Rule'],
+    live_flows: ['Inside a condition', 'Older version', 'Finishing'],
+  })
+  // With flows switched off they send nothing anyway.
+  expect(await page({ ...flowsOn, PREVIEW_FEATURES: '' })).toMatchObject({
+    live_rules: ['Rule'],
+    live_flows: [],
   })
 })
 

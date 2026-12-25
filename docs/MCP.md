@@ -219,14 +219,14 @@ A tool of the last column checks its input, stores the exact action in `approval
 }
 ```
 
-The person opens the link, or finds it under **Waiting for you** on Agents. The page shows what the agent asks for: for a rule its event with how many came from how many people in 7 days, the conditions, the message filled in with the latest event, and for a live rule every field that changes. For a flow it shows the same reach, the most messages one person can get, every message with its place in the flow, and each change since the live version, step by step. Then **Reject**, or the button that does it. The agent calls `get_approval` to read how it ended; it never runs the action again.
+The person opens the link, or finds it under **Waiting for you** on Agents. The page shows what the agent asks for: for a rule its event with how many came from how many people in 7 days, the conditions, the message filled in with the latest event, and for a live rule every field that changes. For a flow it shows the same reach, the most messages one person can get, every message with its place in the flow, and each change since the live version, step by step. For removing a channel it names every live rule and flow that sends through it, and every flow that still has people inside on a version that does. Then **Reject**, or the button that does it. The agent calls `get_approval` to read how it ended; it never runs the action again.
 
 - **Nothing an agent holds can approve.** `POST /api/products/:id/approvals/:approvalId/approve` and `/reject` need the person's session, and answer `403 person_only` when the request also carries a key. No tool approves.
 - **It runs once.** One `UPDATE … WHERE status = 'pending'` moves the row to `running` before anything happens, so of two clicks one runs and the other gets `409 approval_used`.
 - **Each reason to refuse has its own sentence:** `approval_expired` (24 hours), `approval_rejected`, `approval_used`, and `changed` when the rule, flow or channel has another `revision` than the agent saw, is gone, or the person was deleted or unsubscribed again. Those two states, `expired` and `changed`, are worked out when it is read; they are not stored.
 - An edit of a flow's draft, by anyone, makes a waiting publish `changed`: what goes live is what the person saw. With flows switched off, approving one answers `409 flows_off` and leaves it waiting.
 - All checks of the write itself run again when it is approved. What they refuse makes the approval `failed`, with the sentence.
-- The same request again, while it waits, is the same approval. At most 50 wait per product (`409 approval_limit`).
+- The same request again, while it waits, is the same approval, also when both come at once. At most 50 wait per product (`409 approval_limit`).
 - In "Recent changes" the write is the person's, "asked by" the agent.
 - An approval about a person holds their id in `user_id`. Deleting that person clears the id, the stored action and the result of each, also of the approval that asked for the delete, and keeps the status. A test message to an address counts as about the person who has that address.
 - Kept as long as messages (docs/RETENTION.md).

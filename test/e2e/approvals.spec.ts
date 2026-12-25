@@ -344,6 +344,38 @@ for (const { name: size, width, height } of sizes) {
   test.describe(`a flow by an agent, ${size}`, () => {
     test.use({ viewport: { width, height }, actionTimeout: 10_000 })
 
+    test('the page for removing a channel names the flow that stops', async ({
+      page,
+    }) => {
+      const { productId, channelId, key } = await shop(page)
+      const flows = `/api/products/${productId}/flows`
+      const made = await api<{ flow: { id: string } }>(page, 'POST', flows, {
+        name: 'Cart reminder',
+        draft: {
+          trigger: { event: 'cart_abandoned' },
+          steps: [
+            {
+              id: 'm1',
+              type: 'message',
+              channel_id: channelId,
+              message: { text: 'Hi' },
+            },
+          ],
+        },
+      })
+      const flow = `${flows}/${made.body.flow.id}`
+      expect((await api(page, 'POST', `${flow}/publish`, {})).status).toBe(200)
+      const removal = await toolJson(page, key, 'remove_channel', {
+        channel_id: channelId,
+        revision: 1,
+      })
+      await openLink(page, removal.approval_url)
+      await expect(
+        page.getByText(/^1 flow stops sending through it.*: Cart reminder\.$/),
+      ).toBeVisible()
+      await check(page, 'approve removing a channel', size)
+    })
+
     test('13.2, 13.4: the builder follows the agent and keeps an unsaved edit; a person reads the changes and turns it on', async ({
       page,
     }) => {

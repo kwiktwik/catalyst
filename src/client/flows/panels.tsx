@@ -373,9 +373,8 @@ export function ConditionPanel({
       </div>
       <p className="text-xs text-muted">
         A value is a property of the event that started the flow (
-        <code className="font-mono">properties.cart_value</code>) or a trait of
-        the person at that moment (
-        <code className="font-mono">traits.plan</code>).
+        <code className="font-mono">properties.cart_value</code>) or one of the
+        person's traits now (<code className="font-mono">traits.plan</code>).
       </p>
       <ErrorLine message={fieldError('all')} />
     </div>
