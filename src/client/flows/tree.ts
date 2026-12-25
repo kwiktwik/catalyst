@@ -17,6 +17,14 @@ export function sideOf(stepId: string, side: 'yes' | 'no'): string {
   return `${stepId}.${side}`
 }
 
+/** The side of a condition that a list is, or `null` for the outer list. */
+export function sideNamed(
+  list: string,
+): { stepId: string; word: 'Yes' | 'No' } | null {
+  const [stepId, side] = list.split('.')
+  return stepId && side ? { stepId, word: side === 'yes' ? 'Yes' : 'No' } : null
+}
+
 /** Every step in reading order. */
 export function allSteps(steps: DraftStep[]): DraftStep[] {
   return steps.flatMap((step) =>
@@ -96,6 +104,19 @@ function find(
     if (inside) return inside
   }
   return null
+}
+
+/** The step right before a gap in its own list, or `null` at the start of it. */
+export function stepBefore(
+  steps: DraftStep[],
+  { list, index }: Place,
+): DraftStep | null {
+  return (
+    allSteps(steps).find((step) => {
+      const place = find(steps, step.id)?.place
+      return place?.list === list && place.index === index - 1
+    }) ?? null
+  )
 }
 
 export function findStep(steps: DraftStep[], id: string): DraftStep | null {
