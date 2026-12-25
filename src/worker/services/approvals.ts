@@ -11,7 +11,7 @@ import {
 import type { Bindings } from '../env'
 import { isoTime } from '../http'
 import { limits } from '../limits'
-import { isMessage } from '../pipeline/converted'
+import { isMessage, liveVersionOf } from '../pipeline/converted'
 import { previewOn } from '../preview'
 import { parseObject, peopleReached, ruleReach } from '../rule-check'
 import type { Actor } from './changes'
@@ -230,38 +230,36 @@ export async function askApproval(
     eq(approvals.status, 'pending'),
     gt(approvals.expiresAt, now),
   )
-  const [same] = await db
+  const same = and(
+    waiting,
+    eq(approvals.agentKeyId, agentKeyId),
+    eq(approvals.action, action),
+    eq(approvals.input, stored),
+    sql`${approvals.targetId} IS ${target?.id ?? null}`,
+    sql`${approvals.targetRevision} IS ${target?.revision ?? null}`,
+    sql`${approvals.userId} IS ${userId ?? null}`,
+  )
+  const id = `apr_${crypto.randomUUID()}`
+  // One statement, so of two identical requests at once only one is stored.
+  // Every column, in the order of the schema.
+  const inserted = await db.insert(approvals).select(sql`
+    SELECT ${id}, ${productId}, ${agentKeyId}, ${action}, ${target?.id ?? null},
+      ${target?.name ?? null}, ${target?.revision ?? null}, ${userId ?? null}, ${stored},
+      'pending', NULL, ${now}, ${now + limits.approvalTtlMs}, NULL, NULL
+    WHERE (SELECT count(*) FROM approvals WHERE ${waiting}) < ${limits.pendingApprovalsPerProduct}
+      AND NOT EXISTS (SELECT 1 FROM approvals WHERE ${same})`)
+  if (inserted.meta.changes > 0) return readApproval(env, productId, id)
+  const [first] = await db
     .select({ id: approvals.id })
     .from(approvals)
-    .where(
-      and(
-        waiting,
-        eq(approvals.agentKeyId, agentKeyId),
-        eq(approvals.action, action),
-        eq(approvals.input, stored),
-        sql`${approvals.targetId} IS ${target?.id ?? null}`,
-        sql`${approvals.targetRevision} IS ${target?.revision ?? null}`,
-        sql`${approvals.userId} IS ${userId ?? null}`,
-      ),
-    )
+    .where(same)
     .limit(1)
-  const id = same?.id ?? `apr_${crypto.randomUUID()}`
-  if (!same) {
-    // Every column, in the order of the schema.
-    const inserted = await db.insert(approvals).select(sql`
-      SELECT ${id}, ${productId}, ${agentKeyId}, ${action}, ${target?.id ?? null},
-        ${target?.name ?? null}, ${target?.revision ?? null}, ${userId ?? null}, ${stored},
-        'pending', NULL, ${now}, ${now + limits.approvalTtlMs}, NULL, NULL
-      WHERE (SELECT count(*) FROM approvals WHERE ${waiting}) < ${limits.pendingApprovalsPerProduct}`)
-    if (inserted.meta.changes === 0) {
-      throw new Refusal(
-        409,
-        'approval_limit',
-        `${limits.pendingApprovalsPerProduct} requests already wait for a person. They have to be approved or rejected first, on the Agents screen.`,
-      )
-    }
-  }
-  return readApproval(env, productId, id)
+  if (first) return readApproval(env, productId, first.id)
+  throw new Refusal(
+    409,
+    'approval_limit',
+    `${limits.pendingApprovalsPerProduct} requests already wait for a person. They have to be approved or rejected first, on the Agents screen.`,
+  )
 }
 
 export async function readApproval(
@@ -327,6 +325,7 @@ async function run(
         productId,
         target,
         channelTestBody.parse(parseObject(row.input)),
+        revision,
       )
       if (!result.ok) throw new Refusal(422, 'not_sent', result.reason)
       return { channel_id: target, sent: true }
@@ -564,17 +563,39 @@ async function ruleDetails(env: Bindings, productId: string, row: Stored) {
 
 async function channelDetails(env: Bindings, productId: string, row: Stored) {
   const channel = await findChannel(env, productId, row.target_id ?? '')
-  const used = await env.DB.prepare(
-    `SELECT name FROM rules
-     WHERE product_id = ?1 AND channel_id = ?2 AND enabled = 1 AND deleted_at IS NULL AND retired_at IS NULL
-     ORDER BY created_at`,
-  )
-    .bind(productId, row.target_id)
-    .all<{ name: string }>()
+  const named = (sql: string, ...values: unknown[]) =>
+    env.DB.prepare(sql).bind(productId, row.target_id, ...values)
+  const [rules, flows] = await env.DB.batch<{ name: string }>([
+    named(
+      `SELECT name FROM rules
+       WHERE product_id = ?1 AND channel_id = ?2 AND enabled = 1 AND deleted_at IS NULL AND retired_at IS NULL
+       ORDER BY created_at, id`,
+    ),
+    // By the live version, and by an older one that still has people inside.
+    named(
+      `SELECT f.name FROM flows f
+       WHERE f.product_id = ?1 AND f.deleted_at IS NULL AND ?3 AND EXISTS (
+         SELECT 1 FROM flow_versions v, json_tree(v.definition, '$.steps') t
+         WHERE v.flow_id = f.id AND t.key = 'channel_id' AND t.value = ?2 AND (
+           (f.status = 'on' AND v.id = ${liveVersionOf})
+           OR EXISTS (
+             SELECT 1 FROM flow_runs r
+             WHERE r.flow_id = f.id AND r.status = 'active' AND r.version_id = v.id
+           )
+         )
+       )
+       ORDER BY f.created_at, f.id`,
+      previewOn(env, 'flows') ? 1 : 0,
+    ),
+  ])
+  const names = (found: typeof rules) =>
+    (found?.results ?? []).map(({ name }) => name)
   return {
     channel: channel && channelSummary(channel),
     /** The rules that are on and send through it. */
-    live_rules: used.results.map((rule) => rule.name),
+    live_rules: names(rules),
+    /** The flows that send through it to anyone new, or to someone inside. */
+    live_flows: names(flows),
   }
 }
 

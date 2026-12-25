@@ -35,7 +35,7 @@ import {
   SkeletonRows,
   type Tone,
 } from '../ui'
-import { useProductId, useRuleList } from './Product'
+import { useFlowsOn, useProductId, useRuleList } from './Product'
 
 /**
  * `/approvals/:approvalId`: what an agent asks for, everything a person needs to
@@ -219,6 +219,7 @@ function ChannelDetails({
   test: ApprovalView['test']
 }) {
   const kind = useKind(details.channel?.kind)
+  const flowsOn = useFlowsOn()
   if (test) {
     return (
       <section className={`${card} max-w-3xl`}>
@@ -234,12 +235,30 @@ function ChannelDetails({
       </section>
     )
   }
-  const rules = details.live_rules
+  const { live_rules: rules, live_flows: flows } = details
+  if (rules.length + flows.length === 0) {
+    return (
+      <Callout tone="idle">
+        No {flowsOn ? 'rule or flow' : 'rule'} that is on sends through this
+        channel.
+      </Callout>
+    )
+  }
   return (
-    <Callout tone={rules.length > 0 ? 'warn' : 'idle'}>
-      {rules.length === 0
-        ? 'No rule that is on sends through this channel.'
-        : `${plural(rules.length, 'rule')} that ${rules.length === 1 ? 'is on stops' : 'are on stop'} sending: ${rules.join(', ')}.`}
+    <Callout tone="warn">
+      {rules.length > 0 ? (
+        <p>
+          {plural(rules.length, 'rule')} that{' '}
+          {rules.length === 1 ? 'is on stops' : 'are on stop'} sending:{' '}
+          {rules.join(', ')}.
+        </p>
+      ) : null}
+      {flows.length > 0 ? (
+        <p>
+          {plural(flows.length, 'flow')} {flows.length === 1 ? 'stops' : 'stop'}{' '}
+          sending through it, also to the people inside: {flows.join(', ')}.
+        </p>
+      ) : null}
     </Callout>
   )
 }

@@ -5,6 +5,7 @@ import { api, unwrap } from '../api'
 import { isSignInPage, returnPath, setSession } from '../auth'
 import {
   Button,
+  type ButtonVariant,
   buttonLook,
   ErrorLine,
   errorFor,
@@ -49,7 +50,15 @@ function useLogin(provider: string) {
   })
 }
 
-function EmailLogin({ id, label }: { id: string; label: string }) {
+function EmailLogin({
+  id,
+  label,
+  variant,
+}: {
+  id: string
+  label: string
+  variant: ButtonVariant
+}) {
   const login = useLogin(id)
   return (
     <form
@@ -68,7 +77,7 @@ function EmailLogin({ id, label }: { id: string; label: string }) {
         error={errorFor(login.error, 'email')}
       />
       <div>
-        <Button type="submit" disabled={login.isPending}>
+        <Button type="submit" variant={variant} disabled={login.isPending}>
           {label}
         </Button>
         <ErrorLine message={errorFor(login.error, null)} />
@@ -88,27 +97,29 @@ export function LoginPage() {
   return (
     <Shell>
       <p className="mt-1 text-muted">
-        Send events from your app and message your users on WhatsApp or email
-        when they match a rule.
+        Send events from your app and message your users when they match a rule.
       </p>
       <div className="mt-6 space-y-6">
-        {providers.data?.providers.map((provider) =>
-          provider.kind === 'email' ? (
+        {providers.data?.providers.map((provider, index) => {
+          // One filled button on the page: the first way to log in.
+          const variant = index === 0 ? 'primary' : 'quiet'
+          return provider.kind === 'email' ? (
             <EmailLogin
               key={provider.id}
               id={provider.id}
               label={provider.label}
+              variant={variant}
             />
           ) : provider.startUrl ? (
             <a
               key={provider.id}
               href={provider.startUrl}
-              className={`${buttonLook('primary')} w-full`}
+              className={`${buttonLook(variant)} w-full`}
             >
               {provider.label}
             </a>
-          ) : null,
-        )}
+          ) : null
+        })}
         {providers.data?.providers.length === 0 ? (
           <p>No way to log in is set up for this address.</p>
         ) : null}

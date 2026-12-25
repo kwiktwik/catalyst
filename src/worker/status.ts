@@ -146,10 +146,10 @@ function sourceOfFlow(flow: FlowRow): Source {
   }
 }
 
-/** Messages of one rule or flow that ended the same way. */
+/** Messages of one rule, or of one step of a flow, that ended the same way. */
 type EndedRow = {
   rule_id: string
-  /** The step of a flow one of them is from, `null` for a rule's. */
+  /** The step of a flow they are from, `null` for a rule's. */
   step_id: string | null
   status: 'sent' | 'skipped' | 'failed'
   reason: string | null
@@ -378,6 +378,9 @@ const chosen: ReadonlySet<string> = new Set<ReasonCode>([
   'version_stopped',
 ])
 
+/** The step of a flow a row is from, or its rule. */
+const placeOf = (row: EndedRow) => `${row.rule_id} ${row.step_id ?? ''}`
+
 /**
  * At least 20 messages in 24 hours with over 10% skipped or failed for one
  * reason: first for each rule and flow by itself, so a busy one cannot hide a
@@ -407,9 +410,17 @@ function stoppedMessages(
     }
     for (const [key, group] of byReason) {
       const n = group.reduce((sum, row) => sum + row.n, 0)
-      // The one to name: where most of them are.
-      const top = group.reduce((most, row) => (row.n > most.n ? row : most))
       if (n <= total * limits.attention.share) continue
+      // The one to name: where most of them are. One step can have several
+      // rows, one for each missing variable, trait or medium.
+      const at = new Map<string, number>()
+      for (const row of group) {
+        at.set(placeOf(row), (at.get(placeOf(row)) ?? 0) + row.n)
+      }
+      const inPlace = (row: EndedRow) => at.get(placeOf(row)) ?? 0
+      const top = group.reduce((most, row) =>
+        (inPlace(row) - inPlace(most) || row.n - most.n) > 0 ? row : most,
+      )
       if (ruleId === null && told.has(key)) continue
       told.add(key)
       const explained = {
@@ -559,7 +570,7 @@ export async function productStatus(
     // By when a message ended, not when it was made: a rule may wait for days.
     // The bound on created_at is the oldest one that can have ended since.
     of(
-      `SELECT rule_id, max(flow_step_id) AS step_id, status, reason, max(channel_id) AS channel_id, count(*) AS n,
+      `SELECT rule_id, flow_step_id AS step_id, status, reason, max(channel_id) AS channel_id, count(*) AS n,
          CASE WHEN reason IN (SELECT value FROM json_each(?4)) THEN last_error END AS detail
        FROM deliveries
        WHERE product_id = ?1
@@ -568,7 +579,7 @@ export async function productStatus(
          )
          AND status IN ('sent', 'skipped', 'failed') AND ${isMessage}
          AND CASE WHEN status = 'sent' THEN sent_at ELSE updated_at END >= ?2
-       GROUP BY rule_id, status, reason, detail`,
+       GROUP BY rule_id, flow_step_id, status, reason, detail`,
       now - limits.attention.windowMs,
       now - limits.attention.windowMs - retriesMs,
       JSON.stringify(detailCodes),
