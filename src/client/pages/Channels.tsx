@@ -52,6 +52,7 @@ import {
   labelLook,
   linkLook,
   type MenuItem,
+  NoMatches,
   PageHeader,
   RowMenu,
   SkeletonRows,
@@ -193,6 +194,11 @@ function SuggestedNote({
   )
 }
 
+/** To compare a form with how it was filled in: an old value typed back is no change. */
+function everythingIn(form: HTMLFormElement): string {
+  return JSON.stringify([...new FormData(form)])
+}
+
 /** Connect (no `channel`) or edit (with one). Both are drawn from the kind's `configFields`. */
 function ChannelForm({
   productId,
@@ -217,6 +223,10 @@ function ChannelForm({
   // The revision the form was filled in from. `channel` may be a newer one: it is read again now and then.
   const [base, setBase] = useState(channel?.revision ?? 0)
   const [dirty, setDirty] = useState(false)
+  const start = useRef('')
+  useEffect(() => {
+    if (element.current) start.current = everythingIn(element.current)
+  }, [])
   const save = useMutation({
     // `revision` comes with the call, so "Keep mine" cannot send an older one.
     mutationFn: ({
@@ -267,7 +277,9 @@ function ChannelForm({
       <form
         ref={element}
         noValidate
-        onChange={() => setDirty(true)}
+        onChange={(event) =>
+          setDirty(everythingIn(event.currentTarget) !== start.current)
+        }
         className={`${cardLook} min-w-0 space-y-4 p-4 sm:p-6`}
         onSubmit={(event) => {
           event.preventDefault()
@@ -518,6 +530,11 @@ function TemplatesPanel({
             <p className="text-muted">
               Only the first {list.data.templates.length} are shown.
             </p>
+          ) : null}
+          {shown.length === 0 && wanted !== '' ? (
+            <NoMatches onClear={() => setSearch('')}>
+              No template has this in its name.
+            </NoMatches>
           ) : null}
           <ul className="divide-y divide-line">
             {shown.map((template) => (

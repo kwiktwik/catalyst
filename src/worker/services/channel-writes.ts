@@ -387,6 +387,8 @@ export async function testChannel(
   productId: string,
   channelId: string,
   body: z.output<typeof channelTestBody>,
+  /** Of the channel as a person approved it. With another one now, nothing is sent. */
+  revision?: number,
 ) {
   const { row, adapter, message, to } = await checkTestSend(
     env,
@@ -394,6 +396,10 @@ export async function testChannel(
     channelId,
     body,
   )
+  // `row` is also what the message goes out with.
+  if (revision !== undefined && row.revision !== revision) {
+    throw await changedRefusal(env, 'channel', row)
+  }
   const db = getDb(env)
   const setStatus = async (
     status: Pick<ChannelRow, 'status' | 'statusReason'>,

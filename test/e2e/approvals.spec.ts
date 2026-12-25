@@ -485,6 +485,18 @@ for (const { name: size, width, height } of sizes) {
         flow: { status: 'on', live_version: 1, unpublished_changes: true },
       })
 
+      const removal = await tool('remove_channel', {
+        channel_id: channelId,
+        revision: 1,
+      })
+      await openLink(page, removal.approval_url)
+      await expect(
+        page.getByText('1 flow stops sending through it'),
+      ).toBeVisible()
+      await check(page, 'approve removing a channel', size)
+      await page.getByRole('button', { name: 'Reject' }).click()
+      await expect(page.getByText('Nothing was changed.')).toBeVisible()
+
       const gone = await tool('delete_flow', {
         flow_id,
         revision: revisionOf(fourth),

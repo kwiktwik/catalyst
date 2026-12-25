@@ -520,6 +520,26 @@ export function FlowBuilder({
   const notices = (
     <>
       <SaveProblem productId={productId} flowId={flow.id} auto={auto} />
+      {check.isError ? (
+        <Callout
+          tone="bad"
+          role="alert"
+          action={
+            <Button
+              variant="quiet"
+              disabled={check.isFetching}
+              onClick={() => void check.refetch()}
+            >
+              Try again
+            </Button>
+          }
+        >
+          Not checked, so what is missing or wrong may not be marked.{' '}
+          {check.error instanceof ApiError
+            ? check.error.message
+            : 'Catalyst could not be reached.'}
+        </Callout>
+      ) : null}
       {changedBy ? (
         <ChangedByOther what="flow" change={changedBy} onSeen={auto.seen} />
       ) : null}

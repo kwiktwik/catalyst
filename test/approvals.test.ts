@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { prune } from '../src/worker/pipeline/prune'
 import { call, login } from './api'
 import { channelsPath } from './channels'
+import { watchedDb } from './flows'
 import { connectMcp, createAgentKeyOk, type Mcp } from './mcp'
 import { productRows } from './retention'
 import {
@@ -242,6 +243,49 @@ it('7.3: several clicks at once send one test message', async () => {
     expect(await errorOf(answer)).toMatchObject({ code: 'approval_used' })
   }
   expect(setup.receiver.received).toHaveLength(1)
+})
+
+it('KWIK-2165: the same request several times at once is one approval', async () => {
+  const { setup, mcp } = w
+  const test = { channel_id: setup.channelId, message: { text: 'Once' } }
+  const ids = await Promise.all(
+    [1, 2, 3, 4].map(() => ask(mcp, 'send_test_message', test)),
+  )
+  expect(new Set(ids).size).toBe(1)
+  const rows = await productRows(setup.productId)
+  expect(rows.approvals).toHaveLength(1)
+})
+
+it('KWIK-2165: a channel edited while its test message is approved sends nothing', async () => {
+  const { setup, mcp } = w
+  const id = await ask(mcp, 'send_test_message', {
+    channel_id: setup.channelId,
+    message: { text: 'Hi' },
+  })
+  let edited = false
+  // The edit lands after the request was found unchanged and before the send.
+  const racing = watchedDb(setup.env, async (run, sql) => {
+    const result = await run()
+    if (!edited && /^update "approvals"/i.test(sql)) {
+      edited = true
+      await call('PATCH', channelsPath(setup.productId, setup.channelId), {
+        session: setup.session,
+        body: { name: 'Renamed' },
+      })
+    }
+    return result
+  })
+  const response = await call('POST', approvalPath(setup, id, '/approve'), {
+    session: setup.session,
+    env: racing,
+  })
+  expect(edited).toBe(true)
+  expect(await errorOf(response)).toMatchObject({
+    status: 409,
+    code: 'changed',
+  })
+  expect(setup.receiver.received).toEqual([])
+  expect(await statusOf(id)).toBe('failed')
 })
 
 it('7.3: a yes and a no at once: one of them counts', async () => {

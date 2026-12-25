@@ -146,10 +146,10 @@ function sourceOfFlow(flow: FlowRow): Source {
   }
 }
 
-/** Messages of one rule or flow that ended the same way. */
+/** Messages of one rule, or of one step of a flow, that ended the same way. */
 type EndedRow = {
   rule_id: string
-  /** The step of a flow one of them is from, `null` for a rule's. */
+  /** The step of a flow they are from, `null` for a rule's. */
   step_id: string | null
   status: 'sent' | 'skipped' | 'failed'
   reason: string | null
@@ -559,7 +559,7 @@ export async function productStatus(
     // By when a message ended, not when it was made: a rule may wait for days.
     // The bound on created_at is the oldest one that can have ended since.
     of(
-      `SELECT rule_id, max(flow_step_id) AS step_id, status, reason, max(channel_id) AS channel_id, count(*) AS n,
+      `SELECT rule_id, flow_step_id AS step_id, status, reason, max(channel_id) AS channel_id, count(*) AS n,
          CASE WHEN reason IN (SELECT value FROM json_each(?4)) THEN last_error END AS detail
        FROM deliveries
        WHERE product_id = ?1
@@ -568,7 +568,7 @@ export async function productStatus(
          )
          AND status IN ('sent', 'skipped', 'failed') AND ${isMessage}
          AND CASE WHEN status = 'sent' THEN sent_at ELSE updated_at END >= ?2
-       GROUP BY rule_id, status, reason, detail`,
+       GROUP BY rule_id, flow_step_id, status, reason, detail`,
       now - limits.attention.windowMs,
       now - limits.attention.windowMs - retriesMs,
       JSON.stringify(detailCodes),
