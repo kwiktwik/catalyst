@@ -72,6 +72,9 @@ export default defineConfig({
     },
     {
       name: 'channels',
+      // Every test makes its own product and every worker its own receiver, so
+      // the tests of one file can share the workers (and CI's shards).
+      fullyParallel: true,
       testMatch: [
         'channels.spec.ts',
         'rules.spec.ts',

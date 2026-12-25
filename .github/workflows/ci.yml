@@ -44,10 +44,13 @@ jobs:
             shard: 1/1
           - name: channels 1
             projects: channels
-            shard: 1/2
+            shard: 1/3
           - name: channels 2
             projects: channels
-            shard: 2/2
+            shard: 2/3
+          - name: channels 3
+            projects: channels
+            shard: 3/3
     env:
       E2E_PROJECTS: ${{ matrix.projects }}
     steps:
