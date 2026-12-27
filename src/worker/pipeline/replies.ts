@@ -54,7 +54,11 @@ export async function applyReplies(
   // One at a time and in order, so STOP then START in one request ends as START.
   for (const reply of replies) {
     const users = await usersOf(env, productId, adapter, reply)
-    if (users.length === 0) {
+    // A START may undo the unsubscribe of an address nobody has yet.
+    if (
+      users.length === 0 &&
+      (reply.type === 'opt_out' || reply.address === null)
+    ) {
       console.log(
         JSON.stringify({ event: 'reply_unmatched', product_id: productId }),
       )
@@ -63,7 +67,7 @@ export async function applyReplies(
     await applyReply(
       env,
       { productId, medium: adapter.medium },
-      users,
+      { userIds: users, address: reply.address },
       reply.type === 'opt_out',
       reply.at,
     )

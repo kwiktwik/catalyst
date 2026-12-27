@@ -417,7 +417,7 @@ export async function dispatch(
       medium: adapter.medium,
       userId: row.user_id,
     }
-    if (await isSuppressed(env, recipient)) {
+    if (await isSuppressed(env, recipient, adapter, to)) {
       return skip(writer, 'unsubscribed', adapter.medium, {
         channelId: channel.id,
         toAddress: to,

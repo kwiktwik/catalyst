@@ -368,7 +368,7 @@ export async function checkTestSend(
     throw new Refusal(
       409,
       'unsubscribed',
-      `Not sent: this ${adapter.recipientTrait} belongs to ${unsubscribed}, who unsubscribed from ${messagesName(adapter.medium)}. Use another one.`,
+      `Not sent: this ${adapter.recipientTrait} ${unsubscribed.userId === null ? 'was' : `belongs to ${unsubscribed.userId}, who`} unsubscribed from ${messagesName(adapter.medium)}. Use another one.`,
     )
   }
   return { row, adapter, message, to }

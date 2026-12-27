@@ -500,6 +500,20 @@ it('7.3: a person who unsubscribes again after the request stays unsubscribed', 
   expect(await suppressionRows(setup.productId)).toHaveLength(1)
 })
 
+it('7.3: a person whose address is unsubscribed after the request stays unsubscribed', async () => {
+  const { setup, mcp } = await newEmailWorld()
+  const person = { user_id: 'u_1', medium: 'email' }
+  await v1(setup, 'unsubscribe', person)
+  const id = await ask(mcp, 'resubscribe_person', person)
+  await new Promise((resolve) => setTimeout(resolve, 5))
+  const addresses = { addresses: ['Asha@example.com'], medium: 'email' }
+  await v1(setup, 'unsubscribe', addresses)
+  expect(await errorOf(await decide(setup, id, 'approve'))).toMatchObject({
+    code: 'changed',
+  })
+  expect(await suppressionRows(setup.productId)).toHaveLength(1)
+})
+
 it('7.7: deleting a person keeps each approval and its status, without the person or the action', async () => {
   const { setup, mcp, test } = await newEmailWorld()
   await identifyOk(setup, 'u_2', { email: 'bo@example.com' })

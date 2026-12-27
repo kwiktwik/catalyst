@@ -188,6 +188,8 @@ async function fillProduct(setup: Setup): Promise<void> {
   await drainAll(setup)
   const body = { user_id: 'u_1', medium: 'email' }
   expect((await v1(setup, 'unsubscribe', body)).status).toBe(200)
+  const addresses = { addresses: ['asha@example.com'], medium: 'email' }
+  expect((await v1(setup, 'unsubscribe', addresses)).status).toBe(200)
   await askToDelete(setup)
   await seedRun(setup.productId, (await createFlowOk(setup)).id, 'u_1')
 }

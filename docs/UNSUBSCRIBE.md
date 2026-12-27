@@ -7,6 +7,7 @@ A person who gets a message can stop them, and Catalyst then sends nothing more 
 | Part                                                            | File                                                                |
 | --------------------------------------------------------------- | ------------------------------------------------------------------- |
 | Table `suppressions`                                            | `src/worker/db/schema.ts`, `migrations/0007_suppressions.sql`       |
+| Table `address_suppressions`                                    | the same, `migrations/0020_address_suppressions.sql`                |
 | Read, add and remove a suppression                              | `src/worker/suppressions.ts`                                        |
 | The token and the link                                          | `src/worker/unsubscribe/token.ts`, `signUnsubscribe` in `crypto.ts` |
 | The public pages `/u/:token`                                    | `src/worker/unsubscribe/routes.ts`, `page.ts`                       |
@@ -19,11 +20,13 @@ A person who gets a message can stop them, and Catalyst then sends nothing more 
 
 `suppressions` has one row per `(product_id, medium, user_id)`, with `created_at` and `source`: `link` (the page or the mail app's button), `api` (`/v1/unsubscribe`), `dashboard` (a person's page) or `reply` (a `STOP`). Unsubscribing again keeps the first row, except that a newer `STOP` updates it. Subscribing again deletes it.
 
+`address_suppressions` has one row per `(product_id, medium, address)`, for an unsubscribe of an address and not of a user (below, "Unsubscribe addresses"). The address is kept in the one spelling of the medium's kind (`normaliseAddress`, docs/CHANNELS.md), so `+91 98765 43210` and `919876543210` are one row. Kinds that share a medium must spell an address the same way.
+
 ## The check
 
-`dispatch` looks for the row on every attempt, after it found the address and before it renders the message. A row ends the delivery `skipped: unsubscribed` and the channel is not called. So a delivery that was waiting, or was between two retries, is skipped too when its time comes. A kind with no `recipientTrait` (the webhook) has no check and no link, even when a row for its medium exists.
+`dispatch` looks for a row of the user, and for one of the address it is about to send to, on every attempt, after it found the address and before it renders the message. A row ends the delivery `skipped: unsubscribed` and the channel is not called. So a delivery that was waiting, or was between two retries, is skipped too when its time comes. A kind with no `recipientTrait` (the webhook) has no check and no link, even when a row for its medium exists.
 
-**Send test** on a channel starts from an address, not a user. It looks for people of the product who have that address, however it is written, and answers `409 unsubscribed` without a send when one of them unsubscribed from the kind's medium (`unsubscribedAt` in `suppressions.ts`). The link in a test message is for the sample user `catalyst_test_user`, so using it unsubscribes nobody real.
+**Send test** on a channel starts from an address, not a user. It looks for people of the product who have that address, however it is written, and answers `409 unsubscribed` without a send when one of them, or the address itself, unsubscribed from the kind's medium (`unsubscribedAt` in `suppressions.ts`). The link in a test message is for the sample user `catalyst_test_user`, so using it unsubscribes nobody real.
 
 ## The link
 
@@ -38,7 +41,7 @@ It does not expire, and the same person always gets the same link. A rule puts i
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `GET /u/:token`              | Shows "Stop emails from Acme?" with one button, or the unsubscribed page when the person already is. Changes nothing, because mail scanners open links.             |
 | `POST /u/:token`             | Stores the row and shows "You will not get emails from Acme again" with **Subscribe again**. A mail app's `List-Unsubscribe=One-Click` (RFC 8058) is the same call. |
-| `POST /u/:token/resubscribe` | Deletes the row.                                                                                                                                                    |
+| `POST /u/:token/resubscribe` | Deletes the row, and the one of the address the person has now.                                                                                                     |
 | Any of them, a changed token | `404` and a page that says the link does not work. Changes nothing.                                                                                                 |
 
 The pages need no login and no JavaScript.
@@ -49,7 +52,7 @@ A channel that takes provider callbacks (docs/CHANNELS.md, "Provider callbacks")
 
 A reply comes from an address, and an unsubscribe is per user. So it is written for every user of the product whose trait holds that address, however it is spelled, and for the user Catalyst sent to when the provider spells the address another way or hides it.
 
-- **A reply no user matches is not stored.** The log line `reply_unmatched` says so. If a user with that number is added later, they are not unsubscribed.
+- **A reply no user matches is not stored.** The log line `reply_unmatched` says so. If a user with that number is added later, they are not unsubscribed. A `START` still undoes an unsubscribe of its address.
 - **Order:** the row keeps the time the person wrote. A `START` written before the latest `STOP` changes nothing when it arrives late. A `STOP` that arrives after a newer `START` does unsubscribe: when in doubt, Catalyst does not send.
 
 ## From your own server
@@ -66,6 +69,20 @@ curl -X POST https://<host>/v1/resubscribe -H "Authorization: Bearer ck_…" \
 ```
 
 Both answer `200` when repeated, and for a user Catalyst has not seen yet. A medium no registered kind has answers `400 invalid_body`, and the message lists the mediums. The write key, the rate limit and the body size are those of every `/v1` route (docs/EVENTS.md).
+
+### Unsubscribe addresses
+
+`addresses` in place of `user_id` stops addresses: every user of the product who has one, now or later, is skipped as `unsubscribed`. Use it for a do-not-contact list, or for an opt-out you know only by its number.
+
+```sh
+curl -X POST https://<host>/v1/unsubscribe -H "Authorization: Bearer ck_…" \
+  -d '{"addresses": ["+91 98765 43210", "nonsense"], "medium": "whatsapp"}'
+# 200 {"ok":true,"medium":"whatsapp","addresses":1,"invalid":["nonsense"]}
+```
+
+One call takes 1 to 1000 addresses in at most 256 KB, and a key may make 1000 calls a minute. `addresses` in the answer counts the different valid ones, and `invalid` lists those that are none, which were left out. When none is valid the answer is `400 invalid_body`.
+
+`POST /v1/resubscribe` with the same body undoes it. It does not touch what a person did themselves: whoever unsubscribed by a link, a `STOP` or their user id stays unsubscribed. The other way round, every way a person has back (the page, `START`, the switch on their page, `/v1/resubscribe` with their `user_id`) also removes the row of the address they have at that moment, because it would stop them all the same.
 
 ## When it breaks
 

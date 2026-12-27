@@ -21,6 +21,7 @@ const productTables = [
   'event_names',
   'profiles',
   'suppressions',
+  'address_suppressions',
   'rules',
   'channels',
   'write_keys',
@@ -39,6 +40,7 @@ const productTables = [
  * that did not know the table.
  */
 const looseTables = [
+  'address_suppressions',
   'agent_keys',
   'approvals',
   'changes',

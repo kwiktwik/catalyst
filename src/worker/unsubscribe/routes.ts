@@ -6,7 +6,7 @@ import { getDb } from '../db/client'
 import { products } from '../db/schema'
 import type { AppEnv } from '../http'
 import {
-  isSuppressed,
+  lastUnsubscribed,
   type Recipient,
   suppress,
   unsuppress,
@@ -64,7 +64,7 @@ export const unsubscribeRoutes = new Hono<AppEnv>()
   .get('/:token', async (c) => {
     const link = await readLink(c)
     if (!link) return badLink(c)
-    if (await isSuppressed(c.env, link.recipient)) {
+    if ((await lastUnsubscribed(c.env, link.recipient)) !== null) {
       return unsubscribedPage(c, link)
     }
     return page(c, 200, {
@@ -86,7 +86,7 @@ export const unsubscribeRoutes = new Hono<AppEnv>()
   .post('/:token/resubscribe', async (c) => {
     const link = await readLink(c)
     if (!link) return badLink(c)
-    await unsuppress(c.env, link.recipient)
+    await getDb(c.env).batch(await unsuppress(c.env, link.recipient))
     return page(c, 200, {
       title: `You will get ${link.messages} from ${link.productName} again`,
       text: 'You can close this page.',

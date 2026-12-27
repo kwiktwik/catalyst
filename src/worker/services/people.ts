@@ -60,6 +60,8 @@ export async function readPerson(
     unsubscribed: unsubscribed.map((row) => ({
       medium: row.medium,
       source: row.source,
+      /** Their address unsubscribed (`/v1/unsubscribe` with `addresses`), not they themselves. */
+      by_address: row.byAddress,
       created_at: isoTime(row.createdAt),
     })),
   }
@@ -322,6 +324,7 @@ export async function readTimeline(
         ).exec(before)
   if (before != null && cursor == null) throw invalidBefore()
   const perPage = limits.timelinePerPage
+  const unsubscribed = await listSuppressions(env, productId, userId)
   const { results } = await env.DB.prepare(
     `SELECT type, at, id, source FROM (
        SELECT 'event' AS type, received_at AS at, event_id AS id, NULL AS source
@@ -339,9 +342,8 @@ export async function readTimeline(
        SELECT 'flow_step', created_at, printf('%016d', rowid), NULL
          FROM flow_run_steps WHERE product_id = ?1 AND user_id = ?2
        UNION ALL
-       SELECT 'unsubscribe', created_at, medium, source
-         FROM suppressions WHERE product_id = ?1 AND user_id = ?2
-           AND medium IN (SELECT value FROM json_each(?3))
+       SELECT 'unsubscribe', json_extract(value, '$.createdAt'), json_extract(value, '$.medium'), json_extract(value, '$.source')
+         FROM json_each(?3)
      )
      WHERE ?4 IS NULL OR (at, type, id) < (?4, ?5, ?6)
      ORDER BY at DESC, type DESC, id DESC LIMIT ?7`,
@@ -349,7 +351,7 @@ export async function readTimeline(
     .bind(
       productId,
       userId,
-      JSON.stringify(listMediums()),
+      JSON.stringify(unsubscribed),
       cursor ? Number(cursor[1]) : null,
       cursor?.[2] ?? null,
       cursor?.[3] ?? null,
@@ -427,14 +429,6 @@ export async function setSubscription(
   const now = Date.now()
   const recipient = { productId, medium, userId }
   await getDb(env).batch([
-    action === 'unsubscribed'
-      ? suppress(
-          env,
-          recipient,
-          actor.type === 'agent' ? 'api' : 'dashboard',
-          now,
-        )
-      : unsuppress(env, recipient),
     recordChange(env, {
       productId,
       actor,
@@ -444,6 +438,16 @@ export async function setSubscription(
       details: { medium },
       now,
     }),
+    ...(action === 'unsubscribed'
+      ? [
+          suppress(
+            env,
+            recipient,
+            actor.type === 'agent' ? 'api' : 'dashboard',
+            now,
+          ),
+        ]
+      : await unsuppress(env, recipient)),
   ])
 }
 

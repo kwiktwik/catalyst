@@ -602,6 +602,24 @@ export const suppressions = sqliteTable(
   ],
 )
 
+/**
+ * A row stops every later send to this address on this medium of this product,
+ * whoever has it, also a user who comes later. No foreign key, as in `agent_keys`.
+ */
+export const addressSuppressions = sqliteTable(
+  'address_suppressions',
+  {
+    productId: text('product_id').notNull(),
+    medium: text('medium').notNull(),
+    /** In the kind's one spelling (`addressSpelling`). */
+    address: text('address').notNull(),
+    createdAt: integer('created_at', { mode: 'number' }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.productId, table.medium, table.address] }),
+  ],
+)
+
 export const deliveryStatuses = [
   'scheduled',
   'queued',

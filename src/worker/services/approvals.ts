@@ -14,6 +14,7 @@ import { limits } from '../limits'
 import { isMessage, liveVersionOf } from '../pipeline/converted'
 import { previewOn } from '../preview'
 import { parseObject, peopleReached, ruleReach } from '../rule-check'
+import { lastUnsubscribed } from '../suppressions'
 import type { Actor } from './changes'
 import { channelTestBody, removeChannel, testChannel } from './channel-writes'
 import { channelSummary, findChannel } from './channels'
@@ -72,21 +73,37 @@ type Stored = {
   decided_by_email: string | null
   /** Of the rule, flow or channel as it is now. `null` once it was deleted. */
   revision_now: number | null
-  /** When the person of a resubscribe unsubscribed. `null`: they are not. */
+  /** When the person of a waiting resubscribe, or their address, unsubscribed. `null`: they are not. */
   unsubscribed_at: number | null
 }
 
-/** The row with everything its standing depends on, read at one moment. */
+/** The row with what its standing depends on. `withUnsubscribe` adds the rest. */
 const storedSelect = `SELECT a.*, k.name AS agent_name, p.email AS decided_by_email,
-    coalesce(r.revision, f.draft_revision, c.revision) AS revision_now, s.created_at AS unsubscribed_at
+    coalesce(r.revision, f.draft_revision, c.revision) AS revision_now
   FROM approvals a
   LEFT JOIN agent_keys k ON k.id = a.agent_key_id
   LEFT JOIN accounts p ON p.id = a.decided_by
   LEFT JOIN rules r ON r.id = a.target_id AND r.product_id = a.product_id AND r.deleted_at IS NULL
   LEFT JOIN flows f ON f.id = a.target_id AND f.product_id = a.product_id AND f.deleted_at IS NULL
-  LEFT JOIN channels c ON c.id = a.target_id AND c.product_id = a.product_id AND c.deleted_at IS NULL
-  LEFT JOIN suppressions s ON a.action = 'resubscribe_person' AND s.product_id = a.product_id
-    AND s.user_id = a.user_id AND s.medium = json_extract(a.input, '$.medium')`
+  LEFT JOIN channels c ON c.id = a.target_id AND c.product_id = a.product_id AND c.deleted_at IS NULL`
+
+type Selected = Omit<Stored, 'unsubscribed_at'>
+
+async function withUnsubscribe(env: Bindings, row: Selected): Promise<Stored> {
+  const { medium } = parseObject(row.input)
+  const about = row.action === 'resubscribe_person' && row.status === 'pending'
+  return {
+    ...row,
+    unsubscribed_at:
+      about && row.user_id !== null && typeof medium === 'string'
+        ? await lastUnsubscribed(env, {
+            productId: row.product_id,
+            medium,
+            userId: row.user_id,
+          })
+        : null,
+  }
+}
 
 async function requireStored(
   env: Bindings,
@@ -97,9 +114,9 @@ async function requireStored(
     `${storedSelect} WHERE a.product_id = ?1 AND a.id = ?2`,
   )
     .bind(productId, approvalId)
-    .first<Stored>()
+    .first<Selected>()
   if (!row) throw notFound('There is no approval with this id.')
-  return row
+  return withUnsubscribe(env, row)
 }
 
 export type ApprovalStatus = Stored['status'] | 'expired' | 'changed'
@@ -282,8 +299,11 @@ export async function listWaiting(env: Bindings, productId: string) {
      ORDER BY a.created_at DESC, a.id DESC LIMIT ?3`,
   )
     .bind(productId, now, limits.pendingApprovalsPerProduct)
-    .all<Stored>()
-  return results
+    .all<Selected>()
+  const rows = await Promise.all(
+    results.map((row) => withUnsubscribe(env, row)),
+  )
+  return rows
     .map((row) => approvalJson(row, now))
     .filter((approval) => approval.status === 'pending')
 }

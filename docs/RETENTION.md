@@ -46,7 +46,7 @@ curl -X DELETE https://<host>/v1/users/u_42 -H "Authorization: Bearer ck_…"
 
 URL-encode the id. It removes the user's profile, events, deliveries and places in flows (`flow_runs`, `flow_run_steps`) in this product, in one batch; the answer counts the first three. A delivery that was waiting has no row left, so it is never sent; one already being sent cannot be called back. A second call answers `200` with zeros.
 
-`suppressions` rows stay: a person who unsubscribed is still not messaged if you send them again. What people changed about the user stays in the log, without the user's id or any detail (docs/CHANGES.md). What agents asked about them stays with its status, without the id, the stored action and its result (docs/MCP.md).
+`suppressions` rows stay: a person who unsubscribed is still not messaged if you send them again. So do the addresses in `address_suppressions`, which name no user; `POST /v1/resubscribe` with `addresses` removes them. What people changed about the user stays in the log, without the user's id or any detail (docs/CHANGES.md). What agents asked about them stays with its status, without the id, the stored action and its result (docs/MCP.md).
 
 A new table with a `user_id` belongs in `removals` in `user-data.ts`.
 

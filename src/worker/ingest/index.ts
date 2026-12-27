@@ -2,13 +2,20 @@ import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { createMiddleware } from 'hono/factory'
 import { z } from 'zod'
+import { addressKind, addressSpelling } from '../addresses'
 import { requireFullKey, requireWriteKey } from '../auth/write-keys'
 import { listMediums } from '../channels'
+import { getDb } from '../db/client'
 import { type AppEnv, apiError } from '../http'
 import { limits } from '../limits'
 import { type EventMessage, eventTimes } from '../pipeline/event-message'
 import { upsertProfile } from '../pipeline/profiles'
-import { suppress, unsuppress } from '../suppressions'
+import {
+  suppress,
+  suppressAddresses,
+  unsuppress,
+  unsuppressAddresses,
+} from '../suppressions'
 import { deleteUser } from '../user-data'
 
 /** A JSON object: not an array, not `null`. */
@@ -54,21 +61,55 @@ const identifyBody = z.object(
   { error: 'Send the body as one JSON object.' },
 )
 
-const mediumBody = z.object(
-  {
-    user_id: text('user_id', limits.userId),
-    medium: z.unknown().transform((value, context) => {
-      const mediums = listMediums()
-      if (typeof value === 'string' && mediums.includes(value)) return value
-      context.addIssue({
-        code: 'custom',
-        message: `"medium" must be one of: ${mediums.join(', ')}.`,
-      })
+const addressesSentence = `"addresses" must be a list of 1 to ${limits.addressBatch.items} strings.`
+
+/** Whom an unsubscribe is about: one user, or a list of addresses in the one spelling of their medium. */
+const subscriptionBody = z
+  .object(
+    {
+      user_id: text('user_id', limits.userId).optional(),
+      addresses: z
+        .array(z.string({ error: addressesSentence }), {
+          error: addressesSentence,
+        })
+        .min(1, { error: addressesSentence })
+        .max(limits.addressBatch.items, { error: addressesSentence })
+        .optional(),
+      medium: z.unknown().transform((value, context) => {
+        const mediums = listMediums()
+        if (typeof value === 'string' && mediums.includes(value)) return value
+        context.addIssue({
+          code: 'custom',
+          message: `"medium" must be one of: ${mediums.join(', ')}.`,
+        })
+        return z.NEVER
+      }),
+    },
+    { error: 'Send the body as one JSON object.' },
+  )
+  .transform(({ user_id, addresses: raw, medium }, context) => {
+    const refuse = (message: string) => {
+      context.addIssue({ code: 'custom', message })
       return z.NEVER
-    }),
-  },
-  { error: 'Send the body as one JSON object.' },
-)
+    }
+    if (user_id !== undefined && raw === undefined) return { user_id, medium }
+    if (user_id !== undefined || raw === undefined) {
+      return refuse('Send either "user_id" or "addresses".')
+    }
+    const adapter = addressKind(medium)
+    if (!adapter) return refuse(`Nobody has an address on "${medium}".`)
+    const addresses = new Set<string>()
+    const invalid: string[] = []
+    for (const one of raw) {
+      const address = addressSpelling(adapter, one)
+      if (address === null) invalid.push(one)
+      else addresses.add(address)
+    }
+    if (addresses.size === 0) {
+      return refuse(`None of "addresses" is a valid ${adapter.recipientTrait}.`)
+    }
+    return { addresses: [...addresses], invalid, medium }
+  })
 
 /**
  * Parses the body as JSON whatever its Content-Type, so a bare `curl -d` works.
@@ -119,16 +160,20 @@ const ingestLimit = createMiddleware<AppEnv>(async (c, next) => {
   return next()
 })
 
-const sizeLimit = bodyLimit({
-  maxSize: limits.requestBodyBytes,
-  onError: (c) =>
-    apiError(
-      c,
-      413,
-      'body_too_large',
-      `Send a body of at most ${limits.requestBodyBytes / 1024} KB.`,
-    ),
-})
+const upTo = (maxSize: number) =>
+  bodyLimit({
+    maxSize,
+    onError: (c) =>
+      apiError(
+        c,
+        413,
+        'body_too_large',
+        `Send a body of at most ${maxSize / 1024} KB.`,
+      ),
+  })
+
+const sizeLimit = upTo(limits.requestBodyBytes)
+const batchSizeLimit = upTo(limits.addressBatch.bodyBytes)
 
 /** `/v1`: the customer's server, authenticated by a write key. */
 export const ingestRoutes = new Hono<AppEnv>()
@@ -194,24 +239,45 @@ export const ingestRoutes = new Hono<AppEnv>()
     return c.json({ ok: true as const, user_id: userId, deleted })
   })
   /** For a customer whose own app has the preference switch. Safe to repeat. */
-  .post('/unsubscribe', sizeLimit, body(mediumBody), async (c) => {
-    const { user_id, medium } = c.var.body
-    const recipient = { productId: c.var.productId, medium, userId: user_id }
+  .post('/unsubscribe', batchSizeLimit, body(subscriptionBody), async (c) => {
+    const { productId, body: input } = c.var
+    const { medium } = input
+    if (input.addresses) {
+      const { addresses, invalid } = input
+      await suppressAddresses(c.env, productId, medium, addresses, Date.now())
+      return c.json({
+        ok: true as const,
+        medium,
+        addresses: addresses.length,
+        invalid,
+      })
+    }
+    const { user_id } = input
+    const recipient = { productId, medium, userId: user_id }
     await suppress(c.env, recipient, 'api', Date.now())
     return c.json({ ok: true as const, user_id, medium })
   })
   .post(
     '/resubscribe',
     requireFullKey,
-    sizeLimit,
-    body(mediumBody),
+    batchSizeLimit,
+    body(subscriptionBody),
     async (c) => {
-      const { user_id, medium } = c.var.body
-      await unsuppress(c.env, {
-        productId: c.var.productId,
-        medium,
-        userId: user_id,
-      })
+      const { productId, body: input } = c.var
+      const { medium } = input
+      if (input.addresses) {
+        const { addresses, invalid } = input
+        await unsuppressAddresses(c.env, productId, medium, addresses)
+        return c.json({
+          ok: true as const,
+          medium,
+          addresses: addresses.length,
+          invalid,
+        })
+      }
+      const { user_id } = input
+      const recipient = { productId, medium, userId: user_id }
+      await getDb(c.env).batch(await unsuppress(c.env, recipient))
       return c.json({ ok: true as const, user_id, medium })
     },
   )
