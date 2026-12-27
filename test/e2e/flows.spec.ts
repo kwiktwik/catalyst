@@ -1019,3 +1019,38 @@ test('KWIK-2326: the largest flow is readable on the canvas, a step is dragged i
   await page.setViewportSize({ width: 390, height: 844 })
   await check(page, 'canvas largest', 'phone')
 })
+
+test('KWIK-2504: allowed hours on a message and a flow left out of the cap are saved, and Test says both', async ({
+  page,
+}) => {
+  const made = await shop(page)
+  await sendEvents(page.request, made.key, [cart('u_1')])
+  await waitForStored(page.request, made.productId, 1)
+  const id = await openFlow(page, made, [email('m', made.channelId, 'Hi')])
+  await page.getByLabel(/^Leave this flow out of the message cap/).check()
+  await expect
+    .poll(async () => (await readFlow(page, made, id)).draft)
+    .toMatchObject({ not_counted: true })
+
+  await page.goto(`/products/${made.productId}/flows/${id}?step=m`)
+  await page.getByLabel(/^Only send at certain hours/).check()
+  // Two hours that begin three hours from now, so Test says it would wait.
+  const at = (hours: number) =>
+    new Date(Date.now() + hours * 3_600_000).toISOString().slice(11, 16)
+  const send_hours = { from: at(3), to: at(5), time_zone: 'UTC' }
+  await page.getByLabel('From', { exact: true }).fill(send_hours.from)
+  await page.getByLabel('Until', { exact: true }).fill(send_hours.to)
+  await page.getByLabel('Time zone').selectOption('UTC')
+  await expect
+    .poll(async () => (await readFlow(page, made, id)).draft.steps[0])
+    .toMatchObject({ send_hours })
+  for (const { name, width, height } of sizes) {
+    await page.setViewportSize({ width, height })
+    await check(page, 'flow allowed hours', name)
+  }
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.goto(`/products/${made.productId}/flows/${id}?step=:test`)
+  await page.getByRole('button', { name: 'Show the path' }).click()
+  await expect(page.getByText(/Would wait for its hours/).first()).toBeVisible()
+  await check(page, 'flow test held', 'laptop')
+})

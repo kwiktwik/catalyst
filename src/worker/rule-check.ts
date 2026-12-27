@@ -8,6 +8,7 @@ import {
   tooOldSentence,
 } from './explain'
 import { limits } from './limits'
+import { type CapStanding, readCap } from './message-cap'
 import { addressOf, laterUnlessEvent } from './pipeline/dispatch'
 import {
   type Condition,
@@ -119,6 +120,8 @@ export async function messageStops(
   adapter: ChannelAdapter,
   userId: string,
   { traits, fields }: { traits: Json; fields: PreviewField[] },
+  /** `null`: none, or the message does not count for it. */
+  cap: CapStanding | null,
 ): Promise<Stop[]> {
   const stops: Stop[] = []
   if (adapter.recipientTrait) {
@@ -133,6 +136,9 @@ export async function messageStops(
   }
   for (const path of new Set(fields.flatMap((field) => field.missing))) {
     stops.push(stop('missing_variable', path))
+  }
+  if (cap && cap.sent >= cap.messages) {
+    stops.push(stop('frequency_cap', adapter.medium))
   }
   return stops
 }
@@ -155,6 +161,7 @@ export async function tryRule(
   /** The rule's channel, `null` when it was removed. */
   channel: { kind: string } | null,
   event: TriedEvent,
+  now: number,
 ) {
   const adapter = channel ? getChannel(channel.kind) : null
   if (!adapter) {
@@ -203,10 +210,14 @@ export async function tryRule(
     stops.push(stop('unless_event_happened', rule.unlessEvent))
   }
   stops.push(
-    ...(await messageStops(env, productId, adapter, event.userId, {
-      traits,
-      fields,
-    })),
+    ...(await messageStops(
+      env,
+      productId,
+      adapter,
+      event.userId,
+      { traits, fields },
+      await readCap(env, productId, adapter.medium, event.userId, now),
+    )),
   )
   for (const { error } of fields) {
     if (error === null) continue

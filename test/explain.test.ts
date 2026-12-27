@@ -60,6 +60,7 @@ const failed: ExplainedDelivery = {
   last_error: null,
   attempts: 1,
   not_now: 0,
+  held_until: null,
   due_at: null,
   delivered_at: null,
   read_at: null,

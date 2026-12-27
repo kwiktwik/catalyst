@@ -149,7 +149,9 @@ function PathMark({ at }: { at: PathStep | undefined }) {
       return <Mark tone="good">Leaves here</Mark>
     case 'message':
       return at.stops.length === 0 ? (
-        <Mark tone="good">Would send</Mark>
+        <Mark tone="good">
+          {at.held_until ? 'Would wait for its hours' : 'Would send'}
+        </Mark>
       ) : (
         <>
           <Mark tone="warn">Would be skipped</Mark>

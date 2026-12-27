@@ -8,6 +8,12 @@ import { readLastPrune } from '../pipeline/prune'
 import { previewsOn } from '../preview'
 import { recordChange } from '../services/changes'
 import {
+  listMessageCaps,
+  messageCapBody,
+  removeMessageCap,
+  setMessageCap,
+} from '../services/message-caps'
+import {
   messageEventsBody,
   readMessageEvents,
   removeMessageEvents,
@@ -135,6 +141,34 @@ export const productRoutes = new Hono<AppEnv>()
     await removeMessageEvents(c.env, c.var.productId, actorOf(c))
     return c.json({ ok: true as const })
   })
+  .get('/:id/message-caps', ownProduct, async (c) =>
+    c.json({ message_caps: await listMessageCaps(c.env, c.var.productId) }),
+  )
+  .put(
+    '/:id/message-caps/:medium',
+    ownProduct,
+    jsonBody(messageCapBody),
+    async (c) =>
+      c.json({
+        message_caps: await setMessageCap(
+          c.env,
+          c.var.productId,
+          actorOf(c),
+          c.req.param('medium'),
+          c.req.valid('json'),
+        ),
+      }),
+  )
+  .delete('/:id/message-caps/:medium', ownProduct, async (c) =>
+    c.json({
+      message_caps: await removeMessageCap(
+        c.env,
+        c.var.productId,
+        actorOf(c),
+        c.req.param('medium'),
+      ),
+    }),
+  )
   .get('/:id/keys', ownProduct, async (c) =>
     c.json({ keys: await listWriteKeys(c.env, c.var.productId) }),
   )

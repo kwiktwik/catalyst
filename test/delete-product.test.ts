@@ -184,6 +184,9 @@ async function fillProduct(setup: Setup): Promise<void> {
   }
   const path = `/api/products/${setup.productId}/message-events`
   expect((await call('PUT', path, events)).status).toBe(200)
+  const cap = { session: setup.session, body: { messages: 3, days: 7 } }
+  const capPath = `/api/products/${setup.productId}/message-caps/email`
+  expect((await call('PUT', capPath, cap)).status).toBe(200)
   await createAgentKeyOk(setup)
   await waitingRule(setup)
   await createRuleOk(setup, {

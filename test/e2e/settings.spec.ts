@@ -57,6 +57,31 @@ test('T8: Settings shows 90 and 180 days and, after a prune, its time', async ({
   await expect(valueBeside(page, 'Last cleanup')).toHaveText(shown)
 })
 
+test('message cap: a wrong number is refused beside its input, then a cap is set and removed', async ({
+  page,
+}) => {
+  await logIn(page)
+  const id = await createProduct(page, 'Shop')
+  await page.goto(`/products/${id}/settings`)
+  const form = page.getByRole('form', { name: 'Cap on emails' })
+  await expect(form.getByText('no cap')).toBeVisible()
+  await form.getByLabel(/^Messages/).fill('0')
+  await form.getByLabel(/^In days/).fill('7')
+  await form.getByRole('button', { name: 'Set cap' }).click()
+  await expect(form.getByText(/^Enter the messages as/)).toBeVisible()
+  await form.getByLabel(/^Messages/).fill('3')
+  await form.getByRole('button', { name: 'Set cap' }).click()
+  await expect(form.getByText('at most 3 in 7 days')).toBeVisible()
+  for (const { name, width, height } of sizes) {
+    await page.setViewportSize({ width, height })
+    await check(page, 'settings message cap', name)
+  }
+  await page.reload()
+  await expect(form.getByText('at most 3 in 7 days')).toBeVisible()
+  await form.getByRole('button', { name: 'Remove cap' }).click()
+  await expect(form.getByText('no cap')).toBeVisible()
+})
+
 test('message events: a URL that cannot be used is refused beside the form, and nothing is stored', async ({
   page,
 }) => {

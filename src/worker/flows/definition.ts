@@ -1,6 +1,7 @@
 import { type FlowEntry, flowEntries } from '../db/schema'
 import { limits } from '../limits'
 import type { Condition, Scalar } from '../pipeline/match'
+import type { SendHours } from '../send-hours'
 import { Refusal } from '../services/refusal'
 
 /**
@@ -29,6 +30,8 @@ export type DraftStep =
       message: DraftMessage
       /** Hours after the first try at which it is tried again when the provider says "not now" (`retry-hours.ts`). */
       retry_hours?: number[]
+      /** Outside these hours it waits (`send-hours.ts`). A time or zone not chosen yet is `''`. */
+      send_hours?: SendHours
     }
   | {
       id: string
@@ -43,6 +46,8 @@ export type FlowDraft = {
   trigger: { event: string; conditions: DraftCondition[] }
   entry: FlowEntry
   exit_events: string[]
+  /** Its messages do not count for the cap of the product, and the cap does not stop them (`message-cap.ts`). */
+  not_counted?: true
   steps: DraftStep[]
 }
 
@@ -63,6 +68,7 @@ export type FlowStep =
       channel_id: string
       message: Record<string, unknown>
       retry_hours?: number[]
+      send_hours?: SendHours
     }
   | {
       id: string
@@ -78,6 +84,7 @@ export type Flow = {
   trigger: { event: string; conditions: Condition[] }
   entry: FlowEntry
   exit_events: string[]
+  not_counted?: true
   steps: FlowStep[]
 }
 
@@ -189,6 +196,24 @@ function readRetryHours(raw: unknown, note: Note): { retry_hours?: number[] } {
   return raw.length > 0 ? { retry_hours: raw } : {}
 }
 
+/** `null` is no allowed hours: the key is left out. */
+function readSendHours(raw: unknown, note: Note): { send_hours?: SendHours } {
+  if (raw == null) return {}
+  const problem = () =>
+    note('send_hours', 'send the allowed hours as { from, to, time_zone }.')
+  if (!isObject(raw)) {
+    problem()
+    return {}
+  }
+  return {
+    send_hours: {
+      from: readText(raw.from, problem),
+      to: readText(raw.to, problem),
+      time_zone: readText(raw.time_zone, problem),
+    },
+  }
+}
+
 const stepIdPattern = /^[A-Za-z0-9_-]+$/
 
 /**
@@ -272,6 +297,7 @@ export function readShape(raw: unknown): {
             ) || null,
           message: readMessage(item.message, note),
           ...readRetryHours(item.retry_hours, note),
+          ...readSendHours(item.send_hours, note),
         }
       case 'condition':
         return {
@@ -322,6 +348,10 @@ export function readShape(raw: unknown): {
   draft.exit_events = readList(raw.exit_events, () =>
     refuse('exit_events', 'Send the exit events as a list of names.'),
   ).map((name, index) => eventText(name, `exit_events.${index}`))
+  const notCounted = raw.not_counted ?? false
+  if (typeof notCounted !== 'boolean') {
+    refuse('not_counted', 'Send not_counted as true or false.')
+  } else if (notCounted) draft.not_counted = true
   draft.steps = readSteps(raw.steps, 'steps', 1)
   const size = new TextEncoder().encode(JSON.stringify(draft)).length
   if (size > limits.flowDraftBytes) {

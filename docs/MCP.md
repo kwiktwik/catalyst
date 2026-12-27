@@ -193,7 +193,7 @@ create_flow, or convert_rule → update_flow until "problems" is empty → test_
 
   One that cannot be stored, such as a step of an unknown type, is refused with the same list under `problems`, the gaps in it too. `step_id` is `null` for the trigger, the exit events, and a step that has no usable id; `field` then says where it is, like `steps.2.type`.
 
-- `test_flow` takes the latest event that starts the flow unless it gets an `event_id`. `would_start` and each message's `would_send` say how it would end, and `stops` why not.
+- `test_flow` takes the latest event that starts the flow unless it gets an `event_id`. `would_start` and each message's `would_send` say how it would end, and `stops` why not. `held_until` says when a message's allowed hours open, and `cap` where the person stands under the message cap (docs/RULES.md).
 - `turn_off_flow` has no default for `people`: `"stop"` or `"finish"` has to be said, because they are very different for the people inside.
 - `list_flow_people` without a `step_id` has the counts of each step, with one the people who wait there.
 - `publish_flow` of what is live already answers `done`, and asks nobody.

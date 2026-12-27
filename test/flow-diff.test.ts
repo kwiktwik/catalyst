@@ -96,6 +96,24 @@ it.each<[string, FlowDraft, string[]]>([
     ],
   ],
   [
+    'the message cap and the allowed hours',
+    flow(
+      [
+        wait('w'),
+        {
+          ...message('m'),
+          send_hours: { from: '21:00', to: '09:00', time_zone: 'Asia/Kolkata' },
+        } as DraftStep,
+        base[2] as DraftStep,
+      ],
+      { not_counted: true },
+    ),
+    [
+      'Message cap: Counted > Not counted, and not stopped by it',
+      'Step 2, allowed hours: Any hour > 21:00 to 09:00, Asia/Kolkata',
+    ],
+  ],
+  [
     'another channel with the same name',
     flow([wait('w'), message('m', 'Hi', 'ch_2'), base[2] as DraftStep]),
     ['Step 2, channel: Shop > Shop'],

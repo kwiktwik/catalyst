@@ -16,6 +16,7 @@ The var `PREVIEW_FEATURES` in `wrangler.jsonc` has `flows` in it. Taking it out 
 | A rule becomes a flow: the draft, and the switch                 | `src/worker/services/convert.ts`, `src/worker/pipeline/converted.ts`                                                                                                         |
 | `walk`, a person's way from one wait to the next                 | `src/worker/flows/walk.ts`                                                                                                                                                   |
 | `decideFlows`, what an event starts and ends                     | `src/worker/pipeline/flow-events.ts`                                                                                                                                         |
+| Allowed hours: the check, the words, `opensAt`                   | `src/worker/send-hours.ts`, `src/client/send-hours.tsx`                                                                                                                      |
 | `advanceRun`, `tickRuns`, runs going on                          | `src/worker/pipeline/flow-runs.ts`                                                                                                                                           |
 | A flow's message before it is sent: `flowMessage`                | `src/worker/pipeline/dispatch.ts`                                                                                                                                            |
 | "Send to me"                                                     | `src/worker/services/flow-send.ts`                                                                                                                                           |
@@ -71,6 +72,8 @@ The var `PREVIEW_FEATURES` in `wrangler.jsonc` has `flows` in it. Taking it out 
 - "Since entering" and exit events compare `occurred_at` with the `occurred_at` of the trigger event, as a rule's "unless" does. An older event that arrives late does not count.
 - `entry` is `once_at_a_time` (the default) or `every_time`, how rules behave.
 - `message` holds the message fields of the channel's kind (docs/CHANNELS.md). A message step may also have `retry_hours`, like `[3, 6, 12]`: when to try again after the provider said "not now for this person" (docs/RULES.md, "Not now"). Left out, it is not tried again.
+- A message step may have `send_hours`: the hours of the day it may go out ([below](#allowed-hours)). Left out, any hour.
+- `not_counted: true` on the flow leaves its messages out of the product's message cap: they do not count for it, and it does not stop them (docs/RULES.md, "Message cap"). Left out, they count like all others.
 
 ## Saving and checking are two things
 
@@ -135,13 +138,14 @@ All under `/api/products/:id`, with the session cookie.
 
 Test takes one stored event of the trigger's name and walks the draft as if every wait were over. It sends nothing and makes no run and no delivery; it writes only `flows.tested_at`, which an edit of the draft clears.
 
-- `path` lists the steps the person passes, in order. A condition says which side it `took` and, per entry, whether it `holds` and why not. A message has its filled-in `fields` and its `stops`: no address, unsubscribed, a missing value. A message that would be skipped does not end the flow.
+- `path` lists the steps the person passes, in order. A condition says which side it `took` and, per entry, whether it `holds` and why not. A message has its filled-in `fields` and its `stops`: no address, unsubscribed, a missing value, the message cap. `held_until` is when its allowed hours open, or `null` when it could go out now, and `cap` is `{ messages, days, sent }`, where the person stands under the cap, or `null`. A message that would be skipped does not end the flow.
 - `stops` beside it says what would keep the event from starting the flow (too old, a trigger condition) or has ended it since (an exit event). The path is shown all the same.
 - A draft with problems answers `409 flow_has_problems` with the `problems` of the check. The provider's template is not looked at here.
 
 **Send to me** (`POST …/send`) sends the messages on that path to one typed address, at once and without the waits, filled in with the event's person.
 
 - Only channels that send to `trait`, like `email`, take part. A kind with no address, like a webhook, never does.
+- It ignores allowed hours and the message cap, and counts for nothing.
 - Everything that can be refused is refused before the first message: a draft with problems, a wrong address, an address that unsubscribed.
 - The answer is `{ messages: [{ step_id, sent, reason }] }`. These messages are not rows in `deliveries`, and their unsubscribe link is the test user's.
 
@@ -158,7 +162,7 @@ Test takes one stored event of the trigger's name and walks the draft as if ever
 | Turn off, `finish`    | They go on to the end. The flow is `finishing` and takes nobody new                                     |
 | Delete                | Everyone stops                                                                                          |
 
-A flow is `finishing` until its runs **and their messages** are over; a message can be retried for about 8.6 hours, and with `retry_hours` for up to 72 and those 8.6. A stop or a delete does not wait for the slow tries: they are skipped at once (`flow_off`, `version_stopped`), and a flow that is off starts no new one. The cron then sets it to `off`. Publish and turn off raise `revision`, as on and off do for a rule. Turning off takes no revision, because stopping must always work.
+A flow is `finishing` until its runs **and their messages** are over; a message can be retried for about 8.6 hours, and with `retry_hours` for up to 72 and those 8.6. Allowed hours add the time until they open. A stop or a delete waits neither for the slow tries nor for a message held for its hours: they are skipped at once (`flow_off`, `version_stopped`), and one that was about to go out is no longer held for its hours but skipped the same way (`deliveries.stopped_as`), and a flow that is off starts no new one. The cron then sets it to `off`. Publish and turn off raise `revision`, as on and off do for a rule. Turning off takes no revision, because stopping must always work.
 
 `live_version` in an answer is the number of the last published version, `unpublished_changes` says whether the draft differs from it, and `people_inside` counts the active runs on every version.
 
@@ -251,7 +255,7 @@ The builder names no channel kind: the message editor, the template picker and t
 4. **`advanceRun`** reads the version the person entered, goes through the steps in memory up to the next wait, and stores the steps passed, the messages and the new place in one batch. Each statement applies only while the run still stands where it was read, so a message that comes twice moves the run once.
 5. **The cron** publishes the runs whose `due_at` has passed, up to 1000 a tick, and those whose lease (10 minutes) ran out because their message was lost.
 
-The first wait counts from when the event was received, as a rule's does. Waits in a row add up exactly. After a message, the next wait counts from that message.
+The first wait counts from when the event was received, as a rule's does. Waits in a row add up exactly. After a message, the next wait counts from that message, or from when its allowed hours open.
 
 Two messages with no wait between them may arrive in either order; the check warns about it.
 
@@ -266,9 +270,24 @@ Before every send, retries included, `dispatch` looks at the run, not at the flo
 | Active, or came to its end       | Goes out, unless an exit event has happened since (`exit_event_happened`)                                              |
 | Ended by an exit event or a stop | Skipped with that reason: `exit_event_happened`, `flow_off`, `held_too_long`, `removed_from_flow` or `version_stopped` |
 
-Then come the checks of a rule's message: channel, address, unsubscribed, missing value. A skipped message does not end the flow.
+Then come its allowed hours, and the checks of a rule's message: channel, address, unsubscribed, missing value, message cap. A skipped message does not end the flow.
 
 Exit events are looked for when they arrive, when a run goes on, and before a send, so the order in which events arrive does not matter.
+
+### Allowed hours
+
+`"send_hours": { "from": "09:00", "to": "21:00", "time_zone": "Asia/Kolkata" }` on a message step. Off by default. A message that falls due outside them waits until they open, and is then sent; none is skipped for it.
+
+- `from` is the first minute it may go out, `to` the first it may not. `to` before `from` goes over midnight. There are at least 60 minutes between them (`limits.sendHoursMinutes`), so the cron cannot miss them.
+- The time zone is one for the step, an IANA name. It is not the person's own.
+- Clock changes are followed: 09:00 is 09:00 on the wall before and after. When the clock jumps over the opening time, the hours open at the jump.
+- **Every try is held**, retries included. A held message is `scheduled` again with `due_at` and `held_until` at the opening, and that was no attempt. A slow try (`retry_hours`) that falls outside them can so go out later than its 72 hours.
+- **At the opening every check runs again**, exit events first. So someone who did what the message asks for overnight gets nothing.
+- The next wait counts from the opening, so the message after it neither overtakes it nor comes right behind it.
+- A person who came to the end of the flow is out of it, also while its last message is held. They can enter again.
+- Many held messages fall due in the same minute. The cron takes 1000 a tick (docs/RULES.md), so a large batch goes out over some minutes.
+
+A rule has no allowed hours: [convert it](#a-rule-becomes-a-flow) to give it some.
 
 ### The off switch
 

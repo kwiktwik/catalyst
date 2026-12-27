@@ -83,6 +83,13 @@ export const limits = {
   sendAttempts: 6,
   /** The slow ladder of one message, for "not now for this person": hours after its first try. */
   retryHours: { max: 72, steps: 10 },
+  /** The shortest allowed hours of a message (`send-hours.ts`). */
+  sendHoursMinutes: 60,
+  /**
+   * The cap on messages per person (`message-cap.ts`). A message is kept for
+   * `minRetentionDays`, a day longer than the longest cap looks back.
+   */
+  messageCap: { messages: { min: 1, max: 100 }, days: { min: 1, max: 30 } },
   /**
    * Message events (`pipeline/message-events.ts`): one page is claimed for
    * `leaseMs` and posted `atOnce` at a time. A failed one is tried again after

@@ -676,6 +676,22 @@ export const messageEvents = sqliteTable(
   ],
 )
 
+/**
+ * The most messages one person gets on a medium (`message-cap.ts`). No row: no
+ * cap. No foreign key, as in `agent_keys`.
+ */
+export const messageCaps = sqliteTable(
+  'message_caps',
+  {
+    productId: text('product_id').notNull(),
+    medium: text('medium').notNull(),
+    messages: integer('messages', { mode: 'number' }).notNull(),
+    days: integer('days', { mode: 'number' }).notNull(),
+    updatedAt: integer('updated_at', { mode: 'number' }).notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.productId, table.medium] })],
+)
+
 export const deliveryStatuses = [
   'scheduled',
   'queued',
@@ -711,7 +727,7 @@ export const deliveries = sqliteTable(
     /** JSON object of the rendered message fields, at most 4 KB. */
     rendered: text('rendered'),
     providerMessageId: text('provider_message_id'),
-    /** The adapter's detail; for `missing_variable` the path, for `no_address` the trait, for `unsubscribed` the medium. */
+    /** The adapter's detail; for `missing_variable` the path, for `no_address` the trait, for `unsubscribed` and `frequency_cap` the medium. */
     lastError: text('last_error'),
     sentAt: integer('sent_at', { mode: 'number' }),
     /** The provider's own spelling of the address, only when it differs from the one sent to. */
@@ -735,6 +751,13 @@ export const deliveries = sqliteTable(
     notNow: integer('not_now', { mode: 'number' }).notNull().default(0),
     /** Which of its ways the kind sent it, a key of the adapter's `routes`. `null` when the channel uses only one. */
     route: text('route'),
+    /** The end of the last time it was held for its allowed hours (`send-hours.ts`). While it is, also its `due_at`. */
+    heldUntil: integer('held_until', { mode: 'number' }),
+    /** Its flow was stopped while it was about to go out: it ends with this reason where it would be held for its hours. */
+    stoppedAs: text('stopped_as'),
+    /** The medium whose cap it counts for since its last try, and when that was (`message-cap.ts`). `null`: for none. */
+    countedOn: text('counted_on'),
+    countedAt: integer('counted_at', { mode: 'number' }),
   },
   (table) => [
     index('deliveries_status_due').on(table.status, table.dueAt),

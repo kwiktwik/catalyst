@@ -2,8 +2,10 @@ import type { DraftStep, FlowDraft } from '../../worker/flows/definition'
 import { isSame } from '../../worker/flows/same'
 import { conditionText, durationLabel } from '../../worker/flows/words'
 import { retryHoursWords } from '../../worker/retry-hours'
+import { type SendHours, sendHoursWords } from '../../worker/send-hours'
 import { type Difference, labelOf, valueText } from '../differences'
 import {
+  capWords,
   entryLabels,
   type StepChannel,
   type StepKind,
@@ -33,6 +35,9 @@ function shapeOf(steps: DraftStep[], both: ReadonlySet<string>): unknown[] {
 
 const retryWords = (hours: number[] | undefined) =>
   hours ? `Again ${retryHoursWords(hours)}` : 'Not again'
+
+const hoursWords = (hours: SendHours | undefined) =>
+  hours ? sendHoursWords(hours) : 'Any hour'
 
 export function flowDifferences(
   live: FlowDraft,
@@ -71,6 +76,8 @@ export function flowDifferences(
     (list) => list.map(name).join('\n') || 'Nothing',
   )
 
+  compare('Message cap', live.not_counted, next.not_counted, capWords)
+
   const before = allSteps(live.steps)
   const after = allSteps(next.steps)
   const kindOf = (channelId: string | null) => {
@@ -89,6 +96,9 @@ export function flowDifferences(
       ),
       ...(step.retry_hours
         ? [`If the provider says "not now": ${retryWords(step.retry_hours)}`]
+        : []),
+      ...(step.send_hours
+        ? [`Allowed hours: ${hoursWords(step.send_hours)}`]
         : []),
     ].join('\n')
   }
@@ -142,6 +152,12 @@ export function flowDifferences(
         was.retry_hours,
         step.retry_hours,
         retryWords,
+      )
+      compare(
+        `${label}, allowed hours`,
+        was.send_hours,
+        step.send_hours,
+        hoursWords,
       )
     }
   })

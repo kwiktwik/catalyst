@@ -376,6 +376,7 @@ const chosen: ReadonlySet<string> = new Set<ReasonCode>([
   'flow_off',
   'removed_from_flow',
   'version_stopped',
+  'frequency_cap',
 ])
 
 /** The step of a flow a row is from, or its rule. */
@@ -430,6 +431,7 @@ function stoppedMessages(
         attempts: 1,
         not_now: 0,
         due_at: null,
+        held_until: null,
         delivered_at: null,
         read_at: null,
         flow_id: top.step_id === null ? null : top.rule_id,
@@ -534,6 +536,9 @@ const detailCodes: ReasonCode[] = [
   'unsubscribed',
 ]
 
+/** A message held for its allowed hours before its first try, and once more on a retry. */
+const heldMs = 2 * 24 * 60 * 60 * 1000
+
 export async function productStatus(
   env: Bindings,
   productId: string,
@@ -579,7 +584,7 @@ export async function productStatus(
          AND CASE WHEN status = 'sent' THEN sent_at ELSE updated_at END >= ?2
        GROUP BY rule_id, flow_step_id, status, reason, detail`,
       now - limits.attention.windowMs,
-      now - limits.attention.windowMs - retriesMs,
+      now - limits.attention.windowMs - retriesMs - heldMs,
       JSON.stringify(detailCodes),
     ),
     of(

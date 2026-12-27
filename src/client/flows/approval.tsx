@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import { templateOf } from '../../worker/channels/templates'
 import type { DraftStep, FlowDraft } from '../../worker/flows/definition'
 import { conditionText } from '../../worker/flows/words'
+import { sendHoursWords } from '../../worker/send-hours'
 import {
   card,
   Differences,
@@ -18,7 +19,7 @@ import { Callout, Detail, Details } from '../ui'
 import { flowDifferences } from './diff'
 import { StepIcon } from './icons'
 import { people } from './model'
-import { entryLabels, stepWords } from './step-words'
+import { capWords, entryLabels, stepWords } from './step-words'
 import { allSteps } from './tree'
 
 /** On the approval page: what a person has to see before a flow is published or deleted. */
@@ -193,6 +194,7 @@ export function FlowDetails({
             <Detail label="Ends early on">
               {next.exit_events.join(' or ') || 'Nothing'}
             </Detail>
+            <Detail label="Message cap">{capWords(next.not_counted)}</Detail>
           </Details>
           <h3 className="font-medium">Steps</h3>
           <StepOutline
@@ -237,6 +239,9 @@ export function FlowDetails({
                   Step {numbers.get(step.id)}:{' '}
                   {stepWords(step, channels, kinds).title}
                 </h3>
+                {step.send_hours ? (
+                  <p>Goes out {sendHoursWords(step.send_hours)}.</p>
+                ) : null}
                 {template || fields ? (
                   <Preview
                     named

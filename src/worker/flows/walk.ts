@@ -1,5 +1,6 @@
 import type { MatchInput } from '../pipeline/match'
 import { conditionHolds } from '../pipeline/match'
+import { opensAt } from '../send-hours'
 import type { DraftStep, Flow, FlowStep, StepCondition } from './definition'
 
 /** Moving through the steps of a flow that has no gaps. Nothing here reads or writes. */
@@ -85,7 +86,8 @@ export type Walked = {
  *
  * `from` is when the first step was reached. A wait counts from the end of the
  * step before it, so waits in a row add up exactly; after a message it counts
- * from `now`, so a late message is not followed too soon by the next.
+ * from `now`, or from when its allowed hours open, so a late message is not
+ * followed too soon by the next, nor overtaken by it.
  */
 export function walk(
   steps: FlowStep[],
@@ -128,7 +130,7 @@ export function walk(
       }
       case 'message':
         walked.messages.push(step)
-        reached = now
+        reached = step.send_hours ? opensAt(step.send_hours, now) : now
         pass(step, 'done')
         break
       case 'condition': {

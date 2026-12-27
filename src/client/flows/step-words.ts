@@ -1,6 +1,7 @@
 import type { Field } from '../../worker/channels/types'
 import type { DraftStep, FlowDraft } from '../../worker/flows/definition'
 import { conditionText, durationLabel } from '../../worker/flows/words'
+import { sendHoursWords } from '../../worker/send-hours'
 
 /** The parts of a flow in words, for the builder and the approval page. */
 
@@ -13,6 +14,10 @@ export const entryLabels: Record<FlowDraft['entry'], string> = {
   once_at_a_time: 'Once at a time',
   every_time: 'Every time',
 }
+
+/** Whether the messages of a flow count for the cap of the product. */
+export const capWords = (notCounted: true | undefined): string =>
+  notCounted ? 'Not counted, and not stopped by it' : 'Counted'
 
 /** The first words a message says: its template's name, or its first text. */
 export function messageText(
@@ -44,7 +49,10 @@ export function stepWords(
       const text = messageText(step.message, kind)
       return {
         title: `Message · ${channel?.name ?? 'no channel'}`,
-        detail: text === '' ? null : text,
+        detail:
+          [text, step.send_hours && sendHoursWords(step.send_hours)]
+            .filter(Boolean)
+            .join(' · ') || null,
       }
     }
     case 'condition':

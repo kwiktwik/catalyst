@@ -7,6 +7,8 @@ import {
   type Fix,
   tooOldForFlowSentence,
 } from '../explain'
+import { isoTime } from '../http'
+import { type CapStanding, readCap } from '../message-cap'
 import { laterUnlessEvent } from '../pipeline/dispatch'
 import { type Condition, type MatchInput, tooOld } from '../pipeline/match'
 import type { PreviewField } from '../pipeline/message'
@@ -18,6 +20,7 @@ import {
   type Stop,
   type TriedEvent,
 } from '../rule-check'
+import { opensAt, type SendHours } from '../send-hours'
 import type { ChannelRow } from '../services/channels'
 import type { Flow, FlowStep, StepCondition } from './definition'
 
@@ -44,6 +47,12 @@ export type PathStep =
       fields: PreviewField[]
       /** What would skip this message. The person goes on to the next step all the same. */
       stops: FlowStop[]
+      /** `null`: it may go out at any hour. */
+      send_hours: SendHours | null
+      /** When its hours open, for a message that would wait for them now. */
+      held_until: string | null
+      /** The cap it counts for and what counts for this person now, `null` when there is none. */
+      cap: CapStanding | null
     }
   | {
       step_id: string
@@ -67,7 +76,10 @@ function forFlow({ fix, ...stop }: Stop): FlowStop {
     ...stop,
     fix: fix && {
       ...fix,
-      link: fix.link?.place === 'person' ? fix.link : null,
+      link:
+        fix.link?.place === 'person' || fix.link?.place === 'settings'
+          ? fix.link
+          : null,
     },
   }
 }
@@ -79,6 +91,7 @@ export async function tryFlow(
   /** The channels the flow was checked with. */
   channels: ReadonlyMap<string, ChannelRow>,
   event: TriedEvent,
+  now: number,
 ): Promise<{
   traits: Record<string, unknown>
   stops: FlowStop[]
@@ -143,14 +156,21 @@ export async function tryFlow(
       event,
     )
     const { id, name, kind } = channel
+    const cap = flow.not_counted
+      ? null
+      : await readCap(env, productId, adapter.medium, event.userId, now)
+    const opens = step.send_hours ? opensAt(step.send_hours, now) : now
     return {
       step_id: step.id,
       type: 'message',
       channel: { id, name, kind },
       fields: filled.fields,
       stops: (
-        await messageStops(env, productId, adapter, event.userId, filled)
+        await messageStops(env, productId, adapter, event.userId, filled, cap)
       ).map(forFlow),
+      send_hours: step.send_hours ?? null,
+      held_until: opens > now ? isoTime(opens) : null,
+      cap,
     }
   }
 

@@ -71,7 +71,14 @@ export async function sendFlowMessages(
   )
   if (!flow || problems.length > 0) throw unfinished(problems, 'send it')
   const event = await triggerEvent(env, productId, flow, event_id)
-  const { path, traits } = await tryFlow(env, productId, flow, channels, event)
+  const { path, traits } = await tryFlow(
+    env,
+    productId,
+    flow,
+    channels,
+    event,
+    Date.now(),
+  )
   const [product] = await getDb(env)
     .select({ name: products.name })
     .from(products)
