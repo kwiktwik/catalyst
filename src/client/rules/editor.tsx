@@ -12,6 +12,7 @@ import {
   templatesQuery,
 } from '../message-editor'
 import { useRuleList } from '../pages/Product'
+import { RetryHoursInput } from '../retry-hours'
 import {
   Button,
   ButtonLink,
@@ -54,6 +55,7 @@ type Body = {
   unless_event: string | null
   channel_id: string
   message: Message
+  retry_hours: number[] | string
 }
 
 /** Two bodies with the same text save the same rule. An empty message field is as good as none. */
@@ -116,6 +118,9 @@ export function RuleEditor({
   const [message, setMessage] = useState<Message>(
     startMessageOf(channelId) ?? {},
   )
+  const [retryHours, setRetryHours] = useState<number[] | string>(
+    rule?.retry_hours ?? [],
+  )
   const channel = channels.find((item) => item.id === channelId)
   const kind = kinds.find((item) => item.kind === channel?.kind)
 
@@ -127,6 +132,8 @@ export function RuleEditor({
     unless_event: unlessEvent.trim() === '' ? null : unlessEvent,
     channel_id: channelId,
     message,
+    // Nothing to keep for a channel that never says it, and no input to clear it with.
+    retry_hours: kind?.saysNotNow ? retryHours : [],
   }
   const current = fingerprint(body)
   const [saved, setSaved] = useState(current)
@@ -370,6 +377,13 @@ export function RuleEditor({
                     errorFor={fieldError}
                     onChange={setMessage}
                   />
+                  {kind.saysNotNow ? (
+                    <RetryHoursInput
+                      hours={rule?.retry_hours ?? []}
+                      onChange={setRetryHours}
+                      error={fieldError('retry_hours')}
+                    />
+                  ) : null}
                 </div>
               ) : null}
             </section>

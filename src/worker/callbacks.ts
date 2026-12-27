@@ -107,6 +107,7 @@ async function receive(c: Context<AppEnv, '/:channelId'>) {
           at: update.at,
           reason: update.reason,
           detail: update.detail,
+          not_now: update.notNow,
         }),
       )
     await queueReceipts(c.env, row.product_id, receipts)

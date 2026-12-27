@@ -34,6 +34,7 @@ function kindJson(adapter: ChannelAdapter) {
     ...(adapter.setup ? { setup: adapter.setup } : {}),
     ...(adapter.listTemplates ? { templates: true } : {}),
     ...(adapter.callback ? { callback: true } : {}),
+    ...(adapter.saysNotNow ? { saysNotNow: true } : {}),
   }
 }
 

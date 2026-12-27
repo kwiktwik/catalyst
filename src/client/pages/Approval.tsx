@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import { useParams } from 'react-router'
 import { templateOf } from '../../worker/channels/templates'
 import type { Field } from '../../worker/channels/types'
+import { retryHoursWords } from '../../worker/retry-hours'
 import { agentsPath } from '../agent-key'
 import { api, live, unwrap } from '../api'
 import {
@@ -57,6 +58,9 @@ function useKind(name: string | undefined) {
 }
 
 /** What an edit changes on a live rule, field by field. */
+const retryWords = (hours: number[] | null) =>
+  hours ? `Again ${retryHoursWords(hours)}` : 'Not again'
+
 function differences(
   before: Rule,
   after: Rule,
@@ -97,6 +101,11 @@ function differences(
       before: valueText(before.message[key]),
       after: valueText(after.message[key]),
     })),
+    {
+      label: 'If the provider says "not now"',
+      before: retryWords(before.retry_hours),
+      after: retryWords(after.retry_hours),
+    },
   ]
   // Two channels may have one name.
   return rows.filter(
@@ -179,6 +188,11 @@ function RuleDetails({
                 ? `${after.channel.name}${kind ? ` (${kind.label})` : ''}`
                 : 'A removed channel'}
             </Detail>
+            {after.retry_hours ? (
+              <Detail label='If the provider says "not now"'>
+                {retryWords(after.retry_hours)}
+              </Detail>
+            ) : null}
           </Details>
           {deleting ? (
             <p>Messages it has not sent yet are skipped.</p>

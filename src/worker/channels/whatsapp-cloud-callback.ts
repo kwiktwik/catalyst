@@ -7,6 +7,9 @@ import type { CallbackInput, CallbackResult, ChannelUpdate } from './types'
  * `whatsapp-cloud.ts` only.
  */
 
+/** Meta holds a marketing message back from someone who got many, whoever sent them. Later it may take it. */
+export const notNowCode = 131049
+
 type Json = Record<string, unknown>
 
 function record(value: unknown): Json | null {
@@ -100,6 +103,7 @@ function receiptOf(status: Json): ChannelUpdate | null {
       'WhatsApp could not deliver the message.'
     ).slice(0, 300),
     detail: text(record(error?.error_data)?.details).slice(0, 500) || undefined,
+    ...(error?.code === notNowCode ? { notNow: true } : {}),
   }
 }
 

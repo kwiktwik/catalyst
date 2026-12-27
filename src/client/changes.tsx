@@ -215,6 +215,7 @@ const fieldWords: Record<string, string> = {
   wait_seconds: 'wait',
   unless_event: '"unless" event',
   channel_id: 'channel',
+  retry_hours: 'retries',
   enabled: 'on or off',
 }
 

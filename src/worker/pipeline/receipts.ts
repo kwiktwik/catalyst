@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import type { Bindings } from '../env'
 import { limits } from '../limits'
+import { notNow } from './not-now'
 
 /**
  * What a provider says about a message after it accepted it. The callback route
@@ -14,6 +15,7 @@ const receipt = z.object({
   at: z.number(),
   reason: z.string().optional(),
   detail: z.string().optional(),
+  not_now: z.literal(true).optional(),
 })
 
 export const receiptsMessage = z.object({
@@ -56,16 +58,23 @@ export async function applyReceipts(
   await env.DB.batch(
     receipts.map((item) => {
       if (item.status === 'failed') {
+        const reason =
+          item.reason ?? 'The provider could not deliver the message.'
+        const detail = item.detail ?? null
+        if (item.not_now) {
+          return notNow(
+            env,
+            { reason, detail },
+            now,
+            `product_id = ?4 AND provider_message_id = ?5 AND status = 'sent' AND delivered_at IS NULL`,
+            productId,
+            item.id,
+          )
+        }
         return env.DB.prepare(
           `UPDATE deliveries SET status = 'failed', reason = ?3, last_error = ?4, updated_at = ?5
            WHERE product_id = ?1 AND provider_message_id = ?2 AND status = 'sent' AND delivered_at IS NULL`,
-        ).bind(
-          productId,
-          item.id,
-          item.reason ?? 'The provider could not deliver the message.',
-          item.detail ?? null,
-          now,
-        )
+        ).bind(productId, item.id, reason, detail, now)
       }
       return env.DB.prepare(
         `UPDATE deliveries SET

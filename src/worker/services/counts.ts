@@ -1,5 +1,5 @@
 import type { Bindings } from '../env'
-import { limits } from '../limits'
+import { limits, retriesMs } from '../limits'
 import { previewOn } from '../preview'
 
 /** What the list of flows and rules says about each: who is inside now, and what went out. */
@@ -9,9 +9,6 @@ export type SourceCounts = {
   people_inside: number
   sent_7_days: number
 }
-
-/** A message that used all its retries ends this long after its first try. */
-const retriesMs = limits.retryDelaysMs.reduce((sum, delay) => sum + delay, 0)
 
 /** By the id of a rule or flow. One without anything to count is left out. */
 export async function sourceCounts(

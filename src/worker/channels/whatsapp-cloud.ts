@@ -7,7 +7,7 @@ import type {
   TemplateList,
   TemplateListProblem,
 } from './types'
-import { receiveCallback } from './whatsapp-cloud-callback'
+import { notNowCode, receiveCallback } from './whatsapp-cloud-callback'
 import {
   componentsOf,
   pickerFields,
@@ -224,17 +224,18 @@ export function resultOf(answer: Answer, phone: string): SendResult {
   if (code !== null && isBrokenCode(code)) {
     return { ok: false, retryable: false, reason, detail, channelBroken: true }
   }
+  const notNow = code === notNowCode ? { notNow: true as const } : {}
   if (
     (code !== null && retryableCodes.has(code)) ||
     status === 429 ||
     status >= 500
   ) {
-    return { ok: false, retryable: true, reason, detail }
+    return { ok: false, retryable: true, reason, detail, ...notNow }
   }
   if (status === 401) {
     return { ok: false, retryable: false, reason, detail, channelBroken: true }
   }
-  return { ok: false, retryable: false, reason, detail }
+  return { ok: false, retryable: false, reason, detail, ...notNow }
 }
 
 function failure(answer: Answer): string | null {
@@ -429,6 +430,7 @@ export const whatsappCloud: ChannelAdapter = {
   label: 'WhatsApp',
   recipientTrait: 'phone',
   idempotent: false,
+  saysNotNow: true,
   setup: [
     {
       need: 'A Meta app with a WhatsApp number',

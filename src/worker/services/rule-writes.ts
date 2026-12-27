@@ -13,6 +13,7 @@ import { isoTime } from '../http'
 import { limits } from '../limits'
 import { type Condition, conditionOps, conditionPath } from '../pipeline/match'
 import { messageTemplateProblem } from '../pipeline/message'
+import { retryHoursProblem } from '../retry-hours'
 import { parseObject, ruleReach, tryRule } from '../rule-check'
 import {
   type Actor,
@@ -67,6 +68,7 @@ export const newRuleBody = z.object({
   unless_event: z.unknown().default(null),
   channel_id: channelField,
   message: messageField.default({}),
+  retry_hours: z.unknown().default(null),
   enabled: enabledField.default(true),
 })
 
@@ -78,6 +80,7 @@ export const ruleEditBody = z.object({
   unless_event: z.unknown().optional(),
   channel_id: channelField.optional(),
   message: messageField.optional(),
+  retry_hours: z.unknown().optional(),
   enabled: enabledField.optional(),
   /** The one the edit was made from. Without it the edit is saved whatever happened since. */
   revision: revisionField,
@@ -182,6 +185,14 @@ function checkUnless(raw: unknown): string | null {
   return name
 }
 
+/** The slow ladder as it is stored, or `null` for none (an empty list is none too). */
+function checkRetryHours(raw: unknown): string | null {
+  if (raw == null || (Array.isArray(raw) && raw.length === 0)) return null
+  const problem = retryHoursProblem(raw)
+  if (problem) throw invalid('retry_hours', problem)
+  return JSON.stringify(raw)
+}
+
 type Draft = {
   name: string
   event_name: string
@@ -190,6 +201,7 @@ type Draft = {
   unless_event: unknown
   channel_id: string
   message: Json
+  retry_hours: unknown
 }
 
 /** Name, event, conditions and timing: what needs no lookup, as it is stored. */
@@ -224,6 +236,7 @@ function checkBasics(draft: Draft) {
     conditions: JSON.stringify(draft.conditions.map(checkCondition)),
     waitSeconds: checkWait(draft.wait_seconds),
     unlessEvent: checkUnless(draft.unless_event),
+    retryHours: checkRetryHours(draft.retry_hours),
   }
 }
 
@@ -411,7 +424,7 @@ export async function createRule(
       SELECT ${row.id}, ${productId}, ${row.name}, ${row.eventName}, ${row.conditions},
         ${row.waitSeconds}, ${row.unlessEvent}, ${row.channelId}, ${row.message},
         ${row.enabled ? 1 : 0}, NULL, ${now}, ${now}, NULL, ${row.revision},
-        ${requestId}, NULL
+        ${requestId}, NULL, ${row.retryHours}
       WHERE (
         SELECT count(*) FROM rules
         WHERE product_id = ${productId} AND deleted_at IS NULL AND retired_at IS NULL
@@ -457,6 +470,7 @@ const editable = {
   unless_event: 'unlessEvent',
   channel_id: 'channelId',
   message: 'message',
+  retry_hours: 'retryHours',
 } as const satisfies Record<string, keyof RuleRow>
 
 /**
@@ -485,6 +499,10 @@ export async function planRuleEdit(
       body.unless_event === undefined ? row.unlessEvent : body.unless_event,
     channel_id: body.channel_id ?? row.channelId,
     message: body.message ?? parseObject(row.message),
+    retry_hours:
+      body.retry_hours === undefined
+        ? JSON.parse(row.retryHours ?? 'null')
+        : body.retry_hours,
   }
   const next = {
     ...checkBasics(draft),

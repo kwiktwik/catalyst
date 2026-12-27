@@ -19,6 +19,8 @@ export type Kind = {
   messageFields: Field[]
   /** The provider's templates can be listed. */
   templates?: boolean
+  /** The provider may answer "not now for this person". */
+  saysNotNow?: boolean
 }
 
 export type Channel = {
@@ -65,6 +67,7 @@ export type Rule = {
   channel_id: string
   channel: { name: string; kind: string } | null
   message: Record<string, unknown>
+  retry_hours: number[] | null
   enabled: boolean
   created_at: string
   updated_at: string

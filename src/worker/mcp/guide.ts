@@ -231,7 +231,7 @@ export async function flowGuide(
       `- "exit_events": up to ${limits.exitEventsPerFlow} event names. When the person sends one, they leave at once and get nothing more. Use it for what the messages want them to do.`,
       `- "steps": up to ${limits.stepsPerFlow} in all, done in order. Each has an "id" of your own, different from all others in the flow, and a "type":`,
       `  - "wait": "seconds", 1 or more. All waits on one way through add up to at most ${days} days.`,
-      '  - "message": "channel_id" from list_channels, and "message" with the messageFields of that channel’s kind (list_channel_kinds). For a kind with templates, list_templates has them.',
+      '  - "message": "channel_id" from list_channels, and "message" with the messageFields of that channel’s kind (list_channel_kinds). For a kind with templates, list_templates has them. For a kind with "saysNotNow", "retry_hours" like [3, 6, 12] tries again that many hours after the first try when the provider says "not now for this person".',
       `  - "condition": "all" is a list of 1 to ${limits.conditionsPerRule}. When all hold the person takes the steps in "yes", else those in "no"; either may be empty. After it they go on with the next step. Conditions go at most ${limits.conditionLevelsPerFlow} levels deep.`,
       '  - "end": the person leaves here.',
       '',

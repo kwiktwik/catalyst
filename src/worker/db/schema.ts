@@ -291,6 +291,8 @@ export const rules = sqliteTable(
      * waiting messages may still go out.
      */
     retiredAt: integer('retired_at', { mode: 'number' }),
+    /** JSON array of hours (`retry-hours.ts`): when to try again after the provider said "not now for this person". `null`: never. */
+    retryHours: text('retry_hours'),
   },
   (table) => [
     index('rules_product_event').on(table.productId, table.eventName),
@@ -672,6 +674,11 @@ export const deliveries = sqliteTable(
      */
     flowRunId: text('flow_run_id'),
     flowStepId: text('flow_step_id'),
+    /** The slow ladder of its rule or step, as it was at the last try, and when the first try was (`pipeline/not-now.ts`). */
+    retryHours: text('retry_hours'),
+    firstTriedAt: integer('first_tried_at', { mode: 'number' }),
+    /** How often the provider said "not now for this person" and a later try was planned. */
+    notNow: integer('not_now', { mode: 'number' }).notNull().default(0),
   },
   (table) => [
     index('deliveries_status_due').on(table.status, table.dueAt),
@@ -688,7 +695,7 @@ export const deliveries = sqliteTable(
       table.productId,
       table.providerAddress,
     ),
-    // The last message a channel sent, and whether a product ever sent one. A row enters it once, when it is sent.
+    // The last message a channel sent, and whether a product ever sent one. A row enters it when it is sent.
     index('deliveries_product_channel_sent')
       .on(table.productId, table.channelId, table.sentAt)
       .where(sql`sent_at IS NOT NULL`),

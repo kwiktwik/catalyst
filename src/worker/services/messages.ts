@@ -84,6 +84,8 @@ export function deliveryJson(row: Joined) {
     status: d.status,
     reason: d.reason,
     attempts: d.attempts,
+    /** Slow retries planned so far, after a "not now for this person". `attempts` counts from the last one. */
+    not_now: d.notNow,
     to_address: d.toAddress,
     rendered: parseObject(d.rendered),
     provider_message_id: d.providerMessageId,

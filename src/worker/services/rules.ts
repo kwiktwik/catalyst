@@ -38,6 +38,9 @@ export function ruleJson(
     /** `null` when the channel was removed. */
     channel: channel ? { name: channel.name, kind: channel.kind } : null,
     message: parseObject(row.message),
+    /** Hours after the first try. `null`: a "not now" of the provider is final. */
+    retry_hours:
+      row.retryHours === null ? null : (JSON.parse(row.retryHours) as number[]),
     enabled: row.enabled,
     /** When Test was last run on the rule as it is now; `null` after an edit. */
     tested_at: isoTime(row.testedAt),

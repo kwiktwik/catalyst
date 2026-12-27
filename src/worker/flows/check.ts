@@ -2,6 +2,7 @@ import { type ChannelAdapter, getChannel } from '../channels'
 import { limits } from '../limits'
 import type { Condition } from '../pipeline/match'
 import { messageTemplateProblem } from '../pipeline/message'
+import { retryHoursProblem } from '../retry-hours'
 import { checkFields } from '../services/channel-fields'
 import type { ChannelRow } from '../services/channels'
 import { Refusal } from '../services/refusal'
@@ -172,6 +173,8 @@ export function checkFlow(
   }
 
   function checkMessage(step: DraftStep & { type: 'message' }) {
+    const ladder = step.retry_hours && retryHoursProblem(step.retry_hours)
+    if (ladder) add(step.id, 'retry_hours', ladder)
     const channel = channels.get(step.channel_id ?? '')
     const adapter = channel && getChannel(channel.kind)
     if (!channel || !adapter) {

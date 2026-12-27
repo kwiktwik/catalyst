@@ -79,6 +79,8 @@ export const limits = {
   ],
   /** Attempts a delivery gets: the first and one after each step of `retryDelaysMs`. */
   sendAttempts: 6,
+  /** The slow ladder of one message, for "not now for this person": hours after its first try. */
+  retryHours: { max: 72, steps: 10 },
   /** `deliveries.rendered`, the message as sent. */
   renderedBytes: 4 * 1024,
   /** `events.outcomes`, what an event did, and one value in it. */
@@ -121,6 +123,11 @@ export const limits = {
   /** Rows one prune run removes from one table; the next night carries on. */
   pruneRowsPerTable: 100_000,
 } as const
+
+/** Every quick and every slow retry: a message ends at most this long after its first try. */
+export const retriesMs =
+  limits.retryDelaysMs.reduce((sum, delay) => sum + delay, 0) +
+  limits.retryHours.max * 60 * 60 * 1000
 
 function retentionDays(raw: string | undefined, fallback: number): number {
   const text = raw?.trim() ?? ''

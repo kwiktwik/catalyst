@@ -261,6 +261,8 @@ export type ExplainedDelivery = {
   reason: string | null
   last_error: string | null
   attempts: number
+  /** How often the provider said "not now for this person" and a later try was planned. */
+  not_now: number
   due_at: string | null
   delivered_at: string | null
   read_at: string | null
@@ -294,7 +296,11 @@ export function deliverySentence(
     case 'scheduled': {
       if (!delivery.due_at) return 'Waiting for its time to send.'
       const due = time(delivery.due_at)
-      if (delivery.attempts === 0) return `Scheduled for ${due}.`
+      if (delivery.attempts === 0) {
+        return delivery.not_now === 0
+          ? `Scheduled for ${due}.`
+          : `The provider did not take it for this person now. Trying again at ${due}.${detail ? ` It said: ${detail}` : ''}`
+      }
       const next = `Retrying at ${due}, attempt ${delivery.attempts + 1} of ${limits.sendAttempts}.`
       return detail ? `${next} Last error: ${detail}` : next
     }
@@ -386,7 +392,7 @@ export function deliverySteps(
   /** When the person entered the flow; `null` for a rule's message. */
   enteredAt: string | null = null,
 ): Step[] {
-  const { status, attempts, sent_at, delivered_at, read_at } = delivery
+  const { status, attempts, not_now, sent_at, delivered_at, read_at } = delivery
   const steps: Step[] = []
   const from =
     delivery.rule_name === null
@@ -426,13 +432,21 @@ export function deliverySteps(
       steps.push({ at: last, text: 'Being sent' })
       break
     case 'scheduled':
+      if (attempts === 0 && not_now > 0) {
+        steps.push({ at: last, text: 'The provider said not now' })
+      }
       if (attempts > 0) {
         steps.push({ at: last, text: `Attempt ${attempts} failed` })
       }
       if (delivery.due_at) {
         steps.push({
           at: delivery.due_at,
-          text: attempts > 0 ? `Attempt ${attempts + 1} is due` : 'Due to send',
+          text:
+            attempts > 0
+              ? `Attempt ${attempts + 1} is due`
+              : not_now > 0
+                ? 'Next try'
+                : 'Due to send',
         })
       }
       break

@@ -16,6 +16,7 @@ import type { TemplateValues } from '../template'
 import { unsubscribeUrlFor } from '../unsubscribe/token'
 import { eventsSince, isLate, type RunEnd } from './flow-runs'
 import { cappedJson, renderMessage } from './message'
+import { notNow } from './not-now'
 
 /**
  * The sends consumer for one delivery (PRD section 6, `dispatch`): claim it,
@@ -58,6 +59,7 @@ type RuleRow = {
   unless_event: string | null
   channel_id: string
   message: string
+  retry_hours: string | null
   enabled: number
   deleted_at: number | null
 }
@@ -211,11 +213,13 @@ export function retryDelayMs(attempts: number): number | null {
 /**
  * The adapter's answer as one `UPDATE`: `sent`; `failed` when it is not
  * retryable; back to `scheduled` on the retry ladder while attempts are left;
- * `failed: retries_exhausted` after the last attempt.
+ * `failed: retries_exhausted` after the last attempt. "Not now for this person"
+ * goes on the message's slow ladder instead, when it has one.
  */
 function resultUpdate(
   env: Bindings,
   row: DeliveryRow,
+  retryHours: string | null,
   result: SendResult,
   now: number,
 ): D1PreparedStatement {
@@ -229,6 +233,16 @@ function resultUpdate(
       result.providerMessageId,
       now,
       result.providerAddress ?? null,
+    )
+  }
+  if (result.notNow && retryHours !== null) {
+    const { reason, detail = null } = result
+    return notNow(
+      env,
+      { reason, detail },
+      now,
+      `id = ?4 AND status = 'sending'`,
+      row.id,
     )
   }
   if (result.retryable) {
@@ -307,6 +321,7 @@ async function flowMessage(
     unless_event: null,
     channel_id: step.channel_id,
     message: JSON.stringify(step.message),
+    retry_hours: step.retry_hours ? JSON.stringify(step.retry_hours) : null,
     enabled: 1,
     deleted_at: null,
   }
@@ -343,7 +358,7 @@ export async function dispatch(
   } else {
     // A deleted product has no live rule: its waiting deliveries end here.
     rule = await env.DB.prepare(
-      `SELECT r.id, r.name, r.unless_event, r.channel_id, r.message, r.enabled, r.deleted_at
+      `SELECT r.id, r.name, r.unless_event, r.channel_id, r.message, r.retry_hours, r.enabled, r.deleted_at
        FROM rules r JOIN products p ON p.id = r.product_id AND p.deleted_at IS NULL
        WHERE r.id = ?1 AND r.product_id = ?2`,
     )
@@ -475,7 +490,8 @@ export async function dispatch(
 
   // Stored before the call, so a crash mid-send still shows what was being sent.
   await env.DB.prepare(
-    `UPDATE deliveries SET channel_id = ?2, to_address = ?3, rendered = ?4, updated_at = ?5
+    `UPDATE deliveries SET channel_id = ?2, to_address = ?3, rendered = ?4, updated_at = ?5,
+       retry_hours = ?6, first_tried_at = coalesce(first_tried_at, ?5)
      WHERE id = ?1 AND status = 'sending'`,
   )
     .bind(
@@ -484,6 +500,7 @@ export async function dispatch(
       to,
       cappedJson(rendered.message, limits.renderedBytes),
       now,
+      rule.retry_hours,
     )
     .run()
 
@@ -511,7 +528,7 @@ export async function dispatch(
   })
 
   // 4. The result, and a broken channel turned to `error`, together.
-  const writes = [resultUpdate(env, row, result, now)]
+  const writes = [resultUpdate(env, row, rule.retry_hours, result, now)]
   if (!result.ok && result.channelBroken) {
     writes.push(
       env.DB.prepare(

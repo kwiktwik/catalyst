@@ -49,6 +49,9 @@ function draftFrom(row: RuleRow): FlowDraft {
         channel_id: row.channelId,
         // Checked by `createFlow`, like every draft.
         message: parseObject(row.message) as Record<string, string>,
+        ...(row.retryHours === null
+          ? {}
+          : { retry_hours: JSON.parse(row.retryHours) as number[] }),
       },
     ],
   }
