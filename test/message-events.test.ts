@@ -241,7 +241,7 @@ it('tries an event again when the URL fails, with the same id, until it recovers
   expect(await read(setup)).toMatchObject({
     waiting: 1,
     last_ok_at: null,
-    last_error: 'The webhook answered 500.',
+    last_error: 'The URL answered 500.',
   })
 
   // Not before its next try is due, a minute later; then five minutes after that one.

@@ -2,6 +2,7 @@ import { env } from 'cloudflare:test'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { call } from './api'
 import { fakeCalls } from './fixtures/fake-channel'
+import { productRows } from './retention'
 import { createRuleOk, deliveryRows, drainAll } from './rules'
 import {
   type EmailSetup,
@@ -157,6 +158,9 @@ it('every way a person has back also undoes the unsubscribe of their address', a
     expect((await back()).status, name).toBe(200)
     expect(await addressRows(setup.productId), name).toEqual([])
   }
+  // The log has the one a person made, also when only the address had a row.
+  const { changes = [] } = await productRows(setup.productId)
+  expect(changes.filter((row) => row.action === 'resubscribed')).toHaveLength(1)
   expect(await sendTo(setup, 'u_1')).toMatchObject({ status: 'sent' })
 })
 

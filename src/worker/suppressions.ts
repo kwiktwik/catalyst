@@ -105,6 +105,14 @@ export function suppress(
     .onConflictDoNothing()
 }
 
+/** Whether `unsuppress` has a row to remove, for the log: asked before it runs. */
+export async function hasUnsubscribed(env: Bindings, recipient: Recipient) {
+  const { productId, medium, userId } = recipient
+  const addresses = await addressesOf(env, productId, medium, [userId])
+  return sql`(EXISTS (SELECT 1 FROM ${suppressions} WHERE ${rowOf(recipient)})
+    OR EXISTS (SELECT 1 FROM ${addressSuppressions} WHERE ${addressRows(productId, medium, addresses)}))`
+}
+
 /**
  * The statements that let a person get messages again. The unsubscribe of the
  * address they have now goes too: it would stop them all the same.

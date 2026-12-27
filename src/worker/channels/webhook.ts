@@ -2,10 +2,10 @@ import {
   type Answer,
   connectProblem,
   minSecretLength,
-  networkSentence,
+  noAnswerSentence,
+  type Poster,
   type SignedTarget,
   signedPost,
-  timeoutSentence,
   urlProblem,
 } from '../signed-post'
 import { registerChannel } from './registry'
@@ -15,6 +15,11 @@ import type { ChannelAdapter, SendResult } from './types'
  * Kind `webhook`: POSTs each message as signed JSON to the customer's own URL.
  * The worked example in docs/CHANNELS.md.
  */
+
+const poster: Poster = {
+  name: 'The webhook',
+  userAgent: 'Catalyst-Webhook/1',
+}
 
 function readConfig(config: Record<string, unknown>): SignedTarget {
   return {
@@ -28,14 +33,11 @@ const brokenStatuses = new Set([401, 403, 404, 410])
 
 /** PRD section 7: 2xx sent; 408, 429, 5xx, timeout and network error retryable; any other status failed. */
 export function resultOf(answer: Answer): SendResult {
-  if (answer.kind === 'timeout') {
-    return { ok: false, retryable: true, reason: timeoutSentence }
-  }
-  if (answer.kind === 'network') {
+  if (answer.kind !== 'status') {
     return {
       ok: false,
       retryable: true,
-      reason: networkSentence(answer.message),
+      reason: noAnswerSentence(answer, poster),
     }
   }
   const { status, body } = answer
@@ -121,7 +123,7 @@ export const webhook: ChannelAdapter = {
   ],
 
   async verify(raw) {
-    const problem = await connectProblem(readConfig(raw))
+    const problem = await connectProblem(readConfig(raw), poster)
     return problem ? { ok: false, reason: problem } : { ok: true }
   },
 
@@ -136,14 +138,19 @@ export const webhook: ChannelAdapter = {
         channelBroken: true,
       }
     }
-    const answer = await signedPost(config, deliveryId, {
-      delivery_id: deliveryId,
-      product_id: context.product.id,
-      rule: context.rule,
-      event: context.event,
-      user: context.user,
-      text: typeof message.text === 'string' ? message.text : null,
-    })
+    const answer = await signedPost(
+      config,
+      deliveryId,
+      {
+        delivery_id: deliveryId,
+        product_id: context.product.id,
+        rule: context.rule,
+        event: context.event,
+        user: context.user,
+        text: typeof message.text === 'string' ? message.text : null,
+      },
+      poster,
+    )
     return resultOf(answer)
   },
 }

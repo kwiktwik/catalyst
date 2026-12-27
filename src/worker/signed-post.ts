@@ -2,10 +2,13 @@ import { hmacSha256Hex } from './crypto'
 import { limits } from './limits'
 
 /**
- * A signed POST to a URL of the customer's own server: a message on a webhook
- * channel (`channels/webhook.ts`) and a message event (`pipeline/message-events.ts`).
- * The server checks both the same way (docs/CHANNELS.md, "Verify the signature").
+ * A signed POST to a URL of the customer's own server: the channel kind that
+ * sends that way and message events (`pipeline/message-events.ts`) share it, so
+ * a server checks both the same way (docs/CHANNELS.md, "Verify the signature").
  */
+
+/** Who posts: `name` starts the sentence about an answer. */
+export type Poster = { name: string; userAgent: string }
 
 export const minSecretLength = 16
 const detailChars = 500
@@ -49,6 +52,7 @@ export async function signedPost(
   target: SignedTarget,
   idempotencyKey: string,
   payload: unknown,
+  { userAgent }: Poster,
 ): Promise<Answer> {
   const body = JSON.stringify(payload)
   const timestamp = String(Math.floor(Date.now() / 1000))
@@ -60,7 +64,7 @@ export async function signedPost(
       signal: AbortSignal.timeout(limits.sendTimeoutMs),
       headers: {
         'Content-Type': 'application/json',
-        'User-Agent': 'Catalyst-Webhook/1',
+        'User-Agent': userAgent,
         'Idempotency-Key': idempotencyKey,
         'X-Catalyst-Timestamp': timestamp,
         'X-Catalyst-Signature': `sha256=${signature}`,
@@ -87,28 +91,31 @@ export async function signedPost(
   }
 }
 
-export const timeoutSentence = `The webhook did not answer within ${limits.sendTimeoutMs / 1000} seconds.`
-
-export function networkSentence(message: string): string {
-  return `The webhook could not be reached (${message}).`
+/** Why no status came back. */
+export function noAnswerSentence(
+  answer: Exclude<Answer, { kind: 'status' }>,
+  { name }: Poster,
+): string {
+  return answer.kind === 'timeout'
+    ? `${name} did not answer within ${limits.sendTimeoutMs / 1000} seconds.`
+    : `${name} could not be reached (${answer.message}).`
 }
 
 /** Why the URL and the secret cannot be saved, or `null`: the rules above, then a signed ping that must answer 2xx. */
 export async function connectProblem(
   target: SignedTarget,
+  poster: Poster,
 ): Promise<string | null> {
   const problem = urlProblem(target.url)
   if (problem) return problem
   if (target.secret.length < minSecretLength) {
     return `Use a signing secret of at least ${minSecretLength} characters.`
   }
-  const answer = await signedPost(target, `ping_${crypto.randomUUID()}`, {
-    type: 'ping',
-  })
-  if (answer.kind === 'timeout') return timeoutSentence
-  if (answer.kind === 'network') return networkSentence(answer.message)
+  const key = `ping_${crypto.randomUUID()}`
+  const answer = await signedPost(target, key, { type: 'ping' }, poster)
+  if (answer.kind !== 'status') return noAnswerSentence(answer, poster)
   if (answer.status < 200 || answer.status >= 300) {
-    return `The webhook answered ${answer.status} to the signed ping. It must answer 2xx.`
+    return `${poster.name} answered ${answer.status} to the signed ping. It must answer 2xx.`
   }
   return null
 }

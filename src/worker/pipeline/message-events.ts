@@ -1,13 +1,8 @@
 import { z } from 'zod'
 import type { Bindings } from '../env'
 import { limits } from '../limits'
-import { openSecret } from '../services/message-events'
-import {
-  networkSentence,
-  type SignedTarget,
-  signedPost,
-  timeoutSentence,
-} from '../signed-post'
+import { openSecret, poster } from '../services/message-events'
+import { noAnswerSentence, type SignedTarget, signedPost } from '../signed-post'
 
 /**
  * Message events (docs/MESSAGE_EVENTS.md): what became of a message, posted to
@@ -95,12 +90,16 @@ async function post(
   productId: string,
   row: EventRow,
 ): Promise<string | null> {
-  const answer = await signedPost(target, row.id, payloadOf(productId, row))
-  if (answer.kind === 'timeout') return timeoutSentence
-  if (answer.kind === 'network') return networkSentence(answer.message)
+  const answer = await signedPost(
+    target,
+    row.id,
+    payloadOf(productId, row),
+    poster,
+  )
+  if (answer.kind !== 'status') return noAnswerSentence(answer, poster)
   return answer.status >= 200 && answer.status < 300
     ? null
-    : `The webhook answered ${answer.status}.`
+    : `${poster.name} answered ${answer.status}.`
 }
 
 const delays = JSON.stringify(limits.messageEvents.retryDelaysMs)

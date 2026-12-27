@@ -16,7 +16,12 @@ import { findStep } from '../flows/walk'
 import { isoTime } from '../http'
 import { limits } from '../limits'
 import { isMessage } from '../pipeline/converted'
-import { listSuppressions, suppress, unsuppress } from '../suppressions'
+import {
+  hasUnsubscribed,
+  listSuppressions,
+  suppress,
+  unsuppress,
+} from '../suppressions'
 import { deleteUser } from '../user-data'
 import { type Actor, recordChange } from './changes'
 import {
@@ -428,26 +433,28 @@ export async function setSubscription(
   checkMedium(medium)
   const now = Date.now()
   const recipient = { productId, medium, userId }
-  await getDb(env).batch([
-    recordChange(env, {
-      productId,
-      actor,
-      action,
-      target: 'user',
-      userId,
-      details: { medium },
-      now,
-    }),
-    ...(action === 'unsubscribed'
-      ? [
-          suppress(
-            env,
-            recipient,
-            actor.type === 'agent' ? 'api' : 'dashboard',
-            now,
-          ),
-        ]
-      : await unsuppress(env, recipient)),
+  const db = getDb(env)
+  const change = {
+    productId,
+    actor,
+    action,
+    target: 'user',
+    userId,
+    details: { medium },
+    now,
+  } as const
+  if (action === 'unsubscribed') {
+    const source = actor.type === 'agent' ? 'api' : 'dashboard'
+    await db.batch([
+      suppress(env, recipient, source, now),
+      recordChange(env, change),
+    ])
+    return
+  }
+  // Two rows may go, so the log is asked first whether there is one.
+  await db.batch([
+    recordChange(env, change, await hasUnsubscribed(env, recipient)),
+    ...(await unsuppress(env, recipient)),
   ])
 }
 

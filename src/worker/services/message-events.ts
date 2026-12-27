@@ -6,11 +6,16 @@ import { messageEvents, messageEventUrls, products } from '../db/schema'
 import type { Bindings } from '../env'
 import { isoTime } from '../http'
 import { limits } from '../limits'
-import { connectProblem } from '../signed-post'
+import { connectProblem, type Poster } from '../signed-post'
 import { type Actor, recordChange } from './changes'
 import { invalid, Refusal } from './refusal'
 
 /** Where a product gets its message events (docs/MESSAGE_EVENTS.md). The posting is `pipeline/message-events.ts`. */
+
+export const poster: Poster = {
+  name: 'The URL',
+  userAgent: 'Catalyst-Events/1',
+}
 
 const text = (what: string) =>
   z
@@ -90,7 +95,7 @@ export async function setMessageEvents(
     if (!opened) throw invalid('secret', 'Enter a signing secret.')
     secret = opened
   }
-  const problem = await connectProblem({ url: input.url, secret })
+  const problem = await connectProblem({ url: input.url, secret }, poster)
   if (problem) throw new Refusal(422, 'verify_failed', problem)
 
   const now = Date.now()
