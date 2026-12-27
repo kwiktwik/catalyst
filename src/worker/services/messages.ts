@@ -89,6 +89,9 @@ export function deliveryJson(row: Joined) {
     to_address: d.toAddress,
     rendered: parseObject(d.rendered),
     provider_message_id: d.providerMessageId,
+    /** Which way the kind sent it, as a key and in words. `null` when its channel uses only one. */
+    route: d.route,
+    route_label: d.route === null ? null : (kind?.routes?.[d.route] ?? d.route),
     last_error: d.lastError,
     due_at: isoTime(d.dueAt),
     sent_at: isoTime(d.sentAt),

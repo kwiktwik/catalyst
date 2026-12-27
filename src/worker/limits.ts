@@ -41,6 +41,8 @@ export const limits = {
   /** One page of a provider's list (templates, an account's numbers), and the pages read before it is cut. */
   templatesPerPage: 100,
   templatePages: 10,
+  /** The category of a template, read before a send: how long that may take, and how long and how many are remembered. */
+  templateCategory: { timeoutMs: 3000, keptMs: 10 * 60_000, kept: 1000 },
   /** A provider's callback request; Meta sends up to 3 MB. */
   callbackBodyBytes: 3 * 1024 * 1024,
   /** Receipts in one queue message. */

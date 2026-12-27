@@ -10,6 +10,22 @@ import type { CallbackInput, CallbackResult, ChannelUpdate } from './types'
 /** Meta holds a marketing message back from someone who got many, whoever sent them. Later it may take it. */
 export const notNowCode = 131049
 
+/** The ways a message can go: `deliveries.route`. */
+export const routes = {
+  messages: 'WhatsApp Cloud API',
+  marketing_messages: 'Marketing Messages API',
+}
+
+/** The way Meta really sent it, from what it charges for. It may route a marketing message through the Cloud API by itself. */
+function routeOf(status: Json): keyof typeof routes | undefined {
+  switch (record(status.pricing)?.category) {
+    case 'marketing_lite':
+      return 'marketing_messages'
+    case 'marketing':
+      return 'messages'
+  }
+}
+
 type Json = Record<string, unknown>
 
 function record(value: unknown): Json | null {
@@ -89,6 +105,7 @@ function receiptOf(status: Json): ChannelUpdate | null {
     type: 'receipt' as const,
     providerMessageId: id,
     at: timeOf(status.timestamp),
+    route: routeOf(status),
   }
   if (name === 'delivered' || name === 'read') return { ...base, status: name }
   if (name === 'played') return { ...base, status: 'read' }

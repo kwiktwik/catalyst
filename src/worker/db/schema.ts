@@ -679,6 +679,8 @@ export const deliveries = sqliteTable(
     firstTriedAt: integer('first_tried_at', { mode: 'number' }),
     /** How often the provider said "not now for this person" and a later try was planned. */
     notNow: integer('not_now', { mode: 'number' }).notNull().default(0),
+    /** Which of its ways the kind sent it, a key of the adapter's `routes`. `null` when the channel uses only one. */
+    route: text('route'),
   },
   (table) => [
     index('deliveries_status_due').on(table.status, table.dueAt),

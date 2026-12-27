@@ -226,13 +226,14 @@ function resultUpdate(
   if (result.ok) {
     return env.DB.prepare(
       `UPDATE deliveries SET status = 'sent', reason = NULL, last_error = NULL, lease_until = NULL,
-         provider_message_id = ?2, sent_at = ?3, updated_at = ?3, provider_address = ?4
+         provider_message_id = ?2, sent_at = ?3, updated_at = ?3, provider_address = ?4, route = ?5
        WHERE id = ?1 AND status = 'sending'`,
     ).bind(
       row.id,
       result.providerMessageId,
       now,
       result.providerAddress ?? null,
+      result.route ?? null,
     )
   }
   if (result.notNow && retryHours !== null) {

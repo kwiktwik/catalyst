@@ -91,6 +91,7 @@ function messageJson(
     channel_removed: delivery.channel_removed,
     attempts: delivery.attempts,
     not_now: delivery.not_now,
+    sent_through: delivery.route_label,
     due_at: delivery.due_at,
     sent_at: delivery.sent_at,
     delivered_at: delivery.delivered_at,

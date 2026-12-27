@@ -16,6 +16,7 @@ const receipt = z.object({
   reason: z.string().optional(),
   detail: z.string().optional(),
   not_now: z.literal(true).optional(),
+  route: z.string().optional(),
 })
 
 export const receiptsMessage = z.object({
@@ -80,9 +81,17 @@ export async function applyReceipts(
         `UPDATE deliveries SET
            delivered_at = min(coalesce(delivered_at, ?3), ?3),
            read_at = CASE WHEN ?4 = 1 THEN min(coalesce(read_at, ?3), ?3) ELSE read_at END,
+           route = CASE WHEN route IS NOT NULL THEN coalesce(?6, route) END,
            updated_at = ?5
          WHERE product_id = ?1 AND provider_message_id = ?2 AND status = 'sent'`,
-      ).bind(productId, item.id, item.at, item.status === 'read' ? 1 : 0, now)
+      ).bind(
+        productId,
+        item.id,
+        item.at,
+        item.status === 'read' ? 1 : 0,
+        now,
+        item.route ?? null,
+      )
     }),
   )
 }
