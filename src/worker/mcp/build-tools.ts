@@ -313,6 +313,7 @@ const ruleFields = {
   channel_id: 'The channel it sends through.',
   message:
     'The message fields of the channel’s kind (messageFields in list_channel_kinds), with {{ }} variables. preview_message shows the result.',
+  retry_hours: `Only for a kind with "saysNotNow" in list_channel_kinds. Hours after the first try at which the message is tried again when the provider says "not now for this person", like [3, 6, 12]: up to ${limits.retryHours.steps} whole numbers, at most ${limits.retryHours.max}. null for no such tries.`,
 }
 
 const editFields = {
@@ -329,6 +330,7 @@ const editFields = {
   message: ruleEditBody.shape.message.describe(
     `${ruleFields.message} It replaces the whole message.`,
   ),
+  retry_hours: ruleEditBody.shape.retry_hours.describe(ruleFields.retry_hours),
 }
 
 const ruleTools: Tool[] = [
@@ -351,6 +353,9 @@ const ruleTools: Tool[] = [
       ),
       channel_id: newRuleBody.shape.channel_id.describe(ruleFields.channel_id),
       message: newRuleBody.shape.message.describe(ruleFields.message),
+      retry_hours: newRuleBody.shape.retry_hours.describe(
+        ruleFields.retry_hours,
+      ),
     }),
     async run(context, { request_id, ...body }) {
       const { rule, warning } = await createRule(

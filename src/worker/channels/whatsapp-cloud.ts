@@ -7,7 +7,7 @@ import type {
   TemplateList,
   TemplateListProblem,
 } from './types'
-import { receiveCallback } from './whatsapp-cloud-callback'
+import { notNowCode, receiveCallback, routes } from './whatsapp-cloud-callback'
 import {
   componentsOf,
   pickerFields,
@@ -33,6 +33,7 @@ type WhatsAppConfig = {
   phoneNumberId: string
   accessToken: string
   businessAccountId: string
+  marketingDelivery: boolean
 }
 
 function readConfig(config: Record<string, unknown>): WhatsAppConfig {
@@ -47,6 +48,7 @@ function readConfig(config: Record<string, unknown>): WhatsAppConfig {
       typeof config.business_account_id === 'string'
         ? config.business_account_id.trim()
         : '',
+    marketingDelivery: config.marketing_delivery === 'on',
   }
 }
 
@@ -76,11 +78,12 @@ async function call(
   url: string,
   token: string,
   init: { method: 'GET' | 'POST'; body?: unknown },
+  signal = AbortSignal.timeout(limits.sendTimeoutMs),
 ): Promise<Answer> {
   try {
     const response = await fetch(url, {
       method: init.method,
-      signal: AbortSignal.timeout(limits.sendTimeoutMs),
+      signal,
       headers: {
         Authorization: `Bearer ${token}`,
         ...(init.body === undefined
@@ -224,17 +227,18 @@ export function resultOf(answer: Answer, phone: string): SendResult {
   if (code !== null && isBrokenCode(code)) {
     return { ok: false, retryable: false, reason, detail, channelBroken: true }
   }
+  const notNow = code === notNowCode ? { notNow: true as const } : {}
   if (
     (code !== null && retryableCodes.has(code)) ||
     status === 429 ||
     status >= 500
   ) {
-    return { ok: false, retryable: true, reason, detail }
+    return { ok: false, retryable: true, reason, detail, ...notNow }
   }
   if (status === 401) {
     return { ok: false, retryable: false, reason, detail, channelBroken: true }
   }
-  return { ok: false, retryable: false, reason, detail }
+  return { ok: false, retryable: false, reason, detail, ...notNow }
 }
 
 function failure(answer: Answer): string | null {
@@ -376,6 +380,68 @@ async function listTemplates(
   }
 }
 
+/**
+ * Whether the template is in the marketing category now: Meta may move it. Kept
+ * for some minutes, so a message does not cost a read each. When it cannot be
+ * read the message goes the normal way.
+ */
+const categories = new Map<string, { marketing: boolean; until: number }>()
+
+async function isMarketing(
+  config: WhatsAppConfig,
+  name: string,
+  language: string,
+  signal: AbortSignal,
+): Promise<boolean> {
+  const key = JSON.stringify([config.businessAccountId, name, language])
+  const now = Date.now()
+  const known = categories.get(key)
+  if (known && known.until > now) return known.marketing
+  const query = new URLSearchParams({
+    fields: 'name,language,category',
+    limit: String(limits.templatesPerPage),
+    name,
+  })
+  const answer = await call(
+    `${graphBase}/${config.businessAccountId}/message_templates?${query}`,
+    config.accessToken,
+    { method: 'GET' },
+    AbortSignal.any([
+      signal,
+      AbortSignal.timeout(limits.templateCategory.timeoutMs),
+    ]),
+  )
+  // Meta finds every name that has this one in it.
+  const template = dataOf(answer)
+    .map(record)
+    .find((item) => item?.name === name && item.language === language)
+  if (!template) return false
+  const marketing = template.category === 'MARKETING'
+  if (categories.size >= limits.templateCategory.kept) categories.clear()
+  categories.set(key, {
+    marketing,
+    until: now + limits.templateCategory.keptMs,
+  })
+  return marketing
+}
+
+/**
+ * Meta refused the message because the Marketing Messages API is not ready for
+ * this account or template. Nothing was sent, so it can go the normal way.
+ */
+const setupCodes = new Set([
+  131009, // a new template, not known there yet; a value that is wrong is refused again
+  131055, // not allowed for this account or message
+  134100, // only marketing templates
+  134101, // the template is still being copied
+  134102, // the template or the account is not eligible
+])
+
+function isSetupError(answer: Answer): boolean {
+  const code = answer.kind === 'status' ? metaError(answer.json)?.code : null
+  return code != null && setupCodes.has(code)
+}
+
 /** Whether the account has the number. A list longer than the pages read here is let through. */
 async function numberInAccount(
   config: WhatsAppConfig,
@@ -429,6 +495,8 @@ export const whatsappCloud: ChannelAdapter = {
   label: 'WhatsApp',
   recipientTrait: 'phone',
   idempotent: false,
+  saysNotNow: true,
+  routes,
   setup: [
     {
       need: 'A Meta app with a WhatsApp number',
@@ -494,6 +562,17 @@ export const whatsappCloud: ChannelAdapter = {
       required: false,
       help: 'STOP, UNSUBSCRIBE and "Stop promotions" always work. Add replies in your language or the text of your own opt-out button, one per line.',
     },
+    {
+      key: 'marketing_delivery',
+      label: 'Marketing delivery',
+      type: 'select',
+      required: false,
+      options: [
+        { value: 'off', label: 'Off' },
+        { value: 'on', label: 'On' },
+      ],
+      help: "On: templates in the marketing category go through Meta's Marketing Messages API, which picks who is likely to read them. Other templates go the normal way. Accept its terms in WhatsApp Manager first; until then messages go the normal way too.",
+    },
   ],
   messageFields: [
     {
@@ -539,6 +618,13 @@ export const whatsappCloud: ChannelAdapter = {
         reason: 'The WhatsApp Business Account ID is a number, digits only.',
       }
     }
+    if (config.marketingDelivery && !config.businessAccountId) {
+      return {
+        ok: false,
+        reason:
+          'Marketing delivery needs the WhatsApp Business Account ID, to see which templates are marketing. Add it, or turn marketing delivery off.',
+      }
+    }
     const answer = await call(
       `${graphBase}/${config.phoneNumberId}`,
       config.accessToken,
@@ -564,36 +650,50 @@ export const whatsappCloud: ChannelAdapter = {
     if (!built.ok) {
       return { ok: false, retryable: false, reason: built.reason }
     }
-    const answer = await call(
-      `${graphBase}/${config.phoneNumberId}/messages`,
-      config.accessToken,
-      {
-        method: 'POST',
-        body: {
-          messaging_product: 'whatsapp',
-          recipient_type: 'individual',
-          to: phone,
-          type: 'template',
-          template: {
-            name:
-              typeof message.template_name === 'string'
-                ? message.template_name.trim()
-                : '',
-            language: {
-              code:
-                typeof message.language === 'string'
-                  ? message.language.trim()
-                  : '',
-            },
-            // A template with no variables (hello_world) takes no components.
-            ...(built.components.length > 0
-              ? { components: built.components }
-              : {}),
-          },
-        },
+    const name =
+      typeof message.template_name === 'string'
+        ? message.template_name.trim()
+        : ''
+    const language =
+      typeof message.language === 'string' ? message.language.trim() : ''
+    const body = {
+      messaging_product: 'whatsapp',
+      recipient_type: 'individual',
+      to: phone,
+      type: 'template',
+      template: {
+        name,
+        language: { code: language },
+        // A template with no variables (hello_world) takes no components.
+        ...(built.components.length > 0
+          ? { components: built.components }
+          : {}),
       },
-    )
-    return resultOf(answer, phone)
+    }
+    // One limit for all calls: once `dispatch` gave up, nothing may go out.
+    const signal = AbortSignal.timeout(limits.sendTimeoutMs)
+    const post = (route: keyof typeof routes) =>
+      call(
+        `${graphBase}/${config.phoneNumberId}/${route}`,
+        config.accessToken,
+        { method: 'POST', body },
+        signal,
+      )
+    if (!config.marketingDelivery)
+      return resultOf(await post('messages'), phone)
+    const through = (
+      route: keyof typeof routes,
+      answer: Answer,
+    ): SendResult => {
+      const result = resultOf(answer, phone)
+      return result.ok ? { ...result, route } : result
+    }
+    if (await isMarketing(config, name, language, signal)) {
+      const answer = await post('marketing_messages')
+      // Not after a timeout: Meta may have taken it.
+      if (!isSetupError(answer)) return through('marketing_messages', answer)
+    }
+    return through('messages', await post('messages'))
   },
 
   normaliseAddress: normalisePhone,

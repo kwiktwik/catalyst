@@ -9,6 +9,7 @@ import {
   readMessage,
   templatesQuery,
 } from '../message-editor'
+import { RetryHoursInput } from '../retry-hours'
 import type { Channel, Kind } from '../rules/model'
 import { ChannelNote } from '../rules/notes'
 import {
@@ -44,6 +45,8 @@ export function MessagePanel({
   const form = useRef<HTMLFormElement>(null)
   // The step as it was when this opened: going back to its channel brings its message back.
   const [opened] = useState(step)
+  // Text that is no list of numbers is not in the step: it says so here.
+  const [badHours, setBadHours] = useState(false)
   const channelId = step.channel_id ?? ''
   const message: Message = step.message
   const channel = channels.find((one) => one.id === channelId)
@@ -93,8 +96,9 @@ export function MessagePanel({
       className="space-y-5"
       onSubmit={(event) => event.preventDefault()}
       onChange={(event) => {
-        // The channel's own select is not part of the message.
-        if ((event.target as Element).id === 'field-channel_id') return
+        // The channel and the retries are not part of the message.
+        const { id } = event.target as Element
+        if (id === 'field-channel_id' || id === 'field-retry_hours') return
         if (!kind) return
         const shown = readMessage(
           event.currentTarget,
@@ -113,8 +117,15 @@ export function MessagePanel({
           value={channel ? channelId : ''}
           onChange={(event) => {
             const next = event.target.value
+            const { retry_hours, ...rest } = step
+            const says = kinds.find(
+              (one) =>
+                one.kind === channels.find((item) => item.id === next)?.kind,
+            )?.saysNotNow
             onChange({
-              ...step,
+              ...rest,
+              // Kept for a channel that has the input for it.
+              ...(says && retry_hours ? { retry_hours } : {}),
               channel_id: next || null,
               message: opened.channel_id === next ? opened.message : {},
             })
@@ -159,6 +170,25 @@ export function MessagePanel({
             errorFor={fieldError}
             onChange={(next) => setMessage(next(message))}
           />
+          {kind.saysNotNow ? (
+            <RetryHoursInput
+              hours={step.retry_hours ?? []}
+              onChange={(hours) => {
+                setBadHours(typeof hours === 'string')
+                const { retry_hours: _, ...rest } = step
+                onChange(
+                  typeof hours === 'string' || hours.length === 0
+                    ? rest
+                    : { ...rest, retry_hours: hours },
+                )
+              }}
+              error={
+                badHours
+                  ? 'Enter the hours as numbers, like 3, 6, 12.'
+                  : fieldError('retry_hours')
+              }
+            />
+          ) : null}
           <section className="rounded-lg border border-dashed border-line-strong px-4 py-3">
             <h3 className="mb-2 font-semibold">Preview</h3>
             {eventName === '' && !template ? (

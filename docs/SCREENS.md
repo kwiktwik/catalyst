@@ -1,6 +1,6 @@
 # Screens
 
-How the app a person logs in to is put together. What each screen shows is with its subject: [ACCOUNTS.md](ACCOUNTS.md), [HOME.md](HOME.md), [EVENTS.md](EVENTS.md), [CHANNELS.md](CHANNELS.md), [RULES.md](RULES.md), [FLOWS.md](FLOWS.md), [MCP.md](MCP.md), [CHANGES.md](CHANGES.md), [RETENTION.md](RETENTION.md).
+How the app a person logs in to is put together. What each screen shows is with its subject: [ACCOUNTS.md](ACCOUNTS.md), [HOME.md](HOME.md), [EVENTS.md](EVENTS.md), [CHANNELS.md](CHANNELS.md), [RULES.md](RULES.md), [FLOWS.md](FLOWS.md), [MCP.md](MCP.md), [CHANGES.md](CHANGES.md), [RETENTION.md](RETENTION.md), [MESSAGE_EVENTS.md](MESSAGE_EVENTS.md).
 
 ## Where the code is
 

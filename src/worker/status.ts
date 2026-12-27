@@ -7,7 +7,7 @@ import {
   flowPlace,
   type ReasonCode,
 } from './explain'
-import { limits } from './limits'
+import { limits, retriesMs } from './limits'
 import { isMessage, liveVersionOf } from './pipeline/converted'
 import { previewOn } from './preview'
 
@@ -428,6 +428,7 @@ function stoppedMessages(
         reason: top.reason,
         last_error: top.detail,
         attempts: 1,
+        not_now: 0,
         due_at: null,
         delivered_at: null,
         read_at: null,
@@ -532,9 +533,6 @@ const detailCodes: ReasonCode[] = [
   'no_address',
   'unsubscribed',
 ]
-
-/** A message that used all its retries ends this long after its first try. */
-const retriesMs = limits.retryDelaysMs.reduce((sum, delay) => sum + delay, 0)
 
 export async function productStatus(
   env: Bindings,

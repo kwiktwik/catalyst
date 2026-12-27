@@ -32,52 +32,52 @@ Import channels from `src/worker/channels` (the `index.ts`), never from `registr
 1. Create `src/worker/channels/<kind>.ts`. It exports one `ChannelAdapter` and ends with `registerChannel(<adapter>)`:
 
    ```ts
-   import { registerChannel } from './registry'
-   import type { ChannelAdapter } from './types'
+   import { registerChannel } from "./registry";
+   import type { ChannelAdapter } from "./types";
 
    export const smsExample: ChannelAdapter = {
-     kind: 'sms_example',
-     medium: 'sms',
-     label: 'Example SMS',
-     recipientTrait: 'phone',
+     kind: "sms_example",
+     medium: "sms",
+     label: "Example SMS",
+     recipientTrait: "phone",
      idempotent: false,
      configFields: [
-       { key: 'api_key', label: 'API key', type: 'secret', required: true },
+       { key: "api_key", label: "API key", type: "secret", required: true },
      ],
      messageFields: [
        {
-         key: 'body',
-         label: 'Message',
-         type: 'textarea',
+         key: "body",
+         label: "Message",
+         type: "textarea",
          required: true,
-         templated: 'text',
+         templated: "text",
        },
      ],
      async verify(config) {
        // Check formats, then call the provider once with the credentials.
        // Never send a message here.
-       if (typeof config.api_key !== 'string' || config.api_key.length < 8) {
-         return { ok: false, reason: 'Paste the whole API key.' }
+       if (typeof config.api_key !== "string" || config.api_key.length < 8) {
+         return { ok: false, reason: "Paste the whole API key." };
        }
-       return { ok: true }
+       return { ok: true };
      },
      async send({ to }) {
        // One provider call with signal: AbortSignal.timeout(limits.sendTimeoutMs),
        // its answer mapped to a SendResult (below).
        if (!to) {
-         return { ok: false, retryable: false, reason: 'No phone number.' }
+         return { ok: false, retryable: false, reason: "No phone number." };
        }
-       return { ok: true, providerMessageId: null }
+       return { ok: true, providerMessageId: null };
      },
-   }
+   };
 
-   registerChannel(smsExample)
+   registerChannel(smsExample);
    ```
 
 2. Add one line to `src/worker/channels/index.ts`, under `// One line per kind.`:
 
    ```ts
-   import './sms_example'
+   import "./sms_example";
    ```
 
 3. Add a section for the kind to this document.
@@ -98,6 +98,8 @@ Each channel has a card with its name, kind, Working or the error, when it last 
 | `label`                           | The name a person reads in the connect list and on each channel.                                                                                                                                                                                                                                                                                                                 |
 | `recipientTrait`                  | The profile trait that holds the address (`phone`, `email`), or `null` when the channel sends to one fixed place of the customer's (a webhook). When set, Send test asks for a "to" value, and a user without this trait is skipped with `no_address`.                                                                                                                           |
 | `idempotent`                      | `true` only when the provider itself drops a second request with the same delivery id (an idempotency key header, or a client reference it dedupes on). See below.                                                                                                                                                                                                               |
+| `routes`                          | Optional. For a kind that can send a message more than one way: each way's key and its name for a person. `send` answers with the `route` it took, and a `receipt` may correct it.                                                                                                                                                                                               |
+| `saysNotNow`                      | Optional. `true` when the provider may answer "not now for this person" (`notNow` below). The message then has the input for slow retries.                                                                                                                                                                                                                                       |
 | `configFields`                    | The connect form. Each `secret` field is encrypted and never returned; the screen shows its last 4 characters. Every other field is also stored in `config_public` and returned.                                                                                                                                                                                                 |
 | `messageFields`                   | The rule's message editor and the Send test form. `templated: 'text'` or `'html'` marks a field rendered with `{{ }}` before `send`; `'html'` escapes the values.                                                                                                                                                                                                                |
 | `setup`                           | Optional. What a person needs before the form and where to find it: `[{ need, where, url? }]`, in the order they need it. The connect screen lists it above the form.                                                                                                                                                                                                            |
@@ -124,6 +126,7 @@ Each channel has a card with its name, kind, Working or the error, when it last 
 - **Retryable** (`retryable: true`): the same request may work later. Timeouts, network errors, `408`, `429` and `5xx`, and a provider's documented "try again" errors. Catalyst retries 1 min, 5 min, 30 min, 2 h, 6 h after, then fails the delivery with `retries_exhausted`.
 - **Not retryable** (`retryable: false`): the same request will fail again. Validation errors, an unknown template, a bad recipient, any other `4xx`. Put the status code or the provider's own message in `reason`.
 - **`channelBroken: true`**, together with `retryable: false`: every later message on this channel will fail too, whoever it is for, until a person fixes the credentials. An expired or revoked token, an account that was closed, an endpoint that is gone. The channel turns to `error` with `reason`, and the screen shows a Reconnect button. Do not set it for a problem with one message or one recipient.
+- **`notNow: true`**, together with `retryable: false`: the provider holds this message back from this person for now, and may take it in some hours. With a slow ladder on the message (docs/RULES.md, "Not now") it is tried again; without one the rest of the result decides. A `receipt` that says `failed` can have it too.
 - `reason` is one sentence a person can act on; it is shown on the screen. `detail` is optional, for the raw provider answer (keep it short, at most a few hundred characters).
 
 ### When `idempotent` may be `true`
@@ -148,7 +151,7 @@ A kind with `callback` gets a public URL per channel, `<PUBLIC_URL>/v1/callbacks
 
 `receive` must prove that the request is the provider's (a signature over the raw body) before it reads it. It returns `ChannelUpdate`s:
 
-- `receipt` (`delivered`, `read`, `failed`) is put on `catalyst-sends` with a 10 second delay, because it can arrive before the send has stored its message id. It is matched by `provider_message_id` inside the channel's product. `failed` turns a `sent` delivery that never arrived to `failed` with the provider's reason. It is not sent again.
+- `receipt` (`delivered`, `read`, `failed`) is put on `catalyst-sends` with a 10 second delay, because it can arrive before the send has stored its message id. It is matched by `provider_message_id` inside the channel's product. `failed` turns a `sent` delivery that never arrived to `failed` with the provider's reason. It is not sent again, unless the receipt has `notNow` and the message a slow ladder.
 - `opt_out` and `opt_in` are a person's `STOP` and `START`. They write the same `suppressions` rows as an unsubscribe link, for the kind's medium, in the request (docs/UNSUBSCRIBE.md, "STOP and START replies").
 
 ## Credentials
@@ -189,7 +192,7 @@ Errors (`{ error: { code, message } }`):
 
 ## Kind `webhook`
 
-`src/worker/channels/webhook.ts`, the worked example. Medium `webhook`, no per-user address, idempotent.
+`src/worker/channels/webhook.ts`, the worked example; the signed POST and the URL rules are in `src/worker/signed-post.ts`. Medium `webhook`, no per-user address, idempotent.
 
 **Config:** `url` and `secret` (at least 16 characters).
 
@@ -264,6 +267,7 @@ A ping (`{ "type": "ping" }`) is signed the same way; answer it `200`.
 | **WhatsApp Business Account ID** (optional) | The same API Setup page. With it a rule picks its template from a list. The token then also needs `whatsapp_business_management`.                                                                                                                                                                    |
 | **App secret** (optional)                   | Your app → App settings → Basic. With it Catalyst accepts delivery updates and `STOP` replies.                                                                                                                                                                                                       |
 | **More stop words** (optional)              | Replies that also mean stop: your language, or the text of your own opt-out button.                                                                                                                                                                                                                  |
+| **Marketing delivery** (optional)           | Off or on. Off by default. See "Marketing delivery" below. It needs the business account ID, and Meta's terms for the Marketing Messages API accepted in WhatsApp Manager.                                                                                                                           |
 
 **Connect** (verify): the phone number ID must be digits. Then Catalyst calls `GET /v26.0/<phone number id>` with the token. Anything but `2xx` is refused with Meta's own message (for example "Error validating access token: Session has expired…") and nothing is saved. No message is sent. With a business account ID it also calls `GET /v26.0/<account id>/phone_numbers`, and refuses an account that cannot be read or that does not have this number.
 
@@ -315,6 +319,14 @@ One Meta app has one callback URL. Two numbers of one product can share it. For 
 - `POST /v26.0/<phone number id>/messages` with `Authorization: Bearer <token>` and `{ "messaging_product": "whatsapp", "recipient_type": "individual", "to": "<digits>", "type": "template", "template": { "name", "language": { "code" }, "components": [{ "type": "body", "parameters": [{ "type": "text", "text": "…" }] }] } }`. The `components` key is left out when the message has no values. A header and buttons are further components.
 - `providerMessageId` is the returned `messages[0].id` (a `wamid.…`). `sent` means Meta accepted the message. Whether it was delivered and read comes later, through the callback. When Meta's `wa_id` is not the number sent to, it is kept in `provider_address`, so a `STOP` from it finds the person.
 
+### Marketing delivery
+
+With **Marketing delivery** on, a template in Meta's marketing category goes to `POST /v26.0/<phone number id>/marketing_messages`, Meta's Marketing Messages API, with the same body. Every other category goes the normal way, to `/messages`.
+
+- **The category** is read from Meta before the send and remembered for 10 minutes, because Meta may move a template to another category at any time. When it cannot be read within 3 seconds the message goes the normal way.
+- **A setup error falls back.** On code `131009` (a new template that is not known there yet), `131055` (not allowed for this account or message), `134100` (only marketing), `134101` (the template is still being copied) or `134102` (template or account not eligible) nothing was sent, so the message goes the normal way at once. Every other answer is final or retried as below; after a timeout or an outage Meta may have taken the message, so there is no second call.
+- **The way it went** is in `deliveries.route`: `marketing_messages` or `messages`, `null` for a channel with marketing delivery off. The message shows it as "Sent through", and an agent as `sent_through`. Meta may route a marketing message through the Cloud API by itself. Its status update says so (`pricing.category` is `marketing_lite` for the Marketing Messages API and `marketing` for the Cloud API), and corrects the row.
+
 ### Result mapping
 
 For codes `132000`, `132001`, `132012`, `132015` and `132016` the reason also says what to do in the rule. Meta answers errors as `{ "error": { "code", "message", "error_data": { "details" } } }`. The error **code** decides first, then the HTTP status. `reason` is Meta's `message`; `detail` is `error_data.details`. Codes from Meta's [error code page](https://developers.facebook.com/docs/whatsapp/cloud-api/support/error-codes), checked December 2026.
@@ -325,6 +337,8 @@ For codes `132000`, `132001`, `132012`, `132015` and `132016` the reason also sa
 | Code `0`, `3`, `10`, `190`, `200`–`299`, `131005` (token expired, revoked or missing a permission); `33` (number deleted); `368`, `131031` (account restricted or disabled); or HTTP `401`                                    | not retryable, **`channelBroken`**: Reconnect |
 | Code `4`, `80007`, `130429`, `131048`, `131056` (rate and throughput limits); `2`, `131000`, `131016`, `133004` (temporary Meta errors); HTTP `429` or `5xx`; timeout; network error                                          | retryable                                     |
 | Code `131026` (cannot be delivered to this number), `132000` (parameter count does not match), `132001` (template or language does not exist), `132012` (parameter format), `132015` (template paused), and every other error | not retryable, Meta's message                 |
+
+Code `131049` ("not delivered to maintain healthy ecosystem engagement") has `notNow`: Meta holds a marketing message back from a person who got many lately. It mostly comes in a status update after Meta took the message. A message with `retry_hours` is then tried again (docs/RULES.md, "Not now"); without, it fails like the other codes.
 
 ## Kind `email_resend`
 

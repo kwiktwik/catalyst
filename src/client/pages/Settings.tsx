@@ -1,9 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import type { InferResponseType } from 'hono/client'
 import { useState } from 'react'
 import { NavLink, Outlet, useNavigate } from 'react-router'
 import { api, unwrap } from '../api'
 import {
   Button,
+  Callout,
   CopyButton,
   cardLook,
   Detail,
@@ -18,10 +20,13 @@ import {
   labelLook,
   PageHeader,
   SkeletonRows,
+  useConfirm,
   useToast,
 } from '../ui'
 import { productKey, useProductId } from './Product'
 import { productsKey } from './Products'
+
+const messageEventsKey = (id: string) => ['message-events', id]
 
 const card = `${cardLook} p-4 sm:p-6`
 
@@ -98,6 +103,147 @@ function DataKept({ id }: { id: string }) {
             Catalyst is deployed, for every product.
           </p>
         </>
+      ) : null}
+    </section>
+  )
+}
+
+type MessageEventsData = InferResponseType<
+  (typeof api.products)[':id']['message-events']['$get'],
+  200
+>['message_events']
+
+function MessageEventsForm({
+  id,
+  set,
+}: {
+  id: string
+  set: MessageEventsData
+}) {
+  const queryClient = useQueryClient()
+  const toast = useToast()
+  const confirm = useConfirm()
+  const again = () =>
+    queryClient.invalidateQueries({ queryKey: messageEventsKey(id) })
+  const save = useMutation({
+    mutationFn: (json: { url: string; secret: string }) =>
+      unwrap(
+        api.products[':id']['message-events'].$put({ param: { id }, json }),
+      ),
+    onSuccess: async () => {
+      toast('Saved')
+      await again()
+    },
+  })
+  const remove = useMutation({
+    mutationFn: () =>
+      unwrap(api.products[':id']['message-events'].$delete({ param: { id } })),
+    onSuccess: async () => {
+      toast('Removed')
+      await again()
+    },
+  })
+  const busy = save.isPending || remove.isPending
+  return (
+    <>
+      {set ? (
+        <Details>
+          <Detail label="Last accepted">
+            {set.last_ok_at ? formatTime(set.last_ok_at) : 'None yet'}
+          </Detail>
+          <Detail label="Waiting to be posted">{set.waiting}</Detail>
+        </Details>
+      ) : null}
+      {set?.last_error ? (
+        <Callout tone="bad">
+          {set.last_error} What failed is tried again for two days.
+        </Callout>
+      ) : null}
+      {/* Filled in again once something else is stored. */}
+      <form
+        key={set?.url ?? ''}
+        noValidate
+        className="space-y-4"
+        onSubmit={(event) => {
+          event.preventDefault()
+          const form = event.currentTarget
+          save.mutate({
+            url: formValue(form, 'url'),
+            secret: formValue(form, 'secret'),
+          })
+        }}
+      >
+        <Field
+          label="URL"
+          name="url"
+          defaultValue={set?.url}
+          error={errorFor(save.error, 'url')}
+        />
+        <Field
+          label={
+            set
+              ? 'Signing secret (leave empty to keep the saved one)'
+              : 'Signing secret (at least 16 characters)'
+          }
+          name="secret"
+          type="password"
+          autoComplete="new-password"
+          error={errorFor(save.error, 'secret')}
+        />
+        <div className="flex flex-wrap gap-2">
+          <Button type="submit" variant="quiet" disabled={busy}>
+            {save.isPending ? 'Checking…' : set ? 'Save URL' : 'Add URL'}
+          </Button>
+          {set ? (
+            <Button
+              variant="quiet"
+              disabled={busy}
+              onClick={async () => {
+                const yes = await confirm({
+                  title: 'Stop message events?',
+                  body: 'Nothing more is posted to this URL, and what still waits is dropped.',
+                  confirm: 'Stop',
+                })
+                if (yes) remove.mutate()
+              }}
+            >
+              Remove URL
+            </Button>
+          ) : null}
+        </div>
+        <ErrorLine
+          message={errorFor(save.error, null) ?? remove.error?.message}
+        />
+      </form>
+    </>
+  )
+}
+
+/** A URL of the customer's own server that hears what became of each message (docs/MESSAGE_EVENTS.md). */
+function MessageEvents({ id }: { id: string }) {
+  const stored = useQuery({
+    queryKey: messageEventsKey(id),
+    queryFn: () =>
+      unwrap(api.products[':id']['message-events'].$get({ param: { id } })),
+  })
+  return (
+    <section className={`${card} space-y-4`}>
+      <div>
+        <h2 className="text-base font-semibold">Message events</h2>
+        <p className="mt-1 text-muted">
+          Catalyst posts to this URL when a message is sent, delivered, read,
+          failed or skipped, signed with your secret. Without a URL nothing is
+          posted. Saving sends a signed ping that must be answered with a 2xx.
+        </p>
+      </div>
+      {stored.isError ? (
+        <ErrorState
+          message={stored.error.message}
+          onRetry={() => stored.refetch()}
+        />
+      ) : null}
+      {stored.data ? (
+        <MessageEventsForm id={id} set={stored.data.message_events} />
       ) : null}
     </section>
   )
@@ -210,6 +356,7 @@ export function SettingsPage() {
         </div>
         <CopyButton variant="quiet" label="Copy id" text={id} />
       </section>
+      <MessageEvents key={`events-${id}`} id={id} />
       <DataKept id={id} />
       {name === undefined ? null : <DeleteProduct id={id} name={name} />}
     </div>

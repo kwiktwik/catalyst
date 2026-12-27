@@ -59,6 +59,7 @@ const failed: ExplainedDelivery = {
   reason: 'The provider said no.',
   last_error: null,
   attempts: 1,
+  not_now: 0,
   due_at: null,
   delivered_at: null,
   read_at: null,

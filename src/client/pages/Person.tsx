@@ -35,6 +35,7 @@ import { useFlowsOn, useProductId } from './Product'
 type Suppression = {
   medium: string
   source: 'link' | 'api' | 'dashboard' | 'reply'
+  by_address: boolean
   created_at: string
 }
 
@@ -82,7 +83,7 @@ function MediumRow({
           <p className="font-medium">{medium}</p>
           <p className="text-muted">
             {suppression
-              ? `Unsubscribed ${formatTime(suppression.created_at)}, ${sourceWords[suppression.source]}`
+              ? `${suppression.by_address ? 'Address unsubscribed' : 'Unsubscribed'} ${formatTime(suppression.created_at)}, ${sourceWords[suppression.source]}`
               : 'Gets messages'}
           </p>
         </div>

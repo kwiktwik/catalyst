@@ -542,6 +542,25 @@ function stopEveryone(
   ).bind(flowId, now)
 }
 
+/**
+ * Whoever came to the end of a flow may still have a message that waits days for
+ * its next slow try. Stopping means none goes out any more. In the same batch.
+ */
+function stopSlowRetries(
+  env: Bindings,
+  flowId: string,
+  now: number,
+  /** `f` is the flow and `d` the message. */
+  { reason, only }: { reason: 'flow_off' | 'version_stopped'; only: string },
+  ...values: string[]
+) {
+  return env.DB.prepare(
+    `UPDATE deliveries AS d SET status = 'skipped', reason = ?3, lease_until = NULL, updated_at = ?2
+     WHERE d.rule_id = ?1 AND d.flow_run_id IS NOT NULL AND d.status IN ('scheduled', 'queued') AND d.not_now > 0
+       AND EXISTS (SELECT 1 FROM flows f WHERE f.id = ?1 AND ${only})`,
+  ).bind(flowId, now, reason, ...values)
+}
+
 /** Everyone who is not on `versionId` stops now, in the batch that made it the live one. */
 function stopOldVersions(
   env: Bindings,
@@ -601,6 +620,10 @@ export async function turnOffFlow(
     ...(people === 'stop'
       ? [
           stopEveryone(env, row.id, now, { deleted: false }),
+          stopSlowRetries(env, row.id, now, {
+            reason: 'flow_off',
+            only: "f.status <> 'on'",
+          }),
           ...stopRule(env, row.id, now, { deleted: false }),
         ]
       : []),
@@ -653,6 +676,10 @@ export async function deleteFlow(
       }),
     ),
     stopEveryone(env, row.id, now, { deleted: true }),
+    stopSlowRetries(env, row.id, now, {
+      reason: 'flow_off',
+      only: 'f.deleted_at IS NOT NULL',
+    }),
     ...stopRule(env, row.id, now, { deleted: true }),
     ...settleFinishing(env, row.id, now),
   ])
@@ -922,6 +949,17 @@ export async function publishFlow(
       ...(people === 'stop'
         ? [
             stopOldVersions(env, row.id, versionId, now),
+            stopSlowRetries(
+              env,
+              row.id,
+              now,
+              {
+                reason: 'version_stopped',
+                only: `${liveVersionOf} = ?4 AND EXISTS (
+                  SELECT 1 FROM flow_runs r WHERE r.id = d.flow_run_id AND r.version_id <> ?4)`,
+              },
+              versionId,
+            ),
             ...settleFinishing(env, row.id, now),
           ]
         : []),

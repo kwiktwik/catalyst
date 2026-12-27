@@ -44,6 +44,7 @@ export type Delivery = ExplainedDelivery & {
   to_address: string | null
   rendered: Record<string, unknown> | null
   provider_message_id: string | null
+  route_label: string | null
   sent_at: string | null
   created_at: string
 }
@@ -228,6 +229,9 @@ function Facts({
       <Detail label="Provider's id">
         {delivery.provider_message_id ?? none}
       </Detail>
+      {delivery.route_label ? (
+        <Detail label="Sent through">{delivery.route_label}</Detail>
+      ) : null}
       <Detail label="Error">
         {error ? (
           <span className="font-mono text-xs whitespace-pre-wrap text-bad">

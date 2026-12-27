@@ -1,5 +1,6 @@
 import type { Bindings } from './env'
 import { recordCronTick } from './pipeline/heartbeat'
+import { queueMessageEvents } from './pipeline/message-events'
 import { pingMessage } from './pipeline/ping'
 import { prune } from './pipeline/prune'
 import { tick } from './pipeline/tick'
@@ -26,4 +27,5 @@ export async function handleScheduled(
   if (Object.values(result).some((count) => count > 0)) {
     console.log(JSON.stringify({ event: 'cron_tick', ...result }))
   }
+  await queueMessageEvents(env, now)
 }

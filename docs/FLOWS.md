@@ -70,7 +70,7 @@ The var `PREVIEW_FEATURES` in `wrangler.jsonc` has `flows` in it. Taking it out 
 - Everything in `all` must hold. An entry is `{ path, op, value }` on the trigger event's properties or the person's traits now, exactly as in a rule (docs/RULES.md), or `{ event, op }` with `happened` or `not_happened`: whether the person did that event since entering.
 - "Since entering" and exit events compare `occurred_at` with the `occurred_at` of the trigger event, as a rule's "unless" does. An older event that arrives late does not count.
 - `entry` is `once_at_a_time` (the default) or `every_time`, how rules behave.
-- `message` holds the message fields of the channel's kind (docs/CHANNELS.md).
+- `message` holds the message fields of the channel's kind (docs/CHANNELS.md). A message step may also have `retry_hours`, like `[3, 6, 12]`: when to try again after the provider said "not now for this person" (docs/RULES.md, "Not now"). Left out, it is not tried again.
 
 ## Saving and checking are two things
 
@@ -158,7 +158,7 @@ Test takes one stored event of the trigger's name and walks the draft as if ever
 | Turn off, `finish`    | They go on to the end. The flow is `finishing` and takes nobody new                                     |
 | Delete                | Everyone stops                                                                                          |
 
-A flow is `finishing` until its runs **and their messages** are over; a message can be retried for about 8.6 hours. The cron then sets it to `off`. Publish and turn off raise `revision`, as on and off do for a rule. Turning off takes no revision, because stopping must always work.
+A flow is `finishing` until its runs **and their messages** are over; a message can be retried for about 8.6 hours, and with `retry_hours` for up to 72 and those 8.6. A stop or a delete does not wait for the slow tries: they are skipped at once (`flow_off`, `version_stopped`), and a flow that is off starts no new one. The cron then sets it to `off`. Publish and turn off raise `revision`, as on and off do for a rule. Turning off takes no revision, because stopping must always work.
 
 `live_version` in an answer is the number of the last published version, `unpublished_changes` says whether the draft differs from it, and `people_inside` counts the active runs on every version.
 

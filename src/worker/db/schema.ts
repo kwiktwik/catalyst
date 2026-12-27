@@ -291,6 +291,8 @@ export const rules = sqliteTable(
      * waiting messages may still go out.
      */
     retiredAt: integer('retired_at', { mode: 'number' }),
+    /** JSON array of hours (`retry-hours.ts`): when to try again after the provider said "not now for this person". `null`: never. */
+    retryHours: text('retry_hours'),
   },
   (table) => [
     index('rules_product_event').on(table.productId, table.eventName),
@@ -602,6 +604,78 @@ export const suppressions = sqliteTable(
   ],
 )
 
+/**
+ * A row stops every later send to this address on this medium of this product,
+ * whoever has it, also a user who comes later. No foreign key, as in `agent_keys`.
+ */
+export const addressSuppressions = sqliteTable(
+  'address_suppressions',
+  {
+    productId: text('product_id').notNull(),
+    medium: text('medium').notNull(),
+    /** In the kind's one spelling (`addressSpelling`). */
+    address: text('address').notNull(),
+    createdAt: integer('created_at', { mode: 'number' }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.productId, table.medium, table.address] }),
+  ],
+)
+
+/**
+ * Where a product gets its message events (docs/MESSAGE_EVENTS.md). No row:
+ * nothing is stored or posted. No foreign key, as in `agent_keys`.
+ */
+export const messageEventUrls = sqliteTable('message_event_urls', {
+  productId: text('product_id').primaryKey(),
+  url: text('url').notNull(),
+  /** Encrypted, and never returned (`services/message-events.ts`). */
+  secret: text('secret').notNull(),
+  createdAt: integer('created_at', { mode: 'number' }).notNull(),
+  updatedAt: integer('updated_at', { mode: 'number' }).notNull(),
+  /** The last post that was answered 2xx. */
+  lastOkAt: integer('last_ok_at', { mode: 'number' }),
+  /** Why the last posts failed, `null` once all of them went through. */
+  lastError: text('last_error'),
+})
+
+/**
+ * The message events that still have to be posted; a posted one is deleted. The
+ * trigger `deliveries_message_events` (migration 0023) is what adds them, in the
+ * same write that changes a delivery. A migration that makes the table
+ * `deliveries` again has to make the trigger again too.
+ */
+export const messageEvents = sqliteTable(
+  'message_events',
+  {
+    /** `mev_…`, the same on every try. */
+    id: text('id').primaryKey(),
+    productId: text('product_id').notNull(),
+    /** `sent`, `delivered`, `read`, `failed` or `skipped`. */
+    type: text('type').notNull(),
+    /** When it happened. */
+    at: integer('at', { mode: 'number' }).notNull(),
+    deliveryId: text('delivery_id').notNull(),
+    /** The rule or the flow, with the name it had. A flow's message has a step. */
+    ruleId: text('rule_id').notNull(),
+    ruleName: text('rule_name'),
+    flowStepId: text('flow_step_id'),
+    eventId: text('event_id').notNull(),
+    userId: text('user_id').notNull(),
+    providerMessageId: text('provider_message_id'),
+    reason: text('reason'),
+    /** Tries that failed. */
+    attempts: integer('attempts', { mode: 'number' }).notNull().default(0),
+    /** When the next try is due. */
+    dueAt: integer('due_at', { mode: 'number' }).notNull(),
+  },
+  (table) => [
+    index('message_events_product_due').on(table.productId, table.dueAt),
+    // Deleting one user (`user-data.ts`).
+    index('message_events_product_user').on(table.productId, table.userId),
+  ],
+)
+
 export const deliveryStatuses = [
   'scheduled',
   'queued',
@@ -654,6 +728,13 @@ export const deliveries = sqliteTable(
      */
     flowRunId: text('flow_run_id'),
     flowStepId: text('flow_step_id'),
+    /** The slow ladder of its rule or step, as it was at the last try, and when the first try was (`pipeline/not-now.ts`). */
+    retryHours: text('retry_hours'),
+    firstTriedAt: integer('first_tried_at', { mode: 'number' }),
+    /** How often the provider said "not now for this person" and a later try was planned. */
+    notNow: integer('not_now', { mode: 'number' }).notNull().default(0),
+    /** Which of its ways the kind sent it, a key of the adapter's `routes`. `null` when the channel uses only one. */
+    route: text('route'),
   },
   (table) => [
     index('deliveries_status_due').on(table.status, table.dueAt),
@@ -670,7 +751,7 @@ export const deliveries = sqliteTable(
       table.productId,
       table.providerAddress,
     ),
-    // The last message a channel sent, and whether a product ever sent one. A row enters it once, when it is sent.
+    // The last message a channel sent, and whether a product ever sent one. A row enters it when it is sent.
     index('deliveries_product_channel_sent')
       .on(table.productId, table.channelId, table.sentAt)
       .where(sql`sent_at IS NOT NULL`),

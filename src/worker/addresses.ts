@@ -1,4 +1,4 @@
-import type { ChannelAdapter } from './channels'
+import { type ChannelAdapter, listChannels } from './channels'
 import type { Bindings } from './env'
 
 /** Finding people by the address a channel kind sends to. */
@@ -11,6 +11,36 @@ export function addressSpelling(
   return adapter.normaliseAddress
     ? adapter.normaliseAddress(raw)
     : raw.trim() || null
+}
+
+/** The kind that says how an address of this medium is written and which trait holds it. `null`: the medium has no addresses. */
+export function addressKind(medium: string): ChannelAdapter | null {
+  return (
+    listChannels().find(
+      (adapter) => adapter.medium === medium && adapter.recipientTrait !== null,
+    ) ?? null
+  )
+}
+
+/** The addresses these users have on this medium now, each once and in its one spelling. */
+export async function addressesOf(
+  env: Bindings,
+  productId: string,
+  medium: string,
+  userIds: string[],
+): Promise<string[]> {
+  const adapter = addressKind(medium)
+  if (!adapter || userIds.length === 0) return []
+  const { results } = await env.DB.prepare(
+    `SELECT CAST(json_extract(traits, ?3) AS TEXT) AS address FROM profiles
+     WHERE product_id = ?1 AND user_id IN (SELECT value FROM json_each(?2))`,
+  )
+    .bind(productId, JSON.stringify(userIds), `$."${adapter.recipientTrait}"`)
+    .all<{ address: string | null }>()
+  const spelled = results.flatMap(
+    (row) => (row.address && addressSpelling(adapter, row.address)) || [],
+  )
+  return [...new Set(spelled)]
 }
 
 /** `expression` in lower case, without what people put between the digits of a phone number. */

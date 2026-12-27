@@ -11,7 +11,7 @@ import {
 } from './graph'
 import { identify, track } from './ingest'
 import { consumeSends, createRuleOk, deliveryRows, drainAll } from './rules'
-import { suppressionRows } from './unsubscribe'
+import { suppressionRows, v1 } from './unsubscribe'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -233,6 +233,18 @@ it('START also undoes an unsubscribe made on the dashboard', async () => {
   expect(await suppressionRows(setup.productId)).toHaveLength(1)
   await deliver(setup, reply('START', Date.now() + 1000))
   expect(await suppressionRows(setup.productId)).toEqual([])
+})
+
+it('START also undoes an unsubscribe of the address, whoever has it, unless it was written before', async () => {
+  const setup = await withRule()
+  const stop = { medium: 'whatsapp', addresses: [`+${phone}`] }
+  expect((await v1(setup, 'unsubscribe', stop)).status).toBe(200)
+  await send(setup)
+  await deliver(setup, reply('START', Date.now() - 60_000))
+  await send(setup)
+  await deliver(setup, reply('START', Date.now() + 1000))
+  await send(setup)
+  expect(await statuses(setup)).toEqual(['sent', 'skipped', 'skipped'])
 })
 
 it('reads the opt-out button and own stop words; an ordinary reply changes nothing', async () => {

@@ -1,6 +1,7 @@
 import type { DraftStep, FlowDraft } from '../../worker/flows/definition'
 import { isSame } from '../../worker/flows/same'
 import { conditionText, durationLabel } from '../../worker/flows/words'
+import { retryHoursWords } from '../../worker/retry-hours'
 import { type Difference, labelOf, valueText } from '../differences'
 import {
   entryLabels,
@@ -29,6 +30,9 @@ function shapeOf(steps: DraftStep[], both: ReadonlySet<string>): unknown[] {
       : []
   })
 }
+
+const retryWords = (hours: number[] | undefined) =>
+  hours ? `Again ${retryHoursWords(hours)}` : 'Not again'
 
 export function flowDifferences(
   live: FlowDraft,
@@ -83,6 +87,9 @@ export function flowDifferences(
       ...Object.entries(step.message).map(
         ([key, value]) => `${labelOf(fields, key)}: ${valueText(value)}`,
       ),
+      ...(step.retry_hours
+        ? [`If the provider says "not now": ${retryWords(step.retry_hours)}`]
+        : []),
     ].join('\n')
   }
   const old = new Map(before.map((step) => [step.id, step]))
@@ -130,6 +137,12 @@ export function flowDifferences(
           valueText,
         )
       }
+      compare(
+        `${label}, if the provider says "not now"`,
+        was.retry_hours,
+        step.retry_hours,
+        retryWords,
+      )
     }
   })
   before.forEach((step, index) => {

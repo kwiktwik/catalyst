@@ -82,6 +82,8 @@ export type SendResult =
       providerMessageId: string | null
       /** The address the provider uses for this person, only when it is not the one sent to. */
       providerAddress?: string
+      /** Which way it went, a key of the adapter's `routes`. */
+      route?: string
     }
   | {
       ok: false
@@ -89,6 +91,8 @@ export type SendResult =
       reason: string
       detail?: string
       channelBroken?: boolean
+      /** "Not now for this person": the provider may take the same message in some hours. Needs `saysNotNow`. */
+      notNow?: true
     }
 
 /** The event a send is about, in the JSON shape `/api` uses. */
@@ -125,6 +129,10 @@ export type ChannelUpdate =
       at: number
       reason?: string
       detail?: string
+      /** On `failed`: as in `SendResult`. */
+      notNow?: true
+      /** The way it really went, when the provider says. Corrects the one `send` gave. */
+      route?: string
     }
   | {
       type: 'opt_out' | 'opt_in'
@@ -185,6 +193,10 @@ export interface ChannelAdapter {
   label: string // shown in the connect list
   recipientTrait: string | null // 'phone', 'email'; null when the channel has no per-user address
   idempotent: boolean // the provider dedupes on the delivery id
+  /** The ways the kind can send a message, by key, as a person reads them. Only for a kind with more than one. */
+  routes?: Record<string, string>
+  /** The provider may answer "not now for this person", so its messages can have slow retries. */
+  saysNotNow?: true
   /** What a person needs to connect it, in the order they need it. */
   setup?: SetupItem[]
   configFields: Field[] // drives the connect form; 'secret' fields are encrypted and never returned

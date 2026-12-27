@@ -122,11 +122,12 @@ export async function messageStops(
 ): Promise<Stop[]> {
   const stops: Stop[] = []
   if (adapter.recipientTrait) {
-    if (addressOf(traits, adapter.recipientTrait) === null) {
+    const to = addressOf(traits, adapter.recipientTrait)
+    if (to === null) {
       stops.push(stop('no_address', adapter.recipientTrait))
     }
     const recipient = { productId, medium: adapter.medium, userId }
-    if (await isSuppressed(env, recipient)) {
+    if (await isSuppressed(env, recipient, adapter, to)) {
       stops.push(stop('unsubscribed', adapter.medium))
     }
   }

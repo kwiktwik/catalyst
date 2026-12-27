@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import type { Bindings } from '../env'
 import { limits } from '../limits'
+import { notNow } from './not-now'
 
 /**
  * What a provider says about a message after it accepted it. The callback route
@@ -14,6 +15,8 @@ const receipt = z.object({
   at: z.number(),
   reason: z.string().optional(),
   detail: z.string().optional(),
+  not_now: z.literal(true).optional(),
+  route: z.string().optional(),
 })
 
 export const receiptsMessage = z.object({
@@ -56,24 +59,39 @@ export async function applyReceipts(
   await env.DB.batch(
     receipts.map((item) => {
       if (item.status === 'failed') {
+        const reason =
+          item.reason ?? 'The provider could not deliver the message.'
+        const detail = item.detail ?? null
+        if (item.not_now) {
+          return notNow(
+            env,
+            { reason, detail },
+            now,
+            `product_id = ?4 AND provider_message_id = ?5 AND status = 'sent' AND delivered_at IS NULL`,
+            productId,
+            item.id,
+          )
+        }
         return env.DB.prepare(
           `UPDATE deliveries SET status = 'failed', reason = ?3, last_error = ?4, updated_at = ?5
            WHERE product_id = ?1 AND provider_message_id = ?2 AND status = 'sent' AND delivered_at IS NULL`,
-        ).bind(
-          productId,
-          item.id,
-          item.reason ?? 'The provider could not deliver the message.',
-          item.detail ?? null,
-          now,
-        )
+        ).bind(productId, item.id, reason, detail, now)
       }
       return env.DB.prepare(
         `UPDATE deliveries SET
            delivered_at = min(coalesce(delivered_at, ?3), ?3),
            read_at = CASE WHEN ?4 = 1 THEN min(coalesce(read_at, ?3), ?3) ELSE read_at END,
+           route = CASE WHEN route IS NOT NULL THEN coalesce(?6, route) END,
            updated_at = ?5
          WHERE product_id = ?1 AND provider_message_id = ?2 AND status = 'sent'`,
-      ).bind(productId, item.id, item.at, item.status === 'read' ? 1 : 0, now)
+      ).bind(
+        productId,
+        item.id,
+        item.at,
+        item.status === 'read' ? 1 : 0,
+        now,
+        item.route ?? null,
+      )
     }),
   )
 }

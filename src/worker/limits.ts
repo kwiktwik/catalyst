@@ -1,6 +1,8 @@
 /** Every limit from the plan, in one place. Later issues import these instead of writing the numbers again. */
 export const limits = {
   requestBodyBytes: 32 * 1024,
+  /** `/v1/unsubscribe` and `/v1/resubscribe`: a batch of addresses is larger than one event. */
+  addressBatch: { items: 1000, bodyBytes: 256 * 1024 },
   sessionTtlMs: 30 * 24 * 60 * 60 * 1000,
   productName: { min: 1, max: 100 },
   writeKeyName: { min: 1, max: 100 },
@@ -39,6 +41,8 @@ export const limits = {
   /** One page of a provider's list (templates, an account's numbers), and the pages read before it is cut. */
   templatesPerPage: 100,
   templatePages: 10,
+  /** The category of a template, read before a send: how long that may take, and how long and how many are remembered. */
+  templateCategory: { timeoutMs: 3000, keptMs: 10 * 60_000, kept: 1000 },
   /** A provider's callback request; Meta sends up to 3 MB. */
   callbackBodyBytes: 3 * 1024 * 1024,
   /** Receipts in one queue message. */
@@ -77,6 +81,27 @@ export const limits = {
   ],
   /** Attempts a delivery gets: the first and one after each step of `retryDelaysMs`. */
   sendAttempts: 6,
+  /** The slow ladder of one message, for "not now for this person": hours after its first try. */
+  retryHours: { max: 72, steps: 10 },
+  /**
+   * Message events (`pipeline/message-events.ts`): one page is claimed for
+   * `leaseMs` and posted `atOnce` at a time. A failed one is tried again after
+   * each delay, then given up.
+   */
+  messageEvents: {
+    page: 20,
+    atOnce: 5,
+    leaseMs: 5 * 60_000,
+    retryDelaysMs: [
+      60_000,
+      5 * 60_000,
+      30 * 60_000,
+      2 * 60 * 60_000,
+      6 * 60 * 60_000,
+      12 * 60 * 60_000,
+      24 * 60 * 60_000,
+    ],
+  },
   /** `deliveries.rendered`, the message as sent. */
   renderedBytes: 4 * 1024,
   /** `events.outcomes`, what an event did, and one value in it. */
@@ -119,6 +144,11 @@ export const limits = {
   /** Rows one prune run removes from one table; the next night carries on. */
   pruneRowsPerTable: 100_000,
 } as const
+
+/** Every quick and every slow retry: a message ends at most this long after its first try. */
+export const retriesMs =
+  limits.retryDelaysMs.reduce((sum, delay) => sum + delay, 0) +
+  limits.retryHours.max * 60 * 60 * 1000
 
 function retentionDays(raw: string | undefined, fallback: number): number {
   const text = raw?.trim() ?? ''

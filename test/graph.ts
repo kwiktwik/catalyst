@@ -35,6 +35,8 @@ export type Graph = {
   listError: { status: number; code: number; message: string } | null
   /** The `wa_id` a send answers with. Default: the number sent to. */
   waId: string | null
+  /** Refuses the sends to a path that ends with it, `/messages` for one. */
+  sendErrors: Record<string, { status: number; code: number; message: string }>
 }
 
 export function startGraph(
@@ -47,6 +49,7 @@ export function startGraph(
     numbers: [phoneNumberId],
     listError: null,
     waId: null,
+    sendErrors: {},
   }
   const json = (body: unknown, status = 200) => Response.json(body, { status })
   vi.stubGlobal(
@@ -55,9 +58,16 @@ export function startGraph(
       const request = new Request(input, init)
       const url = new URL(request.url)
       graph.urls.push(request.url)
-      if (url.pathname.endsWith('/messages')) {
+      if (/\/(marketing_)?messages$/.test(url.pathname)) {
         const body = (await request.json()) as Record<string, unknown>
         graph.sends.push(body)
+        const refused = Object.entries(graph.sendErrors).find(([path]) =>
+          url.pathname.endsWith(path),
+        )
+        if (refused) {
+          const { status, code, message } = refused[1]
+          return json({ error: { code, message } }, status)
+        }
         return json({
           contacts: [{ input: body.to, wa_id: graph.waId ?? body.to }],
           messages: [{ id: `wamid.${graph.sends.length}` }],

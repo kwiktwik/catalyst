@@ -215,6 +215,7 @@ const fieldWords: Record<string, string> = {
   wait_seconds: 'wait',
   unless_event: '"unless" event',
   channel_id: 'channel',
+  retry_hours: 'retries',
   enabled: 'on or off',
 }
 
@@ -231,6 +232,9 @@ function changeSentence({ action, target, user_id, details }: Change): string {
   }
   const name = details.name ? ` "${details.name}"` : ''
   if (target === 'product') {
+    if (details.fields?.includes('message_events')) {
+      return 'Changed where message events go'
+    }
     return action === 'edited'
       ? `Renamed the product to${name}`
       : `${actionWords[action]} the product${name}`

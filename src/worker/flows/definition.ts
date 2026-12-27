@@ -27,6 +27,8 @@ export type DraftStep =
       type: 'message'
       channel_id: string | null
       message: DraftMessage
+      /** Hours after the first try at which it is tried again when the provider says "not now" (`retry-hours.ts`). */
+      retry_hours?: number[]
     }
   | {
       id: string
@@ -60,6 +62,7 @@ export type FlowStep =
       type: 'message'
       channel_id: string
       message: Record<string, unknown>
+      retry_hours?: number[]
     }
   | {
       id: string
@@ -176,6 +179,16 @@ function readMessage(raw: unknown, note: Note): DraftMessage {
   return message
 }
 
+/** No ladder and an empty one are the same: the key is left out. */
+function readRetryHours(raw: unknown, note: Note): { retry_hours?: number[] } {
+  if (raw == null) return {}
+  if (!Array.isArray(raw) || raw.some((hour) => typeof hour !== 'number')) {
+    note('retry_hours', 'send the retry hours as a list of numbers.')
+    return {}
+  }
+  return raw.length > 0 ? { retry_hours: raw } : {}
+}
+
 const stepIdPattern = /^[A-Za-z0-9_-]+$/
 
 /**
@@ -258,6 +271,7 @@ export function readShape(raw: unknown): {
               note('channel_id', 'send the channel as its id.'),
             ) || null,
           message: readMessage(item.message, note),
+          ...readRetryHours(item.retry_hours, note),
         }
       case 'condition':
         return {
