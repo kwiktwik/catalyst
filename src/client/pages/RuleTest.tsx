@@ -48,6 +48,8 @@ function fixPath(
       return `/products/${productId}/channels/${rule.channel_id}/edit`
     case 'person':
       return personPath(productId, userId)
+    case 'settings':
+      return `/products/${productId}/settings`
     default:
       return null
   }

@@ -235,6 +235,9 @@ function changeSentence({ action, target, user_id, details }: Change): string {
     if (details.fields?.includes('message_events')) {
       return 'Changed where message events go'
     }
+    if (details.fields?.includes('message_cap')) {
+      return `Changed the message cap on ${details.medium}`
+    }
     return action === 'edited'
       ? `Renamed the product to${name}`
       : `${actionWords[action]} the product${name}`

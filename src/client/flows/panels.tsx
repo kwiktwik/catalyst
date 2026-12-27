@@ -123,6 +123,23 @@ export function StartPanel({
           ))}
         </div>
       </fieldset>
+      <label className="flex items-start gap-2">
+        <input
+          type="checkbox"
+          className="mt-1"
+          checked={draft.not_counted === true}
+          onChange={(event) =>
+            onDraft({ not_counted: event.target.checked || undefined })
+          }
+        />
+        <span>
+          Leave this flow out of the message cap
+          <span className="block text-xs text-muted">
+            Its messages then do not count for the cap in Settings, and the cap
+            does not stop them. For messages people need, like an order update.
+          </span>
+        </span>
+      </label>
     </div>
   )
 }

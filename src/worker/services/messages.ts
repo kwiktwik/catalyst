@@ -94,6 +94,8 @@ export function deliveryJson(row: Joined) {
     route_label: d.route === null ? null : (kind?.routes?.[d.route] ?? d.route),
     last_error: d.lastError,
     due_at: isoTime(d.dueAt),
+    /** The end of the last time it was held for its allowed hours; while it is, also its `due_at`. */
+    held_until: isoTime(d.heldUntil),
     sent_at: isoTime(d.sentAt),
     /** From the provider's callback; `null` until it reports one. */
     delivered_at: isoTime(d.deliveredAt),

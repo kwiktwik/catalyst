@@ -27,6 +27,7 @@ import {
   readEvent,
 } from '../services/events'
 import { flowsOfPerson } from '../services/flow-people'
+import { listMessageCaps } from '../services/message-caps'
 import { readMessageEvents } from '../services/message-events'
 import {
   type DeliveryJson,
@@ -94,6 +95,7 @@ function messageJson(
     not_now: delivery.not_now,
     sent_through: delivery.route_label,
     due_at: delivery.due_at,
+    held_until: delivery.held_until,
     sent_at: delivery.sent_at,
     delivered_at: delivery.delivered_at,
     read_at: delivery.read_at,
@@ -175,11 +177,14 @@ const setupTools = (flows: boolean): Tool[] => [
       'Where this product stands: the five steps to a first message with what is done and what to do next, what needs attention, and the last 7 days in numbers. Call it first, and again to check that a step is done.',
     input: z.strictObject({}),
     async run(context) {
-      const [status, writeKeys, messageEvents] = await Promise.all([
-        productStatus(context.env, context.productId, Date.now()),
-        listWriteKeys(context.env, context.productId),
-        readMessageEvents(context.env, context.productId),
-      ])
+      const [status, writeKeys, messageEvents, messageCaps] = await Promise.all(
+        [
+          productStatus(context.env, context.productId, Date.now()),
+          listWriteKeys(context.env, context.productId),
+          readMessageEvents(context.env, context.productId),
+          listMessageCaps(context.env, context.productId),
+        ],
+      )
       const done = (step: string) =>
         status.steps.some((one) => one.id === step && one.done)
       return {
@@ -215,6 +220,8 @@ const setupTools = (flows: boolean): Tool[] => [
           last_7_days: status.totals,
           /** Where the app's server gets what became of each message, or `null`. A person sets it in Settings. */
           message_events: messageEvents,
+          /** The most messages one person gets on each medium, "cap": null without one. A person sets it in Settings. */
+          message_caps: messageCaps,
           /** The active keys of the app's servers. The keys themselves are stored nowhere. */
           write_keys: writeKeys
             .filter((key) => key.revoked_at === null)

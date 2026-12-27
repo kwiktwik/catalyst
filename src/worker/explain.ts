@@ -13,7 +13,7 @@ import type { Outcome } from './pipeline/outcomes'
 
 /** Where a fix is made. The screens turn it into a link. */
 export type Place =
-  'rule' | 'new_rule' | 'flow' | 'new_flow' | 'channel' | 'person'
+  'rule' | 'new_rule' | 'flow' | 'new_flow' | 'channel' | 'person' | 'settings'
 
 /** What a message comes from, as the word for it. */
 type Source = 'rule' | 'flow'
@@ -54,6 +54,8 @@ export function placePath(
       return `channels/${encodeURIComponent(ids.channel_id)}/edit`
     case 'person':
       return `people/${encodeURIComponent(ids.user_id)}`
+    case 'settings':
+      return 'settings'
   }
 }
 
@@ -127,6 +129,16 @@ export const reasons = {
         path === 'unsubscribe_url'
           ? 'This channel has no unsubscribe link. Take {{ unsubscribe_url }} out of the message.'
           : `Add a default, like {{ ${path ?? 'user.traits.first_name'} | default: "there" }}.`,
+      ),
+  },
+  frequency_cap: {
+    sentence: (medium) =>
+      `This person already got as many messages${medium ? ` on ${medium}` : ''} as the message cap allows.`,
+    fix: () =>
+      at(
+        'settings',
+        'Open Settings',
+        'Nothing is wrong. To send more, raise the message cap. A flow can also be marked as not counted.',
       ),
   },
   invalid_address: {
@@ -264,6 +276,8 @@ export type ExplainedDelivery = {
   /** How often the provider said "not now for this person" and a later try was planned. */
   not_now: number
   due_at: string | null
+  /** The end of the last time it was held for its allowed hours. */
+  held_until: string | null
   delivered_at: string | null
   read_at: string | null
   /** The flow the message comes from, `null` for a rule's. */
@@ -271,6 +285,11 @@ export type ExplainedDelivery = {
   /** The rule or the flow is deleted. */
   rule_deleted: boolean
   channel_removed: boolean
+}
+
+/** It waits for its allowed hours now. */
+function isHeld({ status, due_at, held_until }: ExplainedDelivery): boolean {
+  return status === 'scheduled' && due_at !== null && due_at === held_until
 }
 
 /** Why a delivery stands where it does. `time` writes an ISO time for the reader. */
@@ -296,6 +315,9 @@ export function deliverySentence(
     case 'scheduled': {
       if (!delivery.due_at) return 'Waiting for its time to send.'
       const due = time(delivery.due_at)
+      if (isHeld(delivery)) {
+        return `Outside its allowed hours, so it waits until ${due}.${detail ? ` Last error: ${detail}` : ''}`
+      }
       if (delivery.attempts === 0) {
         return delivery.not_now === 0
           ? `Scheduled for ${due}.`
@@ -432,10 +454,12 @@ export function deliverySteps(
       steps.push({ at: last, text: 'Being sent' })
       break
     case 'scheduled':
-      if (attempts === 0 && not_now > 0) {
+      if (isHeld(delivery)) {
+        steps.push({ at: last, text: 'Held until its allowed hours' })
+      } else if (attempts === 0 && not_now > 0) {
         steps.push({ at: last, text: 'The provider said not now' })
       }
-      if (attempts > 0) {
+      if (attempts > 0 && !isHeld(delivery)) {
         steps.push({ at: last, text: `Attempt ${attempts} failed` })
       }
       if (delivery.due_at) {

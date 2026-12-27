@@ -18,6 +18,7 @@ import {
   usePreview,
   VariableList,
 } from '../rules/preview'
+import { SendHoursInput } from '../send-hours'
 import { ErrorLine, inputLook, labelLook } from '../ui'
 import type { FieldError } from './panels'
 
@@ -96,9 +97,9 @@ export function MessagePanel({
       className="space-y-5"
       onSubmit={(event) => event.preventDefault()}
       onChange={(event) => {
-        // The channel and the retries are not part of the message.
+        // The channel, the retries and the hours are not part of the message.
         const { id } = event.target as Element
-        if (id === 'field-channel_id' || id === 'field-retry_hours') return
+        if (/^field-(channel_id|retry_hours|send_hours)/.test(id)) return
         if (!kind) return
         const shown = readMessage(
           event.currentTarget,
@@ -189,6 +190,14 @@ export function MessagePanel({
               }
             />
           ) : null}
+          <SendHoursInput
+            hours={step.send_hours}
+            onChange={(hours) => {
+              const { send_hours: _, ...rest } = step
+              onChange(hours ? { ...rest, send_hours: hours } : rest)
+            }}
+            error={fieldError('send_hours')}
+          />
           <section className="rounded-lg border border-dashed border-line-strong px-4 py-3">
             <h3 className="mb-2 font-semibold">Preview</h3>
             {eventName === '' && !template ? (

@@ -10,7 +10,9 @@ import { failures, type ReasonCode } from '../explain'
 import type { Flow } from '../flows/definition'
 import { findMessage } from '../flows/walk'
 import { limits } from '../limits'
+import { countedBy } from '../message-cap'
 import { previewOn } from '../preview'
+import { opensAt, type SendHours } from '../send-hours'
 import { isSuppressed } from '../suppressions'
 import type { TemplateValues } from '../template'
 import { unsubscribeUrlFor } from '../unsubscribe/token'
@@ -36,6 +38,7 @@ export type SkipReason = Extract<
   | 'no_address'
   | 'unsubscribed'
   | 'missing_variable'
+  | 'frequency_cap'
   | Exclude<RunEnd, 'event_gone'>
 >
 
@@ -62,6 +65,9 @@ type RuleRow = {
   retry_hours: string | null
   enabled: number
   deleted_at: number | null
+  /** Only a flow's message has these. */
+  send_hours?: SendHours
+  not_counted?: true
 }
 
 type ChannelRow = {
@@ -181,6 +187,30 @@ async function skip(
       now,
     )
     .run()
+}
+
+/**
+ * Outside its allowed hours: back to `scheduled` until they open, and this was
+ * no attempt. `dispatch` makes every check again then. A flow that was stopped
+ * has nothing waiting, so its message ends here.
+ */
+async function hold(writer: Writer, until: number): Promise<void> {
+  const { env, row, now } = writer
+  const held = await env.DB.prepare(
+    `UPDATE deliveries SET status = 'scheduled', due_at = ?2, held_until = ?2,
+       attempts = attempts - 1, lease_until = NULL, updated_at = ?3
+     WHERE id = ?1 AND status = 'sending' AND stopped_as IS NULL
+     RETURNING id`,
+  )
+    .bind(row.id, until, now)
+    .first()
+  if (held !== null) return
+  const stopped = await env.DB.prepare(
+    'SELECT stopped_as FROM deliveries WHERE id = ?1',
+  )
+    .bind(row.id)
+    .first<{ stopped_as: 'flow_off' | 'version_stopped' | null }>()
+  await skip(writer, stopped?.stopped_as ?? 'flow_off', null)
 }
 
 /** Ends a claimed delivery as `failed` without an adapter call (a channel whose config no longer opens). */
@@ -325,6 +355,8 @@ async function flowMessage(
     retry_hours: step.retry_hours ? JSON.stringify(step.retry_hours) : null,
     enabled: 1,
     deleted_at: null,
+    send_hours: step.send_hours,
+    not_counted: flow.not_counted,
   }
 }
 
@@ -356,6 +388,8 @@ export async function dispatch(
     }
     if ('skip' in found) return skip(writer, found.skip, found.detail)
     rule = found
+    const opens = rule.send_hours ? opensAt(rule.send_hours, now) : now
+    if (opens > now) return hold(writer, opens)
   } else {
     // A deleted product has no live rule: its waiting deliveries end here.
     rule = await env.DB.prepare(
@@ -490,10 +524,19 @@ export async function dispatch(
   }
 
   // Stored before the call, so a crash mid-send still shows what was being sent.
-  await env.DB.prepare(
+  // The last check is part of it: of two messages for the last place under the
+  // cap, whichever is written first takes it.
+  const { medium } = adapter
+  const going = await env.DB.prepare(
     `UPDATE deliveries SET channel_id = ?2, to_address = ?3, rendered = ?4, updated_at = ?5,
-       retry_hours = ?6, first_tried_at = coalesce(first_tried_at, ?5)
-     WHERE id = ?1 AND status = 'sending'`,
+       retry_hours = ?6, first_tried_at = coalesce(first_tried_at, ?5),
+       counted_on = ?7, counted_at = CASE WHEN ?7 IS NULL THEN NULL ELSE ?5 END
+     WHERE id = ?1 AND status = 'sending' AND NOT EXISTS (
+       SELECT 1 FROM message_caps c
+       WHERE c.product_id = deliveries.product_id AND c.medium = ?7
+         AND ${countedBy({ userId: 'deliveries.user_id', now: '?5', except: '?1' })} >= c.messages
+     )
+     RETURNING id`,
   )
     .bind(
       row.id,
@@ -502,8 +545,15 @@ export async function dispatch(
       cappedJson(rendered.message, limits.renderedBytes),
       now,
       rule.retry_hours,
+      rule.not_counted ? null : medium,
     )
-    .run()
+    .first()
+  if (going === null) {
+    return skip(writer, 'frequency_cap', medium, {
+      channelId: channel.id,
+      toAddress: to,
+    })
+  }
 
   // 3. One adapter call.
   const eventRow: EventRow = {

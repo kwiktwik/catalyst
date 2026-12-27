@@ -5,6 +5,7 @@ import { Link } from 'react-router'
 import { templateOf } from '../../worker/channels/templates'
 import type { DraftStep } from '../../worker/flows/definition'
 import type { PathStep } from '../../worker/flows/try'
+import { sendHoursWords } from '../../worker/send-hours'
 import { api, live, unwrap } from '../api'
 import { templatesQuery } from '../message-editor'
 import { personPath } from '../paths'
@@ -66,6 +67,18 @@ function TriedMessage({
         message={step.message}
         tested
       />
+      {at.send_hours && at.held_until ? (
+        <p>
+          Outside its allowed hours now ({sendHoursWords(at.send_hours)}). It
+          would wait until {formatTime(at.held_until)}.
+        </p>
+      ) : null}
+      {at.cap ? (
+        <p className="text-muted">
+          {at.cap.sent} of {at.cap.messages} under the message cap of{' '}
+          {at.cap.days === 1 ? '1 day' : `${at.cap.days} days`} so far.
+        </p>
+      ) : null}
       {at.stops.map((stop) => (
         <div key={`${stop.code} ${stop.sentence}`}>
           <p className="text-bad">Would be skipped. {stop.sentence}</p>
@@ -74,7 +87,11 @@ function TriedMessage({
               {stop.fix.text}{' '}
               {stop.fix.link ? (
                 <Link
-                  to={personPath(productId, tried.event.user_id)}
+                  to={
+                    stop.fix.link.place === 'settings'
+                      ? `/products/${productId}/settings`
+                      : personPath(productId, tried.event.user_id)
+                  }
                   className={linkLook}
                 >
                   {stop.fix.link.label}

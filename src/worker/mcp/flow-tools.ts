@@ -328,7 +328,7 @@ const writeTools: Tool[] = [
     title: 'Test a flow',
     access: 'build',
     description:
-      'The way one event that arrived would take its person through the draft, waits skipped: every message filled in, and everything that would stop it. It sends nothing and stores only that the flow was tested.',
+      'The way one event that arrived would take its person through the draft, waits skipped: every message filled in, everything that would stop it, until when its allowed hours would hold it now ("held_until"), and how many messages count for this person against the cap ("cap"). It sends nothing and stores only that the flow was tested.',
     input: z.strictObject({
       flow_id: flowId,
       event_id: id('the id of an event')

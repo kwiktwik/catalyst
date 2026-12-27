@@ -53,6 +53,7 @@ On the screens an editor keeps the revision its form was filled in from:
 
 - Publishing a flow is `turned_on`, or `edited` with the field `published version` when it was on already (docs/FLOWS.md). A rule that a flow takes over with that has no row of its own.
 - Setting or removing the URL for message events (docs/MESSAGE_EVENTS.md) is `edited` on the product with the field `message_events`, without the URL.
+- Setting or removing a message cap (docs/RULES.md) is `edited` on the product with the field `message_cap` and the medium.
 - "Remove from flow" is `removed` on the user, with the flow's name in `details`.
 - The row is written in the same D1 batch as the write, right after it, and only when that write changed a row (`changes() > 0`). A refused write or a second revoke leaves none.
 - Not in the log: calls of the customer's own app on `/v1`, unsubscribe links and replies, sample events, Test, and test messages. They change no set-up, or no person or agent made them.

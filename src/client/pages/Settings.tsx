@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { InferResponseType } from 'hono/client'
 import { useState } from 'react'
 import { NavLink, Outlet, useNavigate } from 'react-router'
+import { limits } from '../../worker/limits'
 import { api, unwrap } from '../api'
 import {
   Button,
@@ -26,6 +27,7 @@ import {
 import { productKey, useProductId } from './Product'
 import { productsKey } from './Products'
 
+const messageCapsKey = (id: string) => ['message-caps', id]
 const messageEventsKey = (id: string) => ['message-events', id]
 
 const card = `${cardLook} p-4 sm:p-6`
@@ -249,6 +251,134 @@ function MessageEvents({ id }: { id: string }) {
   )
 }
 
+type MessageCap = InferResponseType<
+  (typeof api.products)[':id']['message-caps']['$get'],
+  200
+>['message_caps'][number]
+
+function MessageCapForm({
+  id,
+  medium,
+  messages_name: name,
+  cap,
+}: MessageCap & { id: string }) {
+  const queryClient = useQueryClient()
+  const toast = useToast()
+  const param = { id, medium }
+  const stored = (data: { message_caps: MessageCap[] }) =>
+    queryClient.setQueryData(messageCapsKey(id), data)
+  const save = useMutation({
+    mutationFn: (json: { messages: number; days: number }) =>
+      unwrap(
+        api.products[':id']['message-caps'][':medium'].$put({ param, json }),
+      ),
+    onSuccess: (data) => {
+      toast('Saved')
+      stored(data)
+    },
+  })
+  const remove = useMutation({
+    mutationFn: () =>
+      unwrap(api.products[':id']['message-caps'][':medium'].$delete({ param })),
+    onSuccess: (data) => {
+      toast('Removed')
+      stored(data)
+    },
+  })
+  const busy = save.isPending || remove.isPending
+  const { messages, days } = limits.messageCap
+  /** An empty input is no number, and not 0. */
+  const numberOf = (form: HTMLFormElement, field: string) =>
+    Number(formValue(form, field) || Number.NaN)
+  return (
+    <form
+      // Filled in again once something else is stored.
+      key={cap ? `${cap.messages} ${cap.days}` : ''}
+      noValidate
+      aria-label={`Cap on ${name}`}
+      className="space-y-3 border-t border-line pt-4"
+      onSubmit={(event) => {
+        event.preventDefault()
+        const form = event.currentTarget
+        save.mutate({
+          messages: numberOf(form, `${medium}-messages`),
+          days: numberOf(form, `${medium}-days`),
+        })
+      }}
+    >
+      <h3 className="font-medium">
+        <span className="inline-block first-letter:uppercase">{name}</span>:{' '}
+        {cap
+          ? `at most ${cap.messages} in ${cap.days === 1 ? '1 day' : `${cap.days} days`}`
+          : 'no cap'}
+      </h3>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field
+          label={`Messages (${messages.min} to ${messages.max})`}
+          name={`${medium}-messages`}
+          type="number"
+          defaultValue={cap ? String(cap.messages) : ''}
+          error={errorFor(save.error, 'messages')}
+        />
+        <Field
+          label={`In days (${days.min} to ${days.max})`}
+          name={`${medium}-days`}
+          type="number"
+          defaultValue={cap ? String(cap.days) : ''}
+          error={errorFor(save.error, 'days')}
+        />
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <Button type="submit" variant="quiet" disabled={busy}>
+          {cap ? 'Save cap' : 'Set cap'}
+        </Button>
+        {cap ? (
+          <Button
+            variant="quiet"
+            disabled={busy}
+            onClick={() => remove.mutate()}
+          >
+            Remove cap
+          </Button>
+        ) : null}
+      </div>
+      <ErrorLine
+        message={errorFor(save.error, null) ?? remove.error?.message}
+      />
+    </form>
+  )
+}
+
+/** The most messages one person gets on each medium (docs/RULES.md, "Message cap"). */
+function MessageCaps({ id }: { id: string }) {
+  const caps = useQuery({
+    queryKey: messageCapsKey(id),
+    queryFn: () =>
+      unwrap(api.products[':id']['message-caps'].$get({ param: { id } })),
+  })
+  return (
+    <section className={`${card} space-y-4`}>
+      <div>
+        <h2 className="text-base font-semibold">Message cap</h2>
+        <p className="mt-1 text-muted">
+          The most messages one person gets, all rules and flows together. One
+          over the cap is skipped, not sent later. A flow can be left out of it
+          under "What starts it".
+        </p>
+      </div>
+      {caps.isError ? (
+        <ErrorState
+          message={caps.error.message}
+          onRetry={() => caps.refetch()}
+        />
+      ) : null}
+      {caps.data?.message_caps.map((one) => (
+        <MessageCapForm key={one.medium} id={id} {...one} />
+      ))}
+    </section>
+  )
+}
+
 function DeleteProduct({ id, name }: { id: string; name: string }) {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
@@ -356,6 +486,7 @@ export function SettingsPage() {
         </div>
         <CopyButton variant="quiet" label="Copy id" text={id} />
       </section>
+      <MessageCaps key={`caps-${id}`} id={id} />
       <MessageEvents key={`events-${id}`} id={id} />
       <DataKept id={id} />
       {name === undefined ? null : <DeleteProduct id={id} name={name} />}

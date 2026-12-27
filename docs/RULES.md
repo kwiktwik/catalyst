@@ -16,6 +16,7 @@ Waits and retries are rows in `deliveries` with a `due_at`: no delayed queue mes
 | The delivery id and the `catalyst-sends` message                            | `src/worker/pipeline/deliveries.ts`                                            |
 | The sends consumer: `dispatch(env, deliveryId, now)`                        | `src/worker/pipeline/dispatch.ts`, called from `src/worker/queue.ts`           |
 | The cron: `tick(env, now)` (repair, claim due rows); `oldestOverdueSeconds` | `src/worker/pipeline/tick.ts`, called from `src/worker/scheduled.ts`           |
+| The message cap: what counts; reading and setting it                        | `src/worker/message-cap.ts`, `src/worker/services/message-caps.ts`             |
 | `/api/products/:id/rules…`                                                  | `src/worker/api/rules.ts`                                                      |
 | Test, and how many events a rule would match                                | `src/worker/rule-check.ts`                                                     |
 | Why a message did or did not go out, in words                               | `src/worker/explain.ts`                                                        |
@@ -92,7 +93,10 @@ Every step is safe to run twice. The same `event_id` posted twice makes one deli
    3. the rule has an `unless_event` and this user has an event of that name whose `occurred_at` is later than the triggering event's, else `unless_event_happened` (the event name is in `last_error`). It is read now from `events`; nothing is cancelled when the other event arrives, so the order the two arrive in does not matter. The same event before the trigger, or from another user, does not stop it;
    4. the kind has a `recipientTrait` and the profile has no value for it, else `no_address` (the trait is in `last_error`);
    5. the user has not unsubscribed from the kind's `medium`, else `unsubscribed` (the medium is in `last_error`; docs/UNSUBSCRIBE.md). Only for a kind with a `recipientTrait`;
-   6. every templated field renders, else `missing_variable` (the path is in `last_error`).
+   6. every templated field renders, else `missing_variable` (the path is in `last_error`);
+   7. the person is under the product's message cap, else `frequency_cap` (the medium is in `last_error`; below, "Message cap"). This one is part of the write of step 3.
+
+   A flow's message is also held outside its allowed hours, after its run was looked at (docs/FLOWS.md, "Allowed hours").
 3. `to_address` and `rendered` (the rendered fields as JSON, longest values cut until it fits 4 KB) are written, then the adapter's `send` is called once with a 10 second timeout. A throw or a timeout is a retryable failure.
 4. **Result** (`resultUpdate`):
    - success: `sent` with `provider_message_id` and `sent_at`;
@@ -114,6 +118,19 @@ Some providers hold a message back from one person who got many lately, and may 
 - Each try is a whole `dispatch`, so the rule or the flow, exit events, "unless" and the unsubscribe are looked at again, and the message is rendered again.
 - The ladder is the one the message had at its last try. An edit counts from the next try on.
 - Only a kind that says so in `saysNotNow` (docs/CHANNELS.md) shows the input.
+
+### Message cap
+
+A product can have a cap per medium: at most N messages for one person in D days, all rules and flows together. No cap by default. A message over it is `skipped` with `frequency_cap` and is not sent later.
+
+- **Where**: **Settings → Message cap**, 1 to 100 messages in 1 to 30 days. `GET /api/products/:id/message-caps` lists every medium with its `cap` or `null`; `PUT …/message-caps/:medium` takes `{ messages, days }` and `DELETE` removes it. Each leaves a row in the log (docs/CHANGES.md). An agent sees the caps in `check_setup`; only a person sets them.
+- **A person is a user id.** Two users with one address count apart.
+- **D days** are the last D times 24 hours, not calendar days.
+- **What counts**: a message that went out (`sent`), is going out (`sending`), or may have (`outcome_unknown`), from its last try. One that failed, was skipped or waits for another try does not, so a retry is checked again and may be skipped.
+- **The last place goes to one message.** The check and the note that this message counts are one `UPDATE`, so two that fall due at the same moment cannot both take it.
+- `deliveries.counted_on` (the medium) and `counted_at` are written at every try, cap or not, so a cap set today knows the days before. Messages from before this was built have neither and do not count.
+- **A flow can be left out** with `not_counted` (docs/FLOWS.md): its messages do not count and are not stopped. A rule cannot; convert it to a flow.
+- "Send test" and "Send to me" neither count nor are stopped.
 
 ## The cron: `tick(env, now)`
 
@@ -182,7 +199,7 @@ For a channel with provider templates the message is a picker with one input per
 
 ### Test
 
-`tryRule` in `src/worker/rule-check.ts` reads what a send reads (the rule, its channel, the person's traits and unsubscribes, the "unless" event) and makes the same checks, but goes on after the first that fails, so a person sees all of them: a removed channel, an event too old to start a rule, each condition that does not hold, the "unless" event, no address, unsubscribed, each variable without a value. It calls no provider, makes no delivery and publishes nothing. The one thing it stores is `rules.tested_at`. A new check in `dispatch` belongs in `tryRule` too.
+`tryRule` in `src/worker/rule-check.ts` reads what a send reads (the rule, its channel, the person's traits and unsubscribes, the "unless" event) and makes the same checks, but goes on after the first that fails, so a person sees all of them: a removed channel, an event too old to start a rule, each condition that does not hold, the "unless" event, no address, unsubscribed, each variable without a value, the message cap. It calls no provider, makes no delivery and publishes nothing. The one thing it stores is `rules.tested_at`. A new check in `dispatch` belongs in `tryRule` too.
 
 ### Reasons and fixes
 
@@ -196,6 +213,7 @@ Every sentence and its fix are in `src/worker/explain.ts`, the one place: screen
 | `no_address`                                                                               | The user has no value for the kind's trait                                          | the person    |
 | `unsubscribed`                                                                             | The person unsubscribed from the medium                                             | the person    |
 | `missing_variable`                                                                         | A variable has no value and no default                                              | the rule      |
+| `frequency_cap`                                                                            | The person already got as many messages as the product's cap allows                 | Settings      |
 | `invalid_address`                                                                          | The provider says the address is not valid                                          | the person    |
 | `provider_rejected`                                                                        | The provider refused the message (no built-in kind writes it)                       | the rule      |
 | `provider_unavailable`                                                                     | The provider could not be reached (no built-in kind writes it)                      | the channel   |

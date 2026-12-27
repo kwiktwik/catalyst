@@ -3,6 +3,7 @@ import { limits } from '../limits'
 import type { Condition } from '../pipeline/match'
 import { messageTemplateProblem } from '../pipeline/message'
 import { retryHoursProblem } from '../retry-hours'
+import { sendHoursProblem } from '../send-hours'
 import { checkFields } from '../services/channel-fields'
 import type { ChannelRow } from '../services/channels'
 import { Refusal } from '../services/refusal'
@@ -175,6 +176,8 @@ export function checkFlow(
   function checkMessage(step: DraftStep & { type: 'message' }) {
     const ladder = step.retry_hours && retryHoursProblem(step.retry_hours)
     if (ladder) add(step.id, 'retry_hours', ladder)
+    const hours = step.send_hours && sendHoursProblem(step.send_hours)
+    if (hours) add(step.id, 'send_hours', hours)
     const channel = channels.get(step.channel_id ?? '')
     const adapter = channel && getChannel(channel.kind)
     if (!channel || !adapter) {
@@ -294,7 +297,7 @@ export function checkFlow(
     }
   }
 
-  const { trigger, entry, exit_events } = draft
+  const { trigger, entry, exit_events, not_counted } = draft
   const triggerProblem = eventNameProblem(
     trigger.event,
     'Choose the event that starts the flow.',
@@ -347,6 +350,7 @@ export function checkFlow(
             trigger: { event: trigger.event, conditions: triggerConditions },
             entry,
             exit_events,
+            ...(not_counted ? { not_counted } : {}),
             steps,
           },
     messages,

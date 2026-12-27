@@ -684,14 +684,15 @@ export async function testRule(
       `There is no ${row.eventName} event with this id. Choose another one.`,
     )
   }
+  const now = Date.now()
   const tried = await tryRule(
     env,
     productId,
     row,
     await findChannel(env, productId, row.channelId),
     event,
+    now,
   )
-  const now = Date.now()
   // An edit saved meanwhile is not what was tested.
   await db
     .update(rules)
