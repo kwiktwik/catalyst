@@ -192,7 +192,7 @@ Errors (`{ error: { code, message } }`):
 
 ## Kind `webhook`
 
-`src/worker/channels/webhook.ts`, the worked example. Medium `webhook`, no per-user address, idempotent.
+`src/worker/channels/webhook.ts`, the worked example; the signed POST and the URL rules are in `src/worker/signed-post.ts`. Medium `webhook`, no per-user address, idempotent.
 
 **Config:** `url` and `secret` (at least 16 characters).
 
@@ -236,17 +236,17 @@ Read the raw body before parsing it. Recompute the HMAC over `timestamp + "." + 
 Node:
 
 ```js
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac, timingSafeEqual } from 'node:crypto'
 
 export function verifyCatalyst(rawBody, headers, secret) {
-  const timestamp = headers["x-catalyst-timestamp"];
-  const signature = headers["x-catalyst-signature"] ?? "";
+  const timestamp = headers['x-catalyst-timestamp']
+  const signature = headers['x-catalyst-signature'] ?? ''
   if (!timestamp || Math.abs(Date.now() / 1000 - Number(timestamp)) > 300)
-    return false;
-  const expected = `sha256=${createHmac("sha256", secret).update(`${timestamp}.${rawBody}`).digest("hex")}`;
-  const a = Buffer.from(signature);
-  const b = Buffer.from(expected);
-  return a.length === b.length && timingSafeEqual(a, b);
+    return false
+  const expected = `sha256=${createHmac('sha256', secret).update(`${timestamp}.${rawBody}`).digest('hex')}`
+  const a = Buffer.from(signature)
+  const b = Buffer.from(expected)
+  return a.length === b.length && timingSafeEqual(a, b)
 }
 ```
 

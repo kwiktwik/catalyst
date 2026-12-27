@@ -22,6 +22,8 @@ const productTables = [
   'profiles',
   'suppressions',
   'address_suppressions',
+  'message_event_urls',
+  'message_events',
   'rules',
   'channels',
   'write_keys',
@@ -41,6 +43,8 @@ const productTables = [
  */
 const looseTables = [
   'address_suppressions',
+  'message_event_urls',
+  'message_events',
   'agent_keys',
   'approvals',
   'changes',

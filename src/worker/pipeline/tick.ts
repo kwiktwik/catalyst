@@ -68,18 +68,21 @@ export async function repairStuck(
     ).bind(now, limits.sendAttempts, idempotentKinds, cutOffDetail),
     env.DB.prepare(
       `UPDATE deliveries SET status = 'failed', reason = 'retries_exhausted', last_error = ?4, lease_until = NULL, updated_at = ?1
-       WHERE status = 'sending' AND lease_until < ?1 AND attempts >= ?2 AND ${idempotent}`,
+       WHERE status = 'sending' AND lease_until < ?1 AND attempts >= ?2 AND ${idempotent}
+       RETURNING id`,
     ).bind(now, limits.sendAttempts, idempotentKinds, retriesExhaustedDetail),
     // What is left: a kind that is not idempotent, or one no file registers any more.
     env.DB.prepare(
       `UPDATE deliveries SET status = 'failed', reason = 'outcome_unknown', last_error = ?2, lease_until = NULL, updated_at = ?1
-       WHERE status = 'sending' AND lease_until < ?1`,
+       WHERE status = 'sending' AND lease_until < ?1
+       RETURNING id`,
     ).bind(now, outcomeUnknownDetail),
   ])
   return {
     requeued: requeued?.meta.changes ?? 0,
     retried: retried?.meta.changes ?? 0,
-    ended: (exhausted?.meta.changes ?? 0) + (unknown?.meta.changes ?? 0),
+    // Not `meta.changes`: it also counts the message events the trigger adds.
+    ended: (exhausted?.results.length ?? 0) + (unknown?.results.length ?? 0),
   }
 }
 

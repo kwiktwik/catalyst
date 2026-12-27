@@ -83,6 +83,25 @@ export const limits = {
   sendAttempts: 6,
   /** The slow ladder of one message, for "not now for this person": hours after its first try. */
   retryHours: { max: 72, steps: 10 },
+  /**
+   * Message events (`pipeline/message-events.ts`): one page is claimed for
+   * `leaseMs` and posted `atOnce` at a time. A failed one is tried again after
+   * each delay, then given up.
+   */
+  messageEvents: {
+    page: 20,
+    atOnce: 5,
+    leaseMs: 5 * 60_000,
+    retryDelaysMs: [
+      60_000,
+      5 * 60_000,
+      30 * 60_000,
+      2 * 60 * 60_000,
+      6 * 60 * 60_000,
+      12 * 60 * 60_000,
+      24 * 60 * 60_000,
+    ],
+  },
   /** `deliveries.rendered`, the message as sent. */
   renderedBytes: 4 * 1024,
   /** `events.outcomes`, what an event did, and one value in it. */

@@ -6,6 +6,10 @@ import { eventMessage } from './pipeline/event-message'
 import { decideFlows, flowEventMessage } from './pipeline/flow-events'
 import { advanceRun, runMessage } from './pipeline/flow-runs'
 import { writeMeta } from './pipeline/heartbeat'
+import {
+  messageEventsMessage,
+  postMessageEvents,
+} from './pipeline/message-events'
 import { pingMessage, pingMetaKey } from './pipeline/ping'
 import { processEvent } from './pipeline/process-event'
 import { applyReceipts, receiptsMessage } from './pipeline/receipts'
@@ -137,6 +141,25 @@ export async function handleQueue(
         )
         message.retry()
         continue
+      }
+      message.ack()
+      continue
+    }
+
+    const events = messageEventsMessage.safeParse(message.body)
+    if (events.success) {
+      const { product_id: productId } = events.data
+      try {
+        await postMessageEvents(env, productId, Date.now())
+      } catch (error) {
+        // Not retried here: the cron finds the events again once their lease runs out.
+        console.log(
+          JSON.stringify({
+            event: 'queue_message_events_failed',
+            product_id: productId,
+            message: error instanceof Error ? error.message : 'unknown',
+          }),
+        )
       }
       message.ack()
       continue

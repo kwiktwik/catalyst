@@ -55,3 +55,20 @@ test('T8: Settings shows 90 and 180 days and, after a prune, its time', async ({
   )
   await expect(valueBeside(page, 'Last cleanup')).toHaveText(shown)
 })
+
+test('message events: a URL that cannot be used is refused beside the form, and nothing is stored', async ({
+  page,
+}) => {
+  await logIn(page)
+  await createProduct(page, 'Shop')
+  await page.getByRole('link', { name: 'Settings' }).click()
+  await page.getByRole('button', { name: 'Add URL' }).click()
+  await expect(page.getByText('Enter a URL.')).toBeVisible()
+  await page.getByLabel('URL', { exact: true }).fill('http://app.example.com')
+  await page.getByLabel(/^Signing secret/).fill('events_secret_0123456789')
+  await page.getByRole('button', { name: 'Add URL' }).click()
+  await expect(
+    page.getByText('The URL must start with https://.'),
+  ).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Remove URL' })).toHaveCount(0)
+})

@@ -622,6 +622,60 @@ export const addressSuppressions = sqliteTable(
   ],
 )
 
+/**
+ * Where a product gets its message events (docs/MESSAGE_EVENTS.md). No row:
+ * nothing is stored or posted. No foreign key, as in `agent_keys`.
+ */
+export const messageEventUrls = sqliteTable('message_event_urls', {
+  productId: text('product_id').primaryKey(),
+  url: text('url').notNull(),
+  /** Encrypted, and never returned (`services/message-events.ts`). */
+  secret: text('secret').notNull(),
+  createdAt: integer('created_at', { mode: 'number' }).notNull(),
+  updatedAt: integer('updated_at', { mode: 'number' }).notNull(),
+  /** The last post that was answered 2xx. */
+  lastOkAt: integer('last_ok_at', { mode: 'number' }),
+  /** Why the last posts failed, `null` once all of them went through. */
+  lastError: text('last_error'),
+})
+
+/**
+ * The message events that still have to be posted; a posted one is deleted. The
+ * trigger `deliveries_message_events` (migration 0023) is what adds them, in the
+ * same write that changes a delivery. A migration that makes the table
+ * `deliveries` again has to make the trigger again too.
+ */
+export const messageEvents = sqliteTable(
+  'message_events',
+  {
+    /** `mev_…`, the same on every try. */
+    id: text('id').primaryKey(),
+    productId: text('product_id').notNull(),
+    /** `sent`, `delivered`, `read`, `failed` or `skipped`. */
+    type: text('type').notNull(),
+    /** When it happened. */
+    at: integer('at', { mode: 'number' }).notNull(),
+    deliveryId: text('delivery_id').notNull(),
+    /** The rule or the flow, with the name it had. A flow's message has a step. */
+    ruleId: text('rule_id').notNull(),
+    ruleName: text('rule_name'),
+    flowStepId: text('flow_step_id'),
+    eventId: text('event_id').notNull(),
+    userId: text('user_id').notNull(),
+    providerMessageId: text('provider_message_id'),
+    reason: text('reason'),
+    /** Tries that failed. */
+    attempts: integer('attempts', { mode: 'number' }).notNull().default(0),
+    /** When the next try is due. */
+    dueAt: integer('due_at', { mode: 'number' }).notNull(),
+  },
+  (table) => [
+    index('message_events_product_due').on(table.productId, table.dueAt),
+    // Deleting one user (`user-data.ts`).
+    index('message_events_product_user').on(table.productId, table.userId),
+  ],
+)
+
 export const deliveryStatuses = [
   'scheduled',
   'queued',

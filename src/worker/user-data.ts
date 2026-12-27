@@ -7,6 +7,7 @@ import {
   events,
   flowRunSteps,
   flowRuns,
+  messageEvents,
   profiles,
 } from './db/schema'
 import type { Bindings } from './env'
@@ -27,7 +28,8 @@ function removals(env: Bindings, productId: string, userId: string) {
       | typeof events
       | typeof profiles
       | typeof flowRuns
-      | typeof flowRunSteps,
+      | typeof flowRunSteps
+      | typeof messageEvents,
   ) => and(eq(table.productId, productId), eq(table.userId, userId))
   return [
     db.delete(deliveries).where(of(deliveries)),
@@ -35,6 +37,7 @@ function removals(env: Bindings, productId: string, userId: string) {
     db.delete(profiles).where(of(profiles)),
     db.delete(flowRunSteps).where(of(flowRunSteps)),
     db.delete(flowRuns).where(of(flowRuns)),
+    db.delete(messageEvents).where(of(messageEvents)),
     db
       .update(changes)
       .set({ userId: null, details: null })

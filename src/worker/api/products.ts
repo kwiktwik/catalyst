@@ -7,6 +7,12 @@ import { retention } from '../limits'
 import { readLastPrune } from '../pipeline/prune'
 import { previewsOn } from '../preview'
 import { recordChange } from '../services/changes'
+import {
+  messageEventsBody,
+  readMessageEvents,
+  removeMessageEvents,
+  setMessageEvents,
+} from '../services/message-events'
 import { createProduct, productBody, productJson } from '../services/products'
 import {
   createWriteKey,
@@ -107,6 +113,27 @@ export const productRoutes = new Hono<AppEnv>()
       retention: { event_days: eventDays, delivery_days: deliveryDays },
       last_prune: last && { ran_at: isoTime(last.ranAt) },
     })
+  })
+  .get('/:id/message-events', ownProduct, async (c) =>
+    c.json({ message_events: await readMessageEvents(c.env, c.var.productId) }),
+  )
+  .put(
+    '/:id/message-events',
+    ownProduct,
+    jsonBody(messageEventsBody),
+    async (c) =>
+      c.json({
+        message_events: await setMessageEvents(
+          c.env,
+          c.var.productId,
+          actorOf(c),
+          c.req.valid('json'),
+        ),
+      }),
+  )
+  .delete('/:id/message-events', ownProduct, async (c) => {
+    await removeMessageEvents(c.env, c.var.productId, actorOf(c))
+    return c.json({ ok: true as const })
   })
   .get('/:id/keys', ownProduct, async (c) =>
     c.json({ keys: await listWriteKeys(c.env, c.var.productId) }),

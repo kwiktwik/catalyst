@@ -175,6 +175,15 @@ it('T6: a delivery that was waiting makes no request after its tick', async () =
 
 /** At least one row in every table that holds a product's rows. */
 async function fillProduct(setup: Setup): Promise<void> {
+  const events = {
+    session: setup.session,
+    body: {
+      url: 'https://app.example.com/message-events',
+      secret: 'events_secret_0123456789',
+    },
+  }
+  const path = `/api/products/${setup.productId}/message-events`
+  expect((await call('PUT', path, events)).status).toBe(200)
   await createAgentKeyOk(setup)
   await waitingRule(setup)
   await createRuleOk(setup, {
