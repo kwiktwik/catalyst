@@ -1,6 +1,7 @@
 import type { Locator, Page } from '@playwright/test'
 import { createProduct, expect, logIn, test } from './helpers'
 import { d1 } from './rules-setup'
+import { check, sizes } from './screen-check'
 
 /**
  * KWIK-1734 T8 (R8), on the port 5175 dev server. The prune covers
@@ -71,4 +72,28 @@ test('message events: a URL that cannot be used is refused beside the form, and 
     page.getByText('The URL must start with https://.'),
   ).toBeVisible()
   await expect(page.getByRole('button', { name: 'Remove URL' })).toHaveCount(0)
+})
+
+test('message events: a URL that fails says so, and is removed after a question', async ({
+  page,
+}) => {
+  await logIn(page)
+  const id = await createProduct(page, 'Shop')
+  // Saving needs a server on https, so the row is written here.
+  const url = `https://app.example.com/${'message-events'.repeat(8)}`
+  d1(`INSERT INTO message_event_urls (product_id, url, secret, created_at, updated_at, last_error)
+      VALUES ('${id}', '${url}', 'v1.x.x', 1, 1, 'The URL answered 500.')`)
+  await page.goto(`/products/${id}/settings`)
+  await expect(page.getByLabel('URL', { exact: true })).toHaveValue(url)
+  await expect(page.getByText('The URL answered 500.')).toBeVisible()
+  for (const { name, width, height } of sizes) {
+    await page.setViewportSize({ width, height })
+    await check(page, 'settings message events', name)
+  }
+  await page.getByRole('button', { name: 'Remove URL' }).click()
+  await page.getByRole('button', { name: 'Stop', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Add URL' })).toBeVisible()
+  expect(
+    d1(`SELECT * FROM message_event_urls WHERE product_id = '${id}'`),
+  ).toEqual([])
 })
