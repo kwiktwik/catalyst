@@ -74,6 +74,12 @@ export const limits = {
   flowLateMs: 24 * 60 * 60 * 1000,
   eventAgeThatMayStartRuleMs: 24 * 60 * 60 * 1000,
   sendTimeoutMs: 10_000,
+  /**
+   * Messages of one `catalyst-sends` batch that go out side by side. A Worker
+   * may have 6 connections waiting for an answer; a seventh waits its turn while
+   * its send timeout runs. So stay under 6, with one left for the database.
+   */
+  sendsAtOnce: 5,
   retryDelaysMs: [
     60_000,
     5 * 60_000,
