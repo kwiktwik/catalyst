@@ -11,6 +11,7 @@ import {
   tooOldSentence,
 } from './explain'
 import { limits } from './limits'
+import { currentId, currentUserId } from './merges'
 import { type CapStanding, readCap } from './message-cap'
 import { laterUnlessEvent } from './pipeline/dispatch'
 import {
@@ -80,11 +81,12 @@ export async function fillMessage(
   fields: PreviewField[]
   sensitive: Sensitive
 }> {
+  const userId = await currentUserId(env, productId, event.userId)
   const [profile, product, unsubscribeUrl] = await Promise.all([
     env.DB.prepare(
-      'SELECT traits FROM profiles WHERE product_id = ?1 AND user_id = ?2',
+      `SELECT traits FROM profiles WHERE product_id = ?1 AND user_id = ?2`,
     )
-      .bind(productId, event.userId)
+      .bind(productId, userId)
       .first<{ traits: string }>(),
     env.DB.prepare('SELECT name, sensitive_keys FROM products WHERE id = ?1')
       .bind(productId)
@@ -93,7 +95,7 @@ export async function fillMessage(
       ? unsubscribeUrlFor(env, {
           productId,
           medium: adapter.medium,
-          userId: event.userId,
+          userId,
         })
       : null,
   ])
@@ -106,7 +108,7 @@ export async function fillMessage(
     sensitive,
     fields: previewMessage(adapter.messageFields, message, {
       event: { name: event.name, properties },
-      user: { id: event.userId, traits },
+      user: { id: userId, traits },
       product: { name: product?.name ?? '' },
       unsubscribe_url: unsubscribeUrl,
       shown: sensitive.shown,
@@ -328,7 +330,7 @@ export async function ruleReach(
          WHERE product_id = ?1 AND name = ?2 AND sample = 0
          ORDER BY received_at DESC LIMIT ?3
        ) e
-       LEFT JOIN profiles p ON p.product_id = e.product_id AND p.user_id = e.user_id`,
+       LEFT JOIN profiles p ON p.product_id = e.product_id AND p.user_id = ${currentId('e.product_id', 'e.user_id')}`,
     )
       .bind(productId, rule.eventName, limits.reachEvents)
       .all<{

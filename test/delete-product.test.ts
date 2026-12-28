@@ -66,6 +66,7 @@ it('T6: a deleted product leaves the list, its /api routes answer 404 and its ke
   const key = await createKeyOk(session, productId, 'Second key')
   const agentKey = await createAgentKeyOk(setup)
   await trackOk(setup, { event: 'cart_abandoned', user_id: 'u_1' })
+  await identifyOk(setup, 'u_2', {})
   await drainAll(setup)
   const delivery = await onlyDelivery(productId)
   // Only some kinds have a templates or a callback route to read.
@@ -105,7 +106,10 @@ it('T6: a deleted product leaves the list, its /api routes answer 404 and its ke
       if (!value) throw new Error(`no test value for :${name} in ${pattern}`)
       return value
     })
-    return { method, path }
+    // What a merge would move is about two people.
+    const query =
+      method === 'GET' && pattern.endsWith('/merge') ? '?into_user_id=u_2' : ''
+    return { method, path: path + query }
   })
   const answer = async ({ method, path }: (typeof routes)[number]) => {
     const body = method === 'GET' || method === 'DELETE' ? undefined : {}
@@ -221,6 +225,14 @@ async function fillProduct(setup: Setup): Promise<void> {
     medium: 'whatsapp',
     user_id: 'u_1',
     at: Date.now(),
+  })
+  await insertRow('user_merges', {
+    id: `mrg_${setup.productId}`,
+    product_id: setup.productId,
+    user_id: 'guest_1',
+    into_user_id: 'u_1',
+    merged_at: Date.now(),
+    finished_at: Date.now(),
   })
   await askToDelete(setup)
   await seedRun(setup.productId, (await createFlowOk(setup)).id, 'u_1')

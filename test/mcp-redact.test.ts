@@ -91,6 +91,7 @@ async function newWorld(): Promise<World> {
     enabled: true,
   })
   await identifyOk(setup, 'u_1', { email, phone })
+  await identifyOk(setup, 'u_2', { email, phone })
 
   // The first message gives the person's real link; the second event carries it.
   await trackOk(setup, {
@@ -261,6 +262,7 @@ it('5.7: an address and an unsubscribe link in every place are in no tool’s re
     unsubscribe_person: [{ user_id: 'u_1', medium: 'email' }],
     resubscribe_person: [{ user_id: 'u_1', medium: 'email' }],
     delete_person: [{ user_id: 'u_1' }],
+    merge_people: [{ user_id: 'u_1', into_user_id: 'u_2' }],
     create_flow: [
       {
         request_id: 'two',

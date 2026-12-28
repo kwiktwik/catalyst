@@ -25,6 +25,7 @@ import { conditionTextIn, messageName } from '../flows/words'
 import { isoTime } from '../http'
 import { limits } from '../limits'
 import { hidden } from '../mask'
+import { currentUserId } from '../merges'
 import { isMessage } from '../pipeline/converted'
 import { readSensitive, type Sensitive } from '../sensitive'
 import {
@@ -50,24 +51,47 @@ import { invalid, invalidBefore, Refusal, timeCursor } from './refusal'
 
 /** People and what happened to them, for `/api` and `/mcp`. */
 
-/** A user's traits, the sensitive ones as dots, the mediums they can be reached on, what they unsubscribed from, and whether their address bounced. An unknown user is `profile: null`, not an error. */
+/** The old ids of a person, those last merged first, and whether rows of one are still being moved. */
+async function mergedIds(env: Bindings, productId: string, userId: string) {
+  const { results } = await env.DB.prepare(
+    `SELECT user_id, finished_at IS NULL AS moving FROM user_merges
+     WHERE product_id = ?1 AND into_user_id = ?2
+     ORDER BY finished_at IS NULL DESC, merged_at DESC, user_id LIMIT ?3`,
+  )
+    .bind(productId, userId, limits.peoplePerPage)
+    .all<{ user_id: string; moving: number }>()
+  return {
+    user_ids: results.map((row) => row.user_id),
+    moving: results.some((row) => row.moving === 1),
+  }
+}
+
+/**
+ * A user's traits, the sensitive ones as dots, the mediums they can be reached
+ * on, what they unsubscribed from, and whether their address bounced. An unknown
+ * user is `profile: null`, not an error. An id that was merged reads the person
+ * it is part of, whose id is `user_id`.
+ */
 export async function readPerson(
   env: Bindings,
   productId: string,
-  userId: string,
+  anyId: string,
 ) {
-  const [sensitive, [profile], unsubscribed, bounced] = await Promise.all([
-    readSensitive(env, productId),
-    getDb(env)
-      .select()
-      .from(profiles)
-      .where(
-        and(eq(profiles.productId, productId), eq(profiles.userId, userId)),
-      )
-      .limit(1),
-    listSuppressions(env, productId, userId),
-    listBounced(env, productId, userId),
-  ])
+  const userId = await currentUserId(env, productId, anyId)
+  const [sensitive, [profile], unsubscribed, bounced, merged] =
+    await Promise.all([
+      readSensitive(env, productId),
+      getDb(env)
+        .select()
+        .from(profiles)
+        .where(
+          and(eq(profiles.productId, productId), eq(profiles.userId, userId)),
+        )
+        .limit(1),
+      listSuppressions(env, productId, userId),
+      listBounced(env, productId, userId),
+      mergedIds(env, productId, userId),
+    ])
   return {
     user_id: userId,
     profile: profile
@@ -95,6 +119,8 @@ export async function readPerson(
       reason: row.reason,
       bounced_at: isoTime(row.bouncedAt),
     })),
+    /** The ids that were merged into this one. `moving`: some of their events and messages are not here yet. */
+    merged,
   }
 }
 
@@ -108,8 +134,9 @@ function addressShows(medium: string, sensitive: Sensitive): boolean {
 export async function latestEventsOf(
   env: Bindings,
   productId: string,
-  userId: string,
+  anyId: string,
 ): Promise<EventJson[]> {
+  const userId = await currentUserId(env, productId, anyId)
   const rows = await getDb(env)
     .select()
     .from(events)
@@ -403,9 +430,10 @@ async function flowItems(
 export async function readTimeline(
   env: Bindings,
   productId: string,
-  userId: string,
+  anyId: string,
   before: string | undefined,
 ) {
+  const userId = await currentUserId(env, productId, anyId)
   // `<ms>.<type>.<id>`: at the same time a message comes above its event.
   const cursor =
     before == null
@@ -545,10 +573,15 @@ export async function setSubscription(
   env: Bindings,
   productId: string,
   actor: Actor,
-  { userId, medium, reach }: { userId: string; medium: string; reach?: Reach },
+  {
+    userId: anyId,
+    medium,
+    reach,
+  }: { userId: string; medium: string; reach?: Reach },
   action: 'unsubscribed' | 'resubscribed',
 ): Promise<void> {
   checkMedium(medium)
+  const userId = await currentUserId(env, productId, anyId)
   const now = Date.now()
   const recipient = { productId, medium, userId }
   const db = getDb(env)
@@ -603,9 +636,10 @@ export async function allowBounced(
   env: Bindings,
   productId: string,
   actor: Actor,
-  { userId, medium }: { userId: string; medium: string },
+  { userId: anyId, medium }: { userId: string; medium: string },
 ): Promise<void> {
   checkMedium(medium)
+  const userId = await currentUserId(env, productId, anyId)
   const adapter = addressKind(medium)
   if (!adapter) return
   const now = Date.now()

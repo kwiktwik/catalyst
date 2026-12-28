@@ -19,6 +19,7 @@ import { useWho } from '../changes'
 import { type Difference, kindWords, labelOf, valueText } from '../differences'
 import { FlowDetails } from '../flows/approval'
 import { flowPath } from '../flows/model'
+import { MergeSummary } from '../merge'
 import { templatesQuery } from '../message-editor'
 import { personPath } from '../paths'
 import { type Condition, kindsQuery, opLabels, waitLabel } from '../rules/model'
@@ -335,7 +336,7 @@ function PersonDetails({
         {action === 'allow_address'
           ? 'Messages go to this address again, for everybody who has it. Approve it only when it works now: more bounces harm how all your messages are delivered. The provider may keep its own list of such addresses, so take it off there too.'
           : action === 'delete_person'
-            ? 'Their traits, events and messages are removed for good. This cannot be undone. That they unsubscribed is kept.'
+            ? 'Their traits, events and messages are removed for good, also those of a user id that was merged into them. This cannot be undone. That they unsubscribed is kept.'
             : person.bounced.length > 0
               ? 'They are subscribed again. Nothing goes to an address that bounced until that is allowed too, on their page. Approve it only when they asked for it.'
               : 'They get these messages again. Approve it only when they asked for it.'}
@@ -343,6 +344,36 @@ function PersonDetails({
       <ButtonLink to={personPath(productId, person.user_id)}>
         Open the person
       </ButtonLink>
+    </section>
+  )
+}
+
+function MergeDetails({
+  productId,
+  merge,
+}: {
+  productId: string
+  merge: NonNullable<ApprovalView['merge']>
+}) {
+  if (merge.value === null) {
+    return (
+      <Callout tone="bad" role="alert">
+        This cannot be approved as it is. {merge.problem}
+      </Callout>
+    )
+  }
+  return (
+    <section className={`${card} max-w-3xl`}>
+      <MergeSummary preview={merge.value} />
+      <p>Approve it only when you know that both are the same human.</p>
+      <div className="flex flex-wrap gap-2">
+        <ButtonLink to={personPath(productId, merge.value.from_user_id)}>
+          Open the one that ends
+        </ButtonLink>
+        <ButtonLink to={personPath(productId, merge.value.into_user_id)}>
+          Open the one that stays
+        </ButtonLink>
+      </div>
     </section>
   )
 }
@@ -466,6 +497,8 @@ export function ApprovalPage() {
   }
   const { approval, rule, flow, channel, test, person, held, write_key } =
     read.data
+  const { merge } = read.data
+  const problem = rule?.problem ?? flow?.problem ?? merge?.problem
   const pending = approval.status === 'pending'
   return (
     <section className="space-y-6">
@@ -497,6 +530,7 @@ export function ApprovalPage() {
               person={person}
             />
           ) : null}
+          {merge ? <MergeDetails productId={productId} merge={merge} /> : null}
           {write_key ? <WriteKeyDetails writeKey={write_key} /> : null}
           <div className="flex flex-wrap items-center gap-3">
             <Button
@@ -507,9 +541,7 @@ export function ApprovalPage() {
               Reject
             </Button>
             <Button
-              disabled={
-                decide.isPending || Boolean(rule?.problem ?? flow?.problem)
-              }
+              disabled={decide.isPending || Boolean(problem)}
               onClick={() => decide.mutate('approve')}
             >
               {approval.button}

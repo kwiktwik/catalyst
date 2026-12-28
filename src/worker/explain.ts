@@ -270,6 +270,16 @@ export const reasons = {
         'Nothing is wrong. The next event that starts the flow takes this person in again, unless the flow has a time before someone can enter again.',
       ),
   },
+  merged: {
+    sentence: () =>
+      'This person was merged with another one who was inside the same flow. That place goes on, and this message belonged to the one that ended.',
+    fix: () =>
+      at(
+        'person',
+        'Open person',
+        'Nothing is wrong. They get the messages of the place that goes on.',
+      ),
+  },
   version_stopped: {
     sentence: () =>
       'The flow was changed, and everyone on the old version was stopped.',
@@ -747,6 +757,8 @@ const leftSentences: Record<RunEnd, string> = {
     'Left: flows were paused, and this person was more than 24 hours late when they went on.',
   event_gone: 'Left: the event that started it was removed.',
   removed_from_flow: 'Left: someone removed this person from the flow.',
+  merged:
+    'Left: they were merged with a person who was inside this flow too, and that place goes on.',
   version_stopped:
     'Left: the flow was changed, and everyone on the old version was stopped.',
 }

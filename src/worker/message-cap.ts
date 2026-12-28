@@ -1,6 +1,7 @@
 import { addressSpelling } from './addresses'
 import type { ChannelAdapter } from './channels'
 import type { Bindings } from './env'
+import { currentId, idsOfPerson } from './merges'
 
 /**
  * The cap of a product (docs/RULES.md, "Message cap"): at most `messages` for
@@ -24,7 +25,9 @@ export function countedTo(
 /**
  * How many messages count against the cap `c` for one person: those that went
  * out, or may have. One that failed, was skipped or waits for another try does not.
- * A row with no address counts for its user, also one from before the address was noted.
+ * A row with no address counts for its user, also one from before the address was
+ * noted. So does one made for an id that was merged into theirs, whatever address
+ * it went to: it was this person who got it.
  */
 export const countedBy = (of: {
   userId: string
@@ -39,8 +42,10 @@ export const countedBy = (of: {
     AND d.counted_on = c.medium AND d.counted_at > ${of.now} - c.days * ${dayMs}
     AND (d.status IN ('sending', 'sent') OR d.reason = 'outcome_unknown')
     ${of.except ? `AND d.id <> ${of.except}` : ''})`
+  const ofMerged = `(d.merged = 1 OR d.user_id <> ${currentId('c.product_id', of.userId)})`
   return `(${count(`d.counted_to = ${of.address}`)}
-    + ${count(`d.counted_to IS NULL AND d.user_id = ${of.userId}`)})`
+    + ${count(`d.user_id IN ${idsOfPerson('c.product_id', of.userId)}
+      AND (d.counted_to IS NULL OR (d.counted_to IS NOT ${of.address} AND ${ofMerged}))`)})`
 }
 
 export type CapStanding = {

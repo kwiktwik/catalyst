@@ -12,6 +12,7 @@ import { type AppEnv, apiError } from '../http'
 import { limits } from '../limits'
 import { type EventMessage, eventTimes } from '../pipeline/event-message'
 import { upsertProfile } from '../pipeline/profiles'
+import { mergePeople } from '../services/merge-people'
 import {
   listMessageEvents,
   messageEventListQuery,
@@ -63,6 +64,15 @@ const identifyBody = z.object(
   {
     user_id: text('user_id', limits.userId),
     traits: jsonObject('traits'),
+  },
+  { error: 'Send the body as one JSON object.' },
+)
+
+const mergeBody = z.object(
+  {
+    /** The old id. */
+    user_id: text('user_id', limits.userId),
+    into_user_id: text('into_user_id', limits.userId),
   },
   { error: 'Send the body as one JSON object.' },
 )
@@ -383,6 +393,18 @@ export const ingestRoutes = new Hono<AppEnv>()
       Date.now(),
     ).run()
     return c.json({ ok: true as const, user_id: input.user_id })
+  })
+  /**
+   * "`user_id` is the same person as `into_user_id`" (docs/MERGE.md). `202` when
+   * there is so much to move that it goes on afterwards. Safe to repeat.
+   */
+  .post('/merge', requireFullKey, sizeLimit, body(mergeBody), async (c) => {
+    const { user_id, into_user_id } = c.var.body
+    const merged = await mergePeople(c.env, c.var.productId, null, {
+      from: user_id,
+      into: into_user_id,
+    })
+    return c.json({ ok: true as const, ...merged }, merged.finished ? 200 : 202)
   })
   /** The message events of the last days again, posted or not, oldest first. */
   .get(

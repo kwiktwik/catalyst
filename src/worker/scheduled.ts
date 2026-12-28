@@ -1,5 +1,6 @@
 import type { Bindings } from './env'
 import { recordCronTick } from './pipeline/heartbeat'
+import { tickMerges } from './pipeline/merge'
 import { queueMessageEvents } from './pipeline/message-events'
 import { pingMessage } from './pipeline/ping'
 import { prune } from './pipeline/prune'
@@ -27,5 +28,7 @@ export async function handleScheduled(
   if (Object.values(result).some((count) => count > 0)) {
     console.log(JSON.stringify({ event: 'cron_tick', ...result }))
   }
+  const merges = await tickMerges(env, now)
+  if (merges > 0) console.log(JSON.stringify({ event: 'cron_merges', merges }))
   await queueMessageEvents(env, now)
 }

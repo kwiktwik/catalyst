@@ -27,6 +27,7 @@ import { deliverySteps, type WaitsFor } from '../explain'
 import { isoTime } from '../http'
 import { limits } from '../limits'
 import { hidden } from '../mask'
+import { currentUserId } from '../merges'
 import { isMessage } from '../pipeline/converted'
 import { readSensitive, type Sensitive } from '../sensitive'
 import { notFound, timeCursor } from './refusal'
@@ -195,7 +196,10 @@ export async function listMessages(
   const where: SQL[] = [eq(deliveries.productId, productId), shown]
   if (query.status) where.push(eq(deliveries.status, query.status))
   if (query.rule_id) where.push(eq(deliveries.ruleId, query.rule_id))
-  if (query.user_id) where.push(eq(deliveries.userId, query.user_id))
+  if (query.user_id) {
+    const userId = await currentUserId(env, productId, query.user_id)
+    where.push(eq(deliveries.userId, userId))
+  }
   if (query.transactional) {
     where.push(eq(deliveries.transactional, query.transactional === 'true'))
   }

@@ -13,6 +13,8 @@ export type ApprovalSubject = {
   user_id: string | null
   /** Of a resubscribe, and of an address to allow again. */
   medium?: string | null
+  /** Of a merge: whom the person becomes part of. */
+  into_user_id?: string | null
   /** Of a publish: the flow was on already, so this only changes it. */
   was_on?: boolean
 }
@@ -82,6 +84,11 @@ const words: Record<
     button: 'Delete person',
     done: 'The person is deleted.',
   },
+  merge_people: {
+    ask: (name) => `merge ${name}`,
+    button: 'Merge',
+    done: 'The two are one person now.',
+  },
   resume_rule: {
     ask: (name) => `resume the rule ${name}, which is paused`,
     button: 'Resume',
@@ -97,6 +104,11 @@ const words: Record<
 /** `turn on "Cart reminder"`: what follows "Claude asks to". */
 export function approvalAsk(subject: ApprovalSubject): string {
   const { action, target_name, user_id, medium } = subject
+  if (action === 'merge_people') {
+    return user_id === null
+      ? words[action].ask('two people')
+      : `${words[action].ask(`the person ${user_id}`)} into ${subject.into_user_id ?? 'another one'}`
+  }
   if (action === 'allow_address') {
     const person = user_id === null ? 'a person' : `the person ${user_id}`
     return `${words[action].ask(person)}${medium ? `, on ${medium}` : ''}`

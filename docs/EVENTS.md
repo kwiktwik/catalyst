@@ -67,6 +67,10 @@ curl -X POST https://<host>/v1/track/batch \
 
 `{ "user_id": "u_42", "medium": "email" }`: stop or allow messages to a user on one medium. `{ "addresses": ["asha@example.com"], "medium": "email" }` does it for up to 1000 addresses in one call, whoever has them. `"reach": "everything"` stops transactional messages too; without it an unsubscribe is from marketing. See docs/UNSUBSCRIBE.md.
 
+## `POST /v1/merge`
+
+`{ "user_id": "guest_1", "into_user_id": "u_42" }`: the two ids are one person from now on, and later calls with the first are about the second. It cannot be undone and needs a key with full access. See docs/MERGE.md.
+
 ## `GET /v1/message-events`
 
 What became of messages in the last 7 days, for a server that missed the posts to its URL. See docs/MESSAGE_EVENTS.md.
@@ -132,9 +136,9 @@ The words for each entry are in `src/worker/explain.ts`.
 
 All need the session and a product of the session's account (`404` otherwise).
 
-- `GET /api/products/:id/events`: newest first by `received_at` (then `event_id`), 50 a page. Filters `name`, `user_id` and `event_id` (exact). `next_before` is the cursor for the next page (`?before=…`), `null` on the last page. Each event has `outcomes` (above, or `null`); an entry with a `rule_id` also has `rule_name` and `delivery` (`{ id, status }`, or `null`), one with a `flow_id` also `flow_name` and `deliveries`, the messages the flow made for this event so far, oldest first. `sample` is `true` for one sent from Home.
+- `GET /api/products/:id/events`: newest first by `received_at` (then `event_id`), 50 a page. Filters `name`, `user_id` (an old id finds the person it was merged into) and `event_id` (exact). `next_before` is the cursor for the next page (`?before=…`), `null` on the last page. Each event has `outcomes` (above, or `null`); an entry with a `rule_id` also has `rule_name` and `delivery` (`{ id, status }`, or `null`), one with a `flow_id` also `flow_name` and `deliveries`, the messages the flow made for this event so far, oldest first. `sample` is `true` for one sent from Home.
 - `GET /api/products/:id/event-names`: each name once with `first_seen_at`, `last_seen_at` and `sample` (only a sample event had this name so far), by name.
-- `GET /api/products/:id/users/:userId`: `profile` (`traits`, `created_at`, `updated_at`, or `null` for an unknown user), that user's latest 50 `events`, `mediums` (those with a per-user address) and `unsubscribed` (`medium`, `source`, `reach`, `by_address`, `created_at`). An unknown user answers `200` with `profile: null` and no events.
+- `GET /api/products/:id/users/:userId`: `profile` (`traits`, `created_at`, `updated_at`, or `null` for an unknown user), that user's latest 50 `events`, `user_id` (another one when the id was merged into it), `merged` (`user_ids` that were merged into this one, and `moving` while rows of one are still on their way; docs/MERGE.md), `mediums` (those with a per-user address) and `unsubscribed` (`medium`, `source`, `reach`, `by_address`, `created_at`). An unknown user answers `200` with `profile: null` and no events.
 - `GET /api/products/:id/users`: last updated first by `updated_at`, 50 a page, with `before` as above. `search` keeps the users whose id starts with it (exact case), and those with exactly that address in a trait a channel kind sends to, however it is written. `address_traits` names those traits. An event without traits does not change `updated_at`.
 - `GET /api/products/:id/users/:userId/timeline`: that user's events, messages, steps in flows and unsubscribes together, newest first, 50 a page: `{ type: "event", at, event }`, `{ type: "message", at, delivery }`, `{ type: "flow", at, id, flow_id, flow_name, flow_deleted, key, moment }`, `{ type: "unsubscribe", at, medium, source }`. A `moment` is `{ what: "entered" }`, `{ what: "held_out" }`, `{ what: "waited", seconds }`, `{ what: "checked", asked, held, found }` (the condition in words, and a sentence for each message or medium it asked about) or `{ what: "left", reason }`, with `reason` `null` for who came to the end; a step that sends is only the message, so a page can hold fewer than 50. An unsubscribe that was undone is gone.
 - `GET /api/products/:id/users/:userId/flows` and `DELETE …/flows/:flowId`: the flows a person is in, and taking them out of one (docs/FLOWS.md).

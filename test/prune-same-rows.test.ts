@@ -56,6 +56,14 @@ const looseRows: Record<string, (product: string, i: number) => Row | null> = {
     user_id: `u_${i}`,
     at,
   }),
+  user_merges: (product, i) => ({
+    id: `mrg_${product}_${i}`,
+    product_id: product,
+    user_id: `u_${i}`,
+    into_user_id: 'u',
+    merged_at: at,
+    finished_at: at,
+  }),
   message_event_urls: (product, i) =>
     i > 0
       ? null
@@ -174,6 +182,7 @@ const otherOrder = [
   'address_suppressions',
   'bounced_addresses',
   'provider_resumes',
+  'user_merges',
 ]
 
 async function clear() {

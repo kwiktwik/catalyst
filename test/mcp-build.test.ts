@@ -61,6 +61,7 @@ async function newWorld(): Promise<World> {
     enabled: true,
   })
   await identifyOk(setup, 'u_1', { first_name: 'Asha' })
+  await identifyOk(setup, 'u_2', { first_name: 'Asha' })
   await trackOk(setup, {
     event: 'cart_abandoned',
     user_id: 'u_1',
@@ -160,6 +161,7 @@ function goodCalls(world: World): Call[] {
     ['unsubscribe_person', { ...person, medium: 'email' }, 'done'],
     ['resubscribe_person', { ...person, medium: 'email' }, 'needs_approval'],
     ['delete_person', person, 'needs_approval'],
+    ['merge_people', { ...person, into_user_id: 'u_2' }, 'needs_approval'],
   ]
 }
 
@@ -234,7 +236,7 @@ it('7.1, 7.2: a Read key is refused with the reason, and a Build key gets each t
   })
   expect(await ruleRow(a.on.id)).toMatchObject({ enabled: 0, wait_seconds: 0 })
   const rows = await productRows(a.setup.productId)
-  expect(rows.profiles).toHaveLength(1)
+  expect(rows.profiles).toHaveLength(2)
   expect(rows.write_keys?.map((row) => row.revoked_at)).toEqual([null])
   expect(rows.channels?.map((row) => row.deleted_at)).toEqual([null])
   expect(rows.suppressions).toHaveLength(1)
@@ -522,7 +524,7 @@ it('7.5: a limited write key may only ping, track, identify and unsubscribe; a k
   // The refused calls changed nothing.
   const rows = await productRows(productId)
   expect(rows.suppressions).toHaveLength(1)
-  expect(rows.profiles).toHaveLength(1)
+  expect(rows.profiles).toHaveLength(2)
   expect(await answers(plain.secret)).toEqual([200, 202, 200, 200, 200, 200])
 })
 

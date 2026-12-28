@@ -6,7 +6,7 @@ import {
   useQueryClient,
 } from '@tanstack/react-query'
 import { useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router'
+import { Link, Navigate, useNavigate, useParams } from 'react-router'
 import { type FlowMoment, flowMomentSentence } from '../../worker/explain'
 import { type RunKey, runKeyWords } from '../../worker/flows/key'
 import { durationLabel } from '../../worker/flows/words'
@@ -14,7 +14,9 @@ import { personTask } from '../agent-block'
 import { AskAgent } from '../agent-key'
 import { api, live, unwrap } from '../api'
 import { flowPath, flowPeoplePath } from '../flows/model'
+import { MergedIds, MergePerson } from '../merge'
 import { type Delivery, MessageDrawer, MessageStatus } from '../message-drawer'
+import { personPath } from '../paths'
 import {
   Button,
   type Column,
@@ -386,7 +388,7 @@ function DeleteUser({
   const ask = async () => {
     const yes = await confirm({
       title: `Delete "${userId}"?`,
-      body: 'Their traits, events and messages are removed for good, and messages still waiting are not sent. Unsubscribes are kept.',
+      body: 'Their traits, events and messages, also those of a user id that was merged into them, are removed for good, and messages still waiting are not sent. Unsubscribes are kept.',
       confirm: 'Delete',
     })
     if (yes) remove.mutate()
@@ -576,6 +578,8 @@ function Timeline({
   )
 }
 
+const movingEvery = 15_000
+
 /** One person: traits and subscriptions, and everything that happened in one timeline. */
 export function PersonPage() {
   const productId = useProductId()
@@ -590,11 +594,18 @@ export function PersonPage() {
           param: { id: productId, userId: encodeURIComponent(userId) },
         }),
       ),
+    // Until what a merge moves is here.
+    refetchInterval: (query) =>
+      query.state.data?.merged.moving ? movingEvery : false,
   })
   const queryClient = useQueryClient()
   const refreshing =
     useIsFetching({ queryKey: ['user', productId, userId] }) > 0
   const data = user.data
+  // Their old id, in a saved link say: they are the person it was merged into.
+  if (data && data.user_id !== userId) {
+    return <Navigate replace to={personPath(productId, data.user_id)} />
+  }
   const unknown =
     data != null && data.profile == null && data.events.length === 0
   const subscriptions = data ? (
@@ -630,6 +641,9 @@ export function PersonPage() {
             </Button>
           }
         />
+        {data ? (
+          <MergedIds ids={data.merged.user_ids} moving={data.merged.moving} />
+        ) : null}
       </div>
       {user.isPending ? <SkeletonRows /> : null}
       {user.isError ? (
@@ -678,7 +692,10 @@ export function PersonPage() {
             </div>
             <Timeline productId={productId} userId={userId} />
           </div>
-          <DeleteUser productId={productId} userId={userId} />
+          <div className="flex flex-wrap items-start gap-2">
+            <MergePerson productId={productId} userId={userId} />
+            <DeleteUser productId={productId} userId={userId} />
+          </div>
         </>
       ) : null}
     </section>

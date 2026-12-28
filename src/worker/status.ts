@@ -391,6 +391,7 @@ const chosen: ReadonlySet<string> = new Set<ReasonCode>([
   'replaced',
   'flow_off',
   'removed_from_flow',
+  'merged',
   'version_stopped',
   'frequency_cap',
 ])

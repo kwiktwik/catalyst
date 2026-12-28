@@ -6,6 +6,7 @@ import type { Flow } from '../flows/definition'
 import { isHeldOut } from '../flows/holdout'
 import { keyValueSql, runKeyOf, startValueSql } from '../flows/key'
 import { limits } from '../limits'
+import { idsOfPerson } from '../merges'
 import { convertedReason, liveVersionOf } from './converted'
 import { deliveryId } from './deliveries'
 import { publishRuns } from './flow-runs'
@@ -68,16 +69,22 @@ async function entryHash(flowId: string, eventId: string): Promise<string> {
  * flow it was matched against still has the version that was read: "Stop
  * everyone on the old version" may have ended its runs a moment ago, and a run
  * started now would be one it missed. A flow that is no longer on is left out:
- * it starts nothing anyway. `?1` is the product, `?2` the event, `?3` the
- * outcomes and `?4` the versions. Every statement of the batch asks for it, so
+ * it starts nothing anyway. The event still belongs to the user it was read
+ * with, and nobody merged that one into another since. `?1` is the product, `?2` the event, `?3` the
+ * outcomes and `?4` the versions, with the user in an entry of its own. Every statement of the batch asks for it, so
  * the batch applies whole or not at all.
  */
 const undecided = `e.product_id = ?1 AND e.event_id = ?2 AND e.flows_decided_at IS NULL AND e.outcomes IS ?3
+  AND e.user_id = (SELECT q.value->>'user' FROM json_each(?4) q WHERE q.value->>'user' IS NOT NULL)
+  AND NOT EXISTS (SELECT 1 FROM user_merges m WHERE m.product_id = e.product_id AND m.user_id = e.user_id)
   AND NOT EXISTS (
     SELECT 1 FROM json_each(?4) q
     JOIN flows f ON f.id = q.value->>'flow' AND f.status = 'on' AND f.deleted_at IS NULL
     WHERE ${liveVersionOf} IS NOT q.value->>'version'
   )`
+
+/** A run or a holdout `r` is of the person of the event `e`. */
+const ofPerson = `r.user_id IN ${idsOfPerson('e.product_id', 'e.user_id')}`
 
 /**
  * The person entered the flow less than its `no_reentry_seconds` before the
@@ -109,11 +116,11 @@ const sameHeldValue = `EXISTS (
  */
 const mayEnter = `NOT (?8 = 'once_at_a_time' AND EXISTS (
     SELECT 1 FROM flow_runs r
-    WHERE r.product_id = e.product_id AND r.user_id = e.user_id AND r.flow_id = f.id
+    WHERE r.product_id = e.product_id AND ${ofPerson} AND r.flow_id = f.id
       AND r.status = 'active' AND ${sameValue}
   )) AND NOT EXISTS (
     SELECT 1 FROM flow_runs r
-    WHERE r.product_id = e.product_id AND r.user_id = e.user_id AND r.flow_id = f.id
+    WHERE r.product_id = e.product_id AND ${ofPerson} AND r.flow_id = f.id
       AND ${enteredRecently} AND ${sameValue}
   ) AND NOT EXISTS (SELECT 1 FROM deliveries d WHERE d.id = ?11)`
 
@@ -124,7 +131,7 @@ const mayEnter = `NOT (?8 = 'once_at_a_time' AND EXISTS (
  */
 const heldOutOf = `(o.value->>'flow_id' IN (SELECT value FROM json_each(?7)) AND EXISTS (
     SELECT 1 FROM flow_holdouts r
-    WHERE r.product_id = ?1 AND r.user_id = e.user_id AND r.flow_id = o.value->>'flow_id'
+    WHERE r.product_id = ?1 AND ${ofPerson} AND r.flow_id = o.value->>'flow_id'
       AND (r.event_id = ?2 OR (${enteredRecently} AND ${sameHeldValue}))
   ))`
 
@@ -132,8 +139,8 @@ const heldOutOf = `(o.value->>'flow_id' IN (SELECT value FROM json_each(?7)) AND
 const keyOfVersion = `json_extract(v.definition, '$.key')`
 
 /**
- * Two D1 calls. Throws when another run of the same event wrote in between,
- * or a flow got a new version; the caller tries again with a message of its own.
+ * Two D1 calls. Throws when another run of the same event wrote in between, its
+ * user was merged, or a flow got a new version; the caller tries again with a message of its own.
  */
 export async function decideFlows(
   env: Bindings,
@@ -141,7 +148,15 @@ export async function decideFlows(
   now: number,
 ): Promise<void> {
   const ofEvent = (sql: string) => env.DB.prepare(sql).bind(productId, eventId)
-  const [events, flows, started] = await env.DB.batch([
+  const [, events, flows, started] = await env.DB.batch([
+    // Stored just before its user was merged: it goes first, so all below is
+    // about the person they are now.
+    ofEvent(
+      `UPDATE events SET user_id = (
+         SELECT m.into_user_id FROM user_merges m WHERE m.product_id = events.product_id AND m.user_id = events.user_id)
+       WHERE product_id = ?1 AND event_id = ?2 AND EXISTS (
+         SELECT 1 FROM user_merges m WHERE m.product_id = events.product_id AND m.user_id = events.user_id)`,
+    ),
     ofEvent(
       `SELECT e.user_id, e.name, e.occurred_at, e.received_at, e.properties, e.outcomes, e.flows_decided_at, u.traits
        FROM events e
@@ -216,8 +231,9 @@ export async function decideFlows(
   const starting = matched.filter((flow) => !flow.heldOut)
   const holdingOut = matched.filter((flow) => flow.heldOut)
 
-  const versionsRead = JSON.stringify(
-    listening.map((flow) => ({
+  const versionsRead = JSON.stringify([
+    { user: event.user_id },
+    ...listening.map((flow) => ({
       flow: flow.id,
       version: flow.version_id,
       no_reentry_ms:
@@ -227,7 +243,7 @@ export async function decideFlows(
       key: flow.key,
       key_value: flow.key_value,
     })),
-  )
+  ])
   const write = (sql: string, ...values: unknown[]) =>
     env.DB.prepare(sql).bind(
       productId,
@@ -314,7 +330,7 @@ export async function decideFlows(
          FROM events e JOIN flows f ON f.id = ?6 AND f.status = 'on' AND f.deleted_at IS NULL
          WHERE ${undecided} AND ${mayEnter} AND NOT EXISTS (
            SELECT 1 FROM flow_holdouts r
-           WHERE r.product_id = e.product_id AND r.user_id = e.user_id AND r.flow_id = f.id
+           WHERE r.product_id = e.product_id AND ${ofPerson} AND r.flow_id = f.id
              AND ${enteredRecently} AND ${sameHeldValue}
          )
          ON CONFLICT DO NOTHING`,
@@ -347,20 +363,20 @@ export async function decideFlows(
              WHERE r.product_id = ?1 AND r.event_id = ?2 AND r.flow_id = o.value->>'flow_id'
            ) THEN json_set(o.value, '$.result', CASE WHEN EXISTS (
              SELECT 1 FROM flow_runs r
-             WHERE r.product_id = ?1 AND r.user_id = e.user_id AND r.flow_id = o.value->>'flow_id'
+             WHERE r.product_id = ?1 AND ${ofPerson} AND r.flow_id = o.value->>'flow_id'
                AND ${enteredRecently} AND ${sameValue}
            ) THEN 'entered_recently' WHEN ${heldOutOf} AND NOT (o.value->>'flow_id' IN (
              SELECT value FROM json_each(?8)
            ) AND EXISTS (
              SELECT 1 FROM flow_runs r
-             WHERE r.product_id = ?1 AND r.user_id = e.user_id AND r.flow_id = o.value->>'flow_id'
+             WHERE r.product_id = ?1 AND ${ofPerson} AND r.flow_id = o.value->>'flow_id'
                AND r.status = 'active' AND ${sameValue}
            )) THEN 'held_out' ELSE 'already_in_flow' END)
            ELSE o.value END))
          FROM json_each(?6) o
          WHERE o.value->>'flow_id' IS NULL OR o.value->>'result' <> 'matched' OR EXISTS (
            SELECT 1 FROM flow_runs r
-           WHERE r.product_id = ?1 AND r.user_id = e.user_id AND r.flow_id = o.value->>'flow_id'
+           WHERE r.product_id = ?1 AND ${ofPerson} AND r.flow_id = o.value->>'flow_id'
              AND (r.event_id = ?2 OR ((r.status = 'active' OR ${enteredRecently}) AND ${sameValue} AND NOT EXISTS (
                SELECT 1 FROM flows f JOIN deliveries d ON d.rule_id = f.source_rule_id
                WHERE f.id = r.flow_id AND d.product_id = ?1 AND d.event_id = ?2
@@ -384,7 +400,7 @@ export async function decideFlows(
   ])
   if (results.at(-1)?.meta.changes === 0) {
     throw new Error(
-      'Another run of this event or a publish wrote at the same time.',
+      'Another run of this event, a publish or a merge wrote at the same time.',
     )
   }
   await publishRuns(

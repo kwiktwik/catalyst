@@ -707,7 +707,7 @@ const peopleTools: Tool[] = [
     name: 'get_person',
     title: 'Get a person',
     description:
-      'One person by the user id the app sends: traits, what they unsubscribed from, whether their address bounced, and their events, messages, steps in flows and unsubscribes together, newest first, 50 a page.',
+      'One person by the user id the app sends, or an old one that was merged into theirs: traits, what they unsubscribed from, whether their address bounced, and their events, messages, steps in flows and unsubscribes together, newest first, 50 a page.',
     input: z.strictObject({
       user_id: userId,
       before,
@@ -725,9 +725,17 @@ const peopleTools: Tool[] = [
         await requirePerson(context, userId)
       }
       return {
-        people: [userId],
+        people: [person.user_id],
         result: {
-          user_id: userId,
+          user_id: person.user_id,
+          /** Ids that were merged into this person. Their events and messages are in the timeline. */
+          merged_user_ids: person.merged.user_ids,
+          ...(person.merged.moving
+            ? {
+                merging:
+                  'Some events and messages of a merged id are still being moved here. Read again in some minutes.',
+              }
+            : {}),
           created_at: person.profile?.created_at ?? null,
           updated_at: person.profile?.updated_at ?? null,
           can_unsubscribe_from: person.mediums,
@@ -743,7 +751,7 @@ const peopleTools: Tool[] = [
                 })),
               }
             : {}),
-          url: screen(context, `people/${encodeURIComponent(userId)}`),
+          url: screen(context, `people/${encodeURIComponent(person.user_id)}`),
           [dataKey]: { traits: person.profile?.traits ?? null },
           timeline: timeline.items.map((item) =>
             item.type === 'event'

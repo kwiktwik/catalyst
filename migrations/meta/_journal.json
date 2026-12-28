@@ -260,6 +260,13 @@
       "when": 1798493270692,
       "tag": "0037_sensitive_and_retention",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "6",
+      "when": 1798497520880,
+      "tag": "0038_user_merges",
+      "breakpoints": true
     }
   ]
 }

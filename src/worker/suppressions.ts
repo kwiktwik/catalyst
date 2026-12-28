@@ -15,6 +15,7 @@ import {
   suppressions,
 } from './db/schema'
 import type { Bindings } from './env'
+import { currentId, currentIdOf, currentUserId, currentUserIds } from './merges'
 import { previewOn } from './preview'
 
 /**
@@ -26,6 +27,9 @@ import { previewOn } from './preview'
  * Each row has a reach: `marketing` leaves transactional messages, `everything`
  * leaves none. With `transactional` switched off (`preview.ts`) every row stops
  * every message, whatever its reach, and is told as `everything`.
+ *
+ * A user id that was merged into another person (`merges.ts`) stands for that
+ * person everywhere here, also in a link of an old message.
  *
  * An address that bounced for good is something else (`bounces.ts`): nothing
  * here removes that.
@@ -71,7 +75,7 @@ const everythingIn = (table: 'suppressions' | 's' | 'excluded') =>
  */
 const addressStopsAll = `(reach IS 'everything' AND (source IS 'complaint' OR created_at >= coalesce((
   SELECT s.chosen_at FROM suppressions s
-  WHERE s.product_id = ?1 AND s.medium = ?2 AND s.user_id = ?3), 0)))`
+  WHERE s.product_id = ?1 AND s.medium = ?2 AND s.user_id = ${currentId('?1', '?3')}), 0)))`
 
 const reachOf = (everything: number): Reach =>
   everything === 1 ? 'everything' : 'marketing'
@@ -103,7 +107,7 @@ export async function unsubscribedReach(
 ): Promise<Reach | null> {
   const row = await env.DB.prepare(
     `SELECT ${everythingIn('suppressions')} AS everything FROM suppressions
-       WHERE product_id = ?1 AND medium = ?2 AND user_id = ?3
+       WHERE product_id = ?1 AND medium = ?2 AND user_id = ${currentId('?1', '?3')}
      UNION ALL
      SELECT ${addressStopsAll} FROM address_suppressions
        WHERE product_id = ?1 AND medium = ?2 AND address = ?4
@@ -163,6 +167,15 @@ export async function unsubscribedAt(
 export type ChangedBy = SuppressionSource | 'agent' | 'bounce'
 
 type StoredBy = Exclude<ChangedBy, 'bounce'>
+
+/** Asked again as the row is written: a merge in between must not leave it with the old id. */
+const rowUser = ({ productId, userId }: Recipient) =>
+  currentIdOf(productId, userId)
+
+/** The same recipient by the id the person has now. */
+async function current(env: Bindings, of: Recipient): Promise<Recipient> {
+  return { ...of, userId: await currentUserId(env, of.productId, of.userId) }
+}
 
 const rowKey = [
   suppressions.productId,
@@ -290,15 +303,22 @@ function resubscribedEvent(
  */
 export async function suppress(
   env: Bindings,
-  recipient: Recipient,
+  of: Recipient,
   by: StoredBy,
   reach: Reach,
   now: number,
 ): Promise<Statements> {
+  const recipient = await current(env, of)
   const source = by === 'agent' ? 'api' : by
   const row = getDb(env)
     .insert(suppressions)
-    .values({ ...recipient, source, createdAt: now, reach })
+    .values({
+      ...recipient,
+      userId: rowUser(recipient),
+      source,
+      createdAt: now,
+      reach,
+    })
   const event = await subscriptionEvent(
     env,
     recipient,
@@ -330,7 +350,7 @@ export async function suppress(
  */
 export async function setReach(
   env: Bindings,
-  recipient: Recipient,
+  of: Recipient,
   reach: Reach,
   now: number,
 ): Promise<{
@@ -338,6 +358,7 @@ export async function setReach(
   /** Whether this changes anything, for the log: asked before they run. */
   changed: SQL
 }> {
+  const recipient = await current(env, of)
   const asked = (news: SQL) =>
     sql`EXISTS (SELECT 1 FROM (SELECT ${recipient.userId} AS value) u WHERE ${news})`
   if (reach === 'everything') {
@@ -376,7 +397,7 @@ export async function setReach(
     ...event,
     getDb(env)
       .insert(suppressions)
-      .values({ ...recipient, ...values })
+      .values({ ...recipient, userId: rowUser(recipient), ...values })
       .onConflictDoUpdate({
         target: rowKey,
         set: values,
@@ -419,10 +440,11 @@ export async function hasUnsubscribed(env: Bindings, recipient: Recipient) {
  */
 export async function unsuppress(
   env: Bindings,
-  recipient: Recipient,
+  of: Recipient,
   by: StoredBy,
   now: number,
 ): Promise<Statements> {
+  const recipient = await current(env, of)
   const { productId, medium, userId } = recipient
   const addresses = await addressesOf(env, productId, medium, [userId])
   const event = await resubscribedEvent(
@@ -563,7 +585,7 @@ export async function complain(
 export async function applyReply(
   env: Bindings,
   of: Omit<Recipient, 'userId'>,
-  who: { userIds: string[]; address: string | null },
+  from: { userIds: string[]; address: string | null },
   stop: boolean,
   source: 'reply' | 'provider',
   at: number,
@@ -571,7 +593,12 @@ export async function applyReply(
 ): Promise<void> {
   const db = getDb(env)
   const { productId, medium } = of
+  const who = {
+    ...from,
+    userIds: await currentUserIds(env, productId, from.userIds),
+  }
   const users = idList(who.userIds)
+  const user = sql.raw(currentId('w.product_id', 'w.user_id'))
   const reach: Reach = source === 'reply' ? 'everything' : 'marketing'
   if (stop) {
     const stops =
@@ -596,7 +623,8 @@ export async function applyReply(
         db
           .insert(suppressions)
           .select(
-            sql`SELECT ${productId}, ${medium}, u.value, ${source}, ${at}, ${reach}, NULL FROM ${users} u WHERE ${stops}`,
+            sql`SELECT w.product_id, ${medium}, ${user}, ${source}, ${at}, ${reach}, NULL
+              FROM (SELECT ${productId} AS product_id, u.value AS user_id FROM ${users} u WHERE ${stops}) w WHERE true`,
           )
           .onConflictDoUpdate({
             target: rowKey,
@@ -642,7 +670,8 @@ export async function applyReply(
             db
               .insert(providerResumes)
               .select(
-                sql`SELECT ${productId}, ${medium}, u.value, ${at} FROM ${users} u WHERE true`,
+                sql`SELECT w.product_id, ${medium}, ${user}, ${at}
+                  FROM (SELECT ${productId} AS product_id, u.value AS user_id FROM ${users} u) w WHERE true`,
               )
               .onConflictDoUpdate({
                 target: [
@@ -656,6 +685,95 @@ export async function applyReply(
         : []),
     ),
   )
+}
+
+/**
+ * The statements that give B (`into`) what A (`from`) unsubscribed from on one
+ * medium, as the two become one person (`services/merge-people.ts`), and leave
+ * nothing under A. Each asks whether the merge was stored. Where either had an
+ * unsubscribe the merged person has one, with the wider reach. `addresses` are
+ * in their one spelling.
+ *
+ * An unsubscribe of an address goes with the address. So it gets a row of the
+ * person only where the merged one has another address than A had, and a "no
+ * marketing" either of them chose on their page never makes one narrower that
+ * stopped the other from everything.
+ */
+export function joinSuppressions(
+  env: Bindings,
+  of: {
+    productId: string
+    medium: string
+    from: string
+    into: string
+    mergeId: string
+  },
+  addresses: {
+    from: string | null
+    into: string | null
+    merged: string | null
+  },
+): D1PreparedStatement[] {
+  const stored = 'EXISTS (SELECT 1 FROM user_merges g WHERE g.id = ?5)'
+  /** `?1` is the product, `?2` the medium, `?3` A, `?4` B and `?5` the merge. */
+  const write = (text: string, ...values: unknown[]) =>
+    env.DB.prepare(text).bind(
+      of.productId,
+      of.medium,
+      of.from,
+      of.into,
+      of.mergeId,
+      ...values,
+    )
+  /** As `addressStopsAll`, for a row `a` and one of the two, by the rows as they still are. */
+  const stopsAll = (user: string) =>
+    `(a.reach IS 'everything' AND (a.source IS 'complaint' OR a.created_at >= coalesce((
+      SELECT o.chosen_at FROM suppressions o
+      WHERE o.product_id = ?1 AND o.medium = ?2 AND o.user_id = ${user}), 0)))`
+  const addressMoved = addresses.from !== addresses.merged
+  const sameAddress = addresses.from !== null && !addressMoved
+  return [
+    write(
+      `INSERT INTO suppressions (product_id, medium, user_id, source, created_at, reach, chosen_at)
+       SELECT ?1, ?2, ?4, c.source, c.created_at, CASE c.everything WHEN 1 THEN 'everything' ELSE 'marketing' END,
+         CASE WHEN EXISTS (
+           SELECT 1 FROM address_suppressions a WHERE a.product_id = ?1 AND a.medium = ?2 AND (
+             (a.address = ?6 AND ${stopsAll('?3')}) OR (a.address = ?7 AND ${stopsAll('?4')}))
+         ) THEN NULL ELSE (
+           SELECT max(o.chosen_at) FROM suppressions o
+           WHERE o.product_id = ?1 AND o.medium = ?2 AND o.user_id IN (?3, ?4)
+         ) END
+       FROM (
+         SELECT ${everythingIn('s')} AS everything, s.user_id <> ?4 AS place, s.source, s.created_at
+         FROM suppressions s WHERE s.product_id = ?1 AND s.medium = ?2 AND s.user_id IN (?3, ?4)
+         UNION ALL
+         SELECT ${stopsAll('?3')}, 2, coalesce(a.source, 'api'), a.created_at
+         FROM address_suppressions a
+         WHERE a.product_id = ?1 AND a.medium = ?2 AND a.address = ?6 AND ?8
+       ) c
+       WHERE ${stored}
+       ORDER BY c.everything DESC, c.place LIMIT 1
+       ON CONFLICT (product_id, medium, user_id) DO UPDATE SET source = excluded.source,
+         created_at = excluded.created_at, reach = excluded.reach, chosen_at = excluded.chosen_at`,
+      addresses.from,
+      addresses.into,
+      addressMoved ? 1 : 0,
+    ),
+    write(
+      `DELETE FROM suppressions WHERE product_id = ?1 AND medium = ?2 AND user_id = ?3 AND user_id <> ?4 AND ${stored}`,
+    ),
+    // When A resumed at the provider says something about A's address only.
+    write(
+      `INSERT INTO provider_resumes (product_id, medium, user_id, at)
+       SELECT product_id, medium, ?4, at FROM provider_resumes
+       WHERE product_id = ?1 AND medium = ?2 AND user_id = ?3 AND ?6 AND ${stored}
+       ON CONFLICT (product_id, medium, user_id) DO UPDATE SET at = max(at, excluded.at)`,
+      sameAddress ? 1 : 0,
+    ),
+    write(
+      `DELETE FROM provider_resumes WHERE product_id = ?1 AND medium = ?2 AND user_id = ?3 AND user_id <> ?4 AND ${stored}`,
+    ),
+  ]
 }
 
 export type Unsubscribed = {
@@ -744,8 +862,9 @@ export async function listSuppressions(
 /** When the user or the address they have now last unsubscribed from the medium, and what they do not get now. `null`: they get everything. */
 export async function lastUnsubscribed(
   env: Bindings,
-  { productId, medium, userId }: Recipient,
+  of: Recipient,
 ): Promise<{ at: number; reach: Reach } | null> {
+  const { productId, medium, userId } = await current(env, of)
   const addresses = await addressesOf(env, productId, medium, [userId])
   const row = await env.DB.prepare(
     `SELECT max(at) AS at, max(everything) AS everything FROM (

@@ -6,6 +6,7 @@ import { keyValueSql, type RunKey, readRunKey } from '../flows/key'
 import { findStep } from '../flows/walk'
 import { isoTime } from '../http'
 import { limits } from '../limits'
+import { currentUserId } from '../merges'
 import { settleFinishing } from '../pipeline/flow-runs'
 import { readSensitive } from '../sensitive'
 import { type Actor, recordChange } from './changes'
@@ -273,8 +274,9 @@ export async function peopleAtStep(
 export async function flowsOfPerson(
   env: Bindings,
   productId: string,
-  userId: string,
+  anyId: string,
 ) {
+  const userId = await currentUserId(env, productId, anyId)
   const { results } = await env.DB.prepare(
     `SELECT r.flow_id, f.name, r.version_id, r.step_id, r.run_key, count(*) AS times,
        min(r.due_at) AS due_at, min(r.created_at) AS entered_at
@@ -337,9 +339,10 @@ export async function removeFromFlow(
   env: Bindings,
   productId: string,
   actor: Actor,
-  userId: string,
+  anyId: string,
   flowId: string,
 ): Promise<{ removed: boolean }> {
+  const userId = await currentUserId(env, productId, anyId)
   const flow = await requireFlow(env, productId, flowId)
   const now = Date.now()
   const [left] = await env.DB.batch([

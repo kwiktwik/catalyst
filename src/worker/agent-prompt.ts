@@ -277,6 +277,7 @@ export function buildSetupPrompt({
     '- occurred_at is optional ISO 8601 with Z or an offset, such as 2026-12-19T08:30:00.000Z. Omit it to use the time the call arrived. A time in the future is stored as that arrival time.',
     '- The body is at most 32 KB. One key allows 1000 calls a minute, then 429 rate_limited.',
     '- A failed call answers {"error":{"code":"invalid_key","message":"…"}}. 401 invalid_key: the key is missing, unknown, or revoked. A revoked key can work for up to 60 seconds. 400 invalid_body names the field. 413 body_too_large. 503 queue_unavailable: send the same event_id again.',
+    '- Someone who used the app as a guest and then made an account has two user ids. POST /v1/merge with {"user_id": "<the guest id>", "into_user_id": "<the account id>"} makes them one person: traits, events, messages and unsubscribes go to the account id, and so does a later call with the guest id. It cannot be undone and needs a key with full access. Call it only where this app itself links the two, never because an email or phone is the same. Leave it out when this app has no such moment.',
     "- Send the moments this app already has, such as sign-up and payment. Name each event in snake_case and use this app's own user id. Do not invent events that do not happen here.",
   )
 

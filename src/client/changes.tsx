@@ -209,6 +209,7 @@ const actionWords: Record<Change['action'], string> = {
   allowed: 'Allowed',
   paused: 'Paused',
   resumed: 'Resumed',
+  merged: 'Merged',
 }
 
 const fieldWords: Record<string, string> = {
@@ -231,6 +232,9 @@ function changeSentence({ action, target, user_id, details }: Change): string {
     }
     if (action === 'allowed') {
       return `Allowed the address of ${person} again${details.medium ? ` on ${details.medium}` : ''}, after it bounced`
+    }
+    if (action === 'merged') {
+      return `Merged ${details.merged_user_id ?? 'a person'} into ${person}`
     }
     const word = action === 'resubscribed' ? 'to' : 'from'
     return `${actionWords[action]} ${person}${details.medium ? ` ${word} ${details.reach === 'marketing' ? 'marketing on ' : ''}${details.medium}` : ''}`

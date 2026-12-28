@@ -14,6 +14,7 @@ import {
   tooOldForFlowSentence,
 } from '../explain'
 import { isoTime } from '../http'
+import { currentUserId, idsOfPerson } from '../merges'
 import { type CapStanding, readCap } from '../message-cap'
 import { hoursFor } from '../person-hours'
 import { eventsSince } from '../pipeline/flow-runs'
@@ -123,26 +124,27 @@ export async function tryFlow(
   stops: FlowStop[]
   path: PathStep[]
 }> {
+  const userId = await currentUserId(env, productId, event.userId)
   const profile = await env.DB.prepare(
     `SELECT p.sensitive_keys, u.traits FROM products p
      LEFT JOIN profiles u ON u.product_id = p.id AND u.user_id = ?2
      WHERE p.id = ?1`,
   )
-    .bind(productId, event.userId)
+    .bind(productId, userId)
     .first<{ sensitive_keys: string | null; traits: string | null }>()
   const sensitive = sensitiveOf(profile?.sensitive_keys)
   const input: MatchInput = {
     properties: parseObject(event.properties),
     traits: parseObject(profile?.traits),
   }
-  const who = { productId, userId: event.userId }
+  const who = { productId, userId }
   const same = { key: flow.key, eventId: event.eventId }
   const happened = async (name: string) => {
     const { occurredAt } = event
     const did = await eventsSince(
       env,
       productId,
-      event.userId,
+      userId,
       [name],
       occurredAt,
       same,
@@ -190,13 +192,13 @@ export async function tryFlow(
     // Not the run this event started itself: Test asks about the event as if it came in now.
     const entered = await env.DB.prepare(
       `SELECT 1 FROM flow_runs r
-       WHERE product_id = ?1 AND user_id = ?2 AND flow_id = ?3 AND event_id <> ?4
+       WHERE product_id = ?1 AND user_id IN ${idsOfPerson('?1', '?2')} AND flow_id = ?3 AND event_id <> ?4
          AND created_at > ?5
          AND (?6 IS NULL OR ${startValueSql('r', '?6')} = ?7) LIMIT 1`,
     )
       .bind(
         productId,
-        event.userId,
+        userId,
         flowId,
         event.eventId,
         now - flow.no_reentry_seconds * 1000,
@@ -215,7 +217,7 @@ export async function tryFlow(
       })
     }
   }
-  if (await isHeldOut(flowId, event.userId, flow.holdout_percent)) {
+  if (await isHeldOut(flowId, userId, flow.holdout_percent)) {
     stops.push({
       code: 'held_out',
       sentence: heldOutSentence,
@@ -287,7 +289,7 @@ export async function tryFlow(
             env,
             productId,
             adapter,
-            { userId: event.userId, to: sendsTo(adapter, filled.traits) },
+            { userId, to: sendsTo(adapter, filled.traits) },
             now,
           )
     const hours = step.send_hours
@@ -298,7 +300,7 @@ export async function tryFlow(
       env,
       productId,
       adapter,
-      event.userId,
+      userId,
       filled,
       cap,
       transactional,

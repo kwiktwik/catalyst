@@ -18,6 +18,7 @@ import {
   channelSummary,
 } from '../services/channels'
 import { listEvents } from '../services/events'
+import { previewMerge } from '../services/merge-people'
 import {
   checkMedium,
   reachQuery,
@@ -743,6 +744,31 @@ const peopleTools = (transactional: boolean): Tool[] => [
     async run(context, input) {
       await requirePerson(context, input.user_id)
       return ask(context, { action: 'delete_person', userId: input.user_id })
+    },
+  }),
+  tool({
+    name: 'merge_people',
+    title: 'Merge two people',
+    access: 'build',
+    asks: true,
+    description:
+      'Two user ids are one human, like a guest who made an account: "user_id" becomes part of "into_user_id", for good. The traits, events, messages, places in flows and unsubscribes go there, and later events with the old id too. Where both have a trait, that of "into_user_id" stays. Only when it is sure: a shared phone or email is no proof.',
+    input: z.strictObject({
+      user_id: userId.describe('The old id, which ends.'),
+      into_user_id: userId.describe('The id that stays.'),
+    }),
+    ifNotFound: personHelp,
+    async run(context, input) {
+      const { env, productId } = context
+      const pair = { from: input.user_id, into: input.into_user_id }
+      // Refuses what a person could not approve either.
+      const { into_user_id } = await previewMerge(env, productId, pair)
+      const asked = await ask(context, {
+        action: 'merge_people',
+        userId: input.user_id,
+        input: { into_user_id },
+      })
+      return { ...asked, people: [input.user_id, into_user_id] }
     },
   }),
 ]

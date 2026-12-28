@@ -40,6 +40,7 @@ it("events of product A never appear in product B: B's events API for A's produc
     events: [],
     mediums: expect.any(Array),
     unsubscribed: [],
+    merged: { user_ids: [], moving: false },
   })
 })
 

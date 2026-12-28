@@ -12,6 +12,7 @@ import {
 import type { Bindings } from '../env'
 import { isoTime } from '../http'
 import { limits } from '../limits'
+import { idsOfPerson } from '../merges'
 import { isMessage, liveVersionOf } from '../pipeline/converted'
 import { countHeld } from '../pipeline/pause'
 import { previewOn } from '../preview'
@@ -22,6 +23,7 @@ import { channelTestBody, removeChannel, testChannel } from './channel-writes'
 import { channelSummary, findChannel } from './channels'
 import { flowDetails } from './flow-details'
 import { deleteFlow, pauseFlow, publishFlow } from './flows'
+import { mergePeople, previewMerge } from './merge-people'
 import {
   allowBounced,
   deletePerson,
@@ -85,11 +87,17 @@ type Stored = {
   unsubscribed_at: number | null
   /** When the address of the person of a waiting `allow_address` bounced. `null`: it did not. */
   bounced_at: number | null
+  /** 1 when the person, or the one they would become part of, was merged with somebody since the agent asked. */
+  merged_since: number
 }
 
 /** The row with what its standing depends on. `withUnsubscribe` adds the rest. */
 const storedSelect = `SELECT a.*, k.name AS agent_name, p.email AS decided_by_email,
-    coalesce(r.revision, f.draft_revision, c.revision) AS revision_now
+    coalesce(r.revision, f.draft_revision, c.revision) AS revision_now,
+    a.user_id IS NOT NULL AND EXISTS (
+      SELECT 1 FROM json_each(json_array(a.user_id, a.input->>'into_user_id')) who
+      JOIN user_merges m ON m.product_id = a.product_id AND (m.user_id = who.value OR m.into_user_id = who.value)
+      WHERE m.merged_at >= a.created_at) AS merged_since
   FROM approvals a
   LEFT JOIN agent_keys k ON k.id = a.agent_key_id
   LEFT JOIN accounts p ON p.id = a.decided_by
@@ -164,6 +172,9 @@ function changedSince(row: Stored): string | null {
   if (row.input === null) {
     return 'The person this is about was deleted after the agent asked.'
   }
+  if (row.merged_since === 1) {
+    return `This person was merged with another one after the agent asked, so this is no longer what the agent saw. ${askAgain}`
+  }
   if (row.target_revision !== null) {
     const what = row.target_id?.startsWith('ch_')
       ? 'channel'
@@ -232,11 +243,12 @@ function standingOf(
 
 function approvalJson(row: Stored, now: number) {
   const { status, sentence } = standingOf(row, now)
-  const { medium, was_on } = parseObject(row.input)
+  const { medium, was_on, into_user_id } = parseObject(row.input)
   const subject = {
     ...row,
     medium: typeof medium === 'string' ? medium : null,
     was_on: was_on === true,
+    into_user_id: typeof into_user_id === 'string' ? into_user_id : null,
   }
   return {
     id: row.id,
@@ -337,6 +349,8 @@ export async function listWaiting(env: Bindings, productId: string) {
 }
 
 const storedMedium = z.object({ medium: z.string() })
+
+const storedMerge = z.object({ into_user_id: z.string() })
 
 /** Of `publish_flow`. `was_on` is only for the words: the revision says that it still is. */
 const storedPublish = z.object({
@@ -448,6 +462,13 @@ async function run(
     }
     case 'delete_person':
       return { deleted: await deletePerson(env, productId, actor, userId) }
+    case 'merge_people': {
+      const { into_user_id } = storedMerge.parse(parseObject(row.input))
+      return mergePeople(env, productId, actor, {
+        from: userId,
+        into: into_user_id,
+      })
+    }
   }
 }
 
@@ -663,16 +684,18 @@ async function channelDetails(env: Bindings, productId: string, row: Stored) {
 async function personDetails(env: Bindings, productId: string, userId: string) {
   const [person, counted] = await Promise.all([
     readPerson(env, productId, userId),
+    // A deletion takes the rows of the old ids too.
     env.DB.prepare(
       `SELECT
-         (SELECT count(*) FROM events WHERE product_id = ?1 AND user_id = ?2) AS events,
-         (SELECT count(*) FROM deliveries WHERE product_id = ?1 AND user_id = ?2 AND ${isMessage}) AS messages`,
+         (SELECT count(*) FROM events WHERE product_id = ?1 AND user_id IN ${idsOfPerson('?1', '?2')}) AS events,
+         (SELECT count(*) FROM deliveries WHERE product_id = ?1 AND user_id IN ${idsOfPerson('?1', '?2')} AND ${isMessage}) AS messages`,
     )
       .bind(productId, userId)
       .first<{ events: number; messages: number }>(),
   ])
   return {
-    user_id: userId,
+    user_id: person.user_id,
+    merged: person.merged,
     unsubscribed: person.unsubscribed,
     bounced: person.bounced,
     events: counted?.events ?? 0,
@@ -710,31 +733,40 @@ export async function approvalPage(
   const about = (...actions: ApprovalAction[]) =>
     open && actions.includes(row.action)
   const input = parseObject(row.input)
-  const [rule, flow, channel, person, writeKey, held] = await Promise.all([
-    about('turn_on_rule', 'update_rule', 'delete_rule', 'resume_rule')
-      ? ruleDetails(env, productId, row)
-      : null,
-    about('publish_flow', 'delete_flow', 'resume_flow')
-      ? flowDetails(env, productId, row.target_id ?? '', {
-          publish: row.action === 'publish_flow',
-          people: input.people === 'stop' ? 'stop' : 'finish',
-          problem: flowsOff(env, row),
-        })
-      : null,
-    about('send_test_message', 'remove_channel')
-      ? channelDetails(env, productId, row)
-      : null,
-    about('resubscribe_person', 'allow_address', 'delete_person') &&
-    row.user_id !== null
-      ? personDetails(env, productId, row.user_id)
-      : null,
-    about('revoke_write_key')
-      ? writeKeyDetails(env, productId, row.target_id ?? '')
-      : null,
-    about('resume_rule', 'resume_flow')
-      ? countHeld(env, row.target_id ?? '', Date.now())
-      : null,
-  ])
+  const [rule, flow, channel, person, writeKey, held, merge] =
+    await Promise.all([
+      about('turn_on_rule', 'update_rule', 'delete_rule', 'resume_rule')
+        ? ruleDetails(env, productId, row)
+        : null,
+      about('publish_flow', 'delete_flow', 'resume_flow')
+        ? flowDetails(env, productId, row.target_id ?? '', {
+            publish: row.action === 'publish_flow',
+            people: input.people === 'stop' ? 'stop' : 'finish',
+            problem: flowsOff(env, row),
+          })
+        : null,
+      about('send_test_message', 'remove_channel')
+        ? channelDetails(env, productId, row)
+        : null,
+      about('resubscribe_person', 'allow_address', 'delete_person') &&
+      row.user_id !== null
+        ? personDetails(env, productId, row.user_id)
+        : null,
+      about('revoke_write_key')
+        ? writeKeyDetails(env, productId, row.target_id ?? '')
+        : null,
+      about('resume_rule', 'resume_flow')
+        ? countHeld(env, row.target_id ?? '', Date.now())
+        : null,
+      about('merge_people') && row.user_id !== null
+        ? orProblem(
+            previewMerge(env, productId, {
+              from: row.user_id,
+              into: storedMerge.parse(input).into_user_id,
+            }),
+          )
+        : null,
+    ])
   return {
     approval,
     rule,
@@ -750,5 +782,7 @@ export async function approvalPage(
     write_key: writeKey,
     /** Of a resume: how many messages go out, and how many are too late. */
     held,
+    /** Of a merge: what will move, or why it cannot be done. */
+    merge,
   }
 }
