@@ -27,13 +27,13 @@ The cron `0 3 * * *` (03:00 UTC) removes, in this order:
 7. message events that were stored more than 7 days ago (`message_event_log`, docs/MESSAGE_EVENTS.md);
 8. expired sessions.
 
-It deletes 1000 rows at a time and at most 100,000 rows per table a run. What is left goes the next night. Profiles, event names, unsubscribes and bounced addresses of a live product are never pruned.
+It deletes 1000 rows at a time and at most 100,000 rows per table a run. What is left goes the next night. Profiles, event names, unsubscribes, bounced addresses and merges of a live product are never pruned.
 
 At the end it writes `prune_last_run_at` and `prune_last_counts` (JSON, rows per table) to `meta`, and logs `cron_prune`. `/health` `prune_age_seconds` is the age of the last finished run, `null` before the first. The counts are for the whole deployment, so no account sees them: `GET /api/products/:id/settings` answers only when the last run finished (`last_prune.ran_at`).
 
 A new table with a `product_id` must be added to `productTables` in `prune.ts`, or a deleted product keeps its rows there and is never removed. It has no foreign key to `products`, so add it to `looseTables` too: after a rollback, an older Worker removes a product without knowing the table, and the next prune then removes the rows left behind. Such a table needs an index that starts with `product_id`: the prune steps through it from one product to the next and reads only the rows of products that are gone. Without one, it reads the whole table once per product.
 
-The five flow tables (docs/FLOWS.md) are in both lists, and so are the three of message events, `message_caps`, `channel_tries` (what a pace counts, kept for two days), `provider_resumes` and `bounced_addresses`. The versions of a live product's flows are kept.
+The five flow tables (docs/FLOWS.md) are in both lists, and so are the three of message events, `message_caps`, `channel_tries` (what a pace counts, kept for two days), `provider_resumes`, `bounced_addresses` and `user_merges`. The versions of a live product's flows are kept.
 
 The vars are read by `retention` in `limits.ts`: missing or not a number means 90 (events) and 180 (deliveries), and anything under 31 means 31, so an event always outlives the longest wait (30 days). How to change them: docs/DEPLOY.md.
 
@@ -64,7 +64,9 @@ URL-encode the id. It removes the user's profile, events, deliveries, message ev
 
 `suppressions` rows stay: a person who unsubscribed is still not messaged if you send them again. So do the addresses in `address_suppressions`, which name no user; `POST /v1/resubscribe` with `addresses` removes them, except complaints. The addresses in `bounced_addresses` stay too, with the provider's words: they still cannot be delivered to. What people changed about the user stays in the log, without the user's id or any detail (docs/CHANGES.md). What agents asked about them stays with its status, without the id, the stored action and its result (docs/MCP.md).
 
-A new table with a `user_id` belongs in `removals` in `user-data.ts`.
+**A person who was merged** (docs/MERGE.md) goes by any id they ever had: deleting the old one or the new one removes everything of both, also rows a merge has not moved yet. The rows of `user_merges` stay, like the unsubscribes, so that an old id still finds those. An event sent for an old id afterwards makes a person with the new id.
+
+A new table with a `user_id` belongs in `removals` in `user-data.ts`, and in docs/MERGE.md.
 
 **Delete this user** on a person's page does the same through `DELETE /api/products/:id/users/:userId`. An event accepted a moment before the call may still be on the queue; when it is stored, the user exists again with that event only.
 

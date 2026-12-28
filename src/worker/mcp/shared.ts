@@ -2,9 +2,11 @@ import { z } from 'zod'
 import type { Bindings } from '../env'
 import { type Fix, placePath } from '../explain'
 import { limits } from '../limits'
+import { currentUserId } from '../merges'
 import { previewOn } from '../preview'
 import { type Ask, askApproval } from '../services/approvals'
 import { type Actor, revisionField } from '../services/changes'
+import { personExists } from '../services/merge-people'
 import { invalidBefore, notFound } from '../services/refusal'
 import type { RuleJson } from '../services/rules'
 import type { ToolContext } from './tool'
@@ -68,16 +70,9 @@ export async function requirePerson(
   { env, productId }: ToolContext,
   userId: string,
 ): Promise<void> {
-  const found = await env.DB.prepare(
-    `SELECT 1 FROM profiles WHERE product_id = ?1 AND user_id = ?2
-     UNION ALL SELECT 1 FROM events WHERE product_id = ?1 AND user_id = ?2
-     UNION ALL SELECT 1 FROM deliveries WHERE product_id = ?1 AND user_id = ?2
-     UNION ALL SELECT 1 FROM suppressions WHERE product_id = ?1 AND user_id = ?2
-     LIMIT 1`,
-  )
-    .bind(productId, userId)
-    .first()
-  if (!found) throw notFound('There is no person with this user id.')
+  const current = await currentUserId(env, productId, userId)
+  if (!(await personExists(env, productId, current)))
+    throw notFound('There is no person with this user id.')
 }
 
 export const personHelp =

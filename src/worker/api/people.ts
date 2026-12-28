@@ -1,13 +1,23 @@
 import { Hono } from 'hono'
-import type { AppEnv } from '../http'
+import { z } from 'zod'
+import { type AppEnv, jsonBody } from '../http'
+import { limits } from '../limits'
+import { mergePeople, previewMerge } from '../services/merge-people'
 import {
   listPeople,
   peopleFilters,
   readTimeline,
   timelineFilters,
 } from '../services/people'
-import { ownProduct } from './own-product'
+import { actorOf, ownProduct } from './own-product'
 import { filters } from './query'
+
+const into = z
+  .string({ error: 'Enter the other user id.' })
+  .min(limits.userId.min, { error: 'Enter the other user id.' })
+  .max(limits.userId.max, {
+    error: `A user id has at most ${limits.userId.max} characters.`,
+  })
 
 /** `/api/products/:id/users` and one user's timeline: what the People screens read. */
 export const peopleRoutes = new Hono<AppEnv>()
@@ -31,5 +41,31 @@ export const peopleRoutes = new Hono<AppEnv>()
           c.req.param('userId'),
           c.req.valid('query').before,
         ),
+      ),
+  )
+  /** What a merge of this user into `into_user_id` would move, end and drop. It changes nothing. */
+  .get(
+    '/users/:userId/merge',
+    ownProduct,
+    filters(z.object({ into_user_id: z.string().max(limits.userId.max) })),
+    async (c) =>
+      c.json(
+        await previewMerge(c.env, c.var.productId, {
+          from: c.req.param('userId'),
+          into: c.req.valid('query').into_user_id,
+        }),
+      ),
+  )
+  /** Merges this user into `into_user_id`, for good (docs/MERGE.md). */
+  .post(
+    '/users/:userId/merge',
+    ownProduct,
+    jsonBody(z.object({ into_user_id: into })),
+    async (c) =>
+      c.json(
+        await mergePeople(c.env, c.var.productId, actorOf(c), {
+          from: c.req.param('userId'),
+          into: c.req.valid('json').into_user_id,
+        }),
       ),
   )

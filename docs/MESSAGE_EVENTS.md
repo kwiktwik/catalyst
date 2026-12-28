@@ -69,6 +69,7 @@ X-Catalyst-Signature: sha256=<hex HMAC-SHA256(secret, timestamp + "." + body)>
 - `reach` is what the person unsubscribed from: `marketing`, and transactional messages still go out, or `everything` (docs/UNSUBSCRIBE.md, "Kind of message"). Someone who goes from one to the other gives another `subscription.unsubscribed` with the new reach. A `resubscribed` always says `everything`, and so does every event while `transactional` is switched off (docs/DEPLOY.md).
 - `user_ids` are the users whose subscription changed, more than one when they share the address a reply came from, or that bounced. It is empty when no user has the address: a `START` took back its unsubscribe, or it bounced or complained.
 - `address` is the one the reply came from or that bounced or complained, else the one the user has now, in the one spelling of the medium. `null` when there is none, or the users have different ones.
+- **A merge** on the screen or by an agent that makes a person unsubscribed gives one with the source `dashboard`; your own call to `/v1/merge` does not (docs/MERGE.md). Events from before a merge keep the old user id.
 - `at` is when Catalyst made the change, so sorting by it gives the state that counts now, also when a reply arrived late.
 - A repeat, like a second click on the link, changes nothing and gives no event.
 

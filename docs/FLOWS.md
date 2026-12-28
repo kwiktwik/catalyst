@@ -140,6 +140,7 @@ With `no_reentry_seconds` (60 to 2592000, 1 minute to 30 days) a person who ente
 `"holdout_percent": 10` on the flow keeps 10 of a hundred people who would enter out of it, to see what the flow itself brings. Off by default, a whole number from 1 to 50 (`limits.holdoutPercent`); `0` is off.
 
 - **One side per person and flow.** The place comes from SHA-256 of the flow's id and the `user_id` (`src/worker/flows/holdout.ts`), nothing is stored for it. So the same person is always on the same side of a flow, a higher percent keeps everyone who was held out, and the side in one flow says nothing about another. A copy of a flow has an id, and sides, of its own.
+- **After a merge** (docs/MERGE.md) the id that stays decides the side. Someone who was on both sides before counts in both lines of the goal.
 - **Who is held out enters nothing.** The event has the outcome `held_out` (docs/EVENTS.md); the event, the person's timeline, `explain` and Test say "Held out". A row in `flow_holdouts` is written, and one message event `message.skipped` with the reason `holdout` (docs/MESSAGE_EVENTS.md).
 - **It counts as an entry would.** One row and one message event for each event that would have let them in, so none with `no_reentry_seconds` while that time since the last one is not over; the event still says `held_out`.
 - **People inside stay.** A new percent decides for new entries. Someone who is inside goes on, and an event meanwhile says `already_in_flow`.
@@ -351,16 +352,18 @@ A flow's message is a row in `deliveries`, so claims, retries, receipts and the 
 
 Before every send, retries included, `dispatch` looks at the run, not at the flow's status:
 
-| The run                          | Its message                                                                                                            |
-| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| Active, or came to its end       | Goes out, unless an exit event has happened since (`exit_event_happened`)                                              |
-| Ended by an exit event or a stop | Skipped with that reason: `exit_event_happened`, `flow_off`, `held_too_long`, `removed_from_flow` or `version_stopped` |
+| The run                          | Its message                                                                                                                      |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| Active, or came to its end       | Goes out, unless an exit event has happened since (`exit_event_happened`)                                                        |
+| Ended by an exit event or a stop | Skipped with that reason: `exit_event_happened`, `flow_off`, `held_too_long`, `merged`, `removed_from_flow` or `version_stopped` |
 
 A message that a condition [found not sent](#asking-about-a-message-and-about-reaching-someone) is skipped as `replaced` at that moment, before it falls due.
 
 Then come its allowed hours, and the checks of a rule's message: channel, address, bounced, unsubscribed, missing value, message cap. A transactional one goes by its kind in two of them (docs/UNSUBSCRIBE.md, "Kind of message"). A skipped message does not end the flow.
 
 Exit events are looked for when they arrive, when a run goes on, and before a send, so the order in which events arrive does not matter.
+
+When two people inside the same flow are merged and it takes a person once at a time, one place stays and the other ends with `merged` (docs/MERGE.md).
 
 ### Allowed hours
 

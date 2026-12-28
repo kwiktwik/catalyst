@@ -1,4 +1,5 @@
 import type { Bindings } from '../env'
+import { currentId } from '../merges'
 
 export type Traits = Record<string, unknown>
 
@@ -10,6 +11,13 @@ function withoutNulls(traits: Traits): Traits {
 }
 
 /**
+ * The user id `?2` was merged into another person after the call that brings
+ * these traits came in (`?6`): that person's own values win.
+ */
+const fromBeforeMerge = `EXISTS (SELECT 1 FROM user_merges m
+  WHERE m.product_id = ?1 AND m.user_id = ?2 AND m.merged_at >= ?6)`
+
+/**
  * Merges the existing traits with the patch (`?4`) key by key at the top level:
  * a key in the patch replaces the stored one, a `null` removes it, other keys stay.
  * One statement, so two writers to the same profile cannot lose each other's keys.
@@ -17,7 +25,7 @@ function withoutNulls(traits: Traits): Traits {
  */
 const mergeSql = `
 INSERT INTO profiles (product_id, user_id, traits, created_at, updated_at)
-VALUES (?1, ?2, ?3, ?5, ?5)
+VALUES (?1, ${currentId('?1', '?2')}, ?3, ?5, ?5)
 ON CONFLICT (product_id, user_id) DO UPDATE SET
   traits = (
     SELECT json_group_object(key, CASE type
@@ -28,16 +36,18 @@ ON CONFLICT (product_id, user_id) DO UPDATE SET
       ELSE value END)
     FROM (
       SELECT key, type, value FROM json_each(profiles.traits)
-      WHERE key NOT IN (SELECT key FROM json_each(?4))
+      WHERE key NOT IN (SELECT key FROM json_each(?4)) OR ${fromBeforeMerge}
       UNION ALL
       SELECT key, type, value FROM json_each(?4) WHERE type <> 'null'
+        AND NOT (${fromBeforeMerge} AND key IN (SELECT key FROM json_each(profiles.traits)))
     )
   ),
   updated_at = ?5`
 
 /**
  * One statement that makes sure the profile exists and, when `traits` is given,
- * merges it. Safe to run twice: the second run writes the same traits.
+ * merges it. Safe to run twice: the second run writes the same traits. For an
+ * id that was merged it is the profile of the person it is part of.
  */
 export function upsertProfile(
   env: Bindings,
@@ -45,11 +55,13 @@ export function upsertProfile(
   userId: string,
   traits: Traits | null,
   now: number,
+  /** When the call that brought the traits came in, when that was not just now. */
+  receivedAt: number | null = null,
 ): D1PreparedStatement {
   if (traits == null) {
     return env.DB.prepare(
       `INSERT INTO profiles (product_id, user_id, traits, created_at, updated_at)
-       VALUES (?1, ?2, '{}', ?3, ?3)
+       VALUES (?1, ${currentId('?1', '?2')}, '{}', ?3, ?3)
        ON CONFLICT (product_id, user_id) DO NOTHING`,
     ).bind(productId, userId, now)
   }
@@ -59,5 +71,6 @@ export function upsertProfile(
     JSON.stringify(withoutNulls(traits)),
     JSON.stringify(traits),
     now,
+    receivedAt,
   )
 }

@@ -5,6 +5,7 @@ import { type DeliveryStatus, eventNames, events } from '../db/schema'
 import type { Bindings } from '../env'
 import { isoTime } from '../http'
 import { limits } from '../limits'
+import { currentUserId } from '../merges'
 import { isMessage } from '../pipeline/converted'
 import { type Outcome, readOutcomes, shownOutcome } from '../pipeline/outcomes'
 import { readSensitive, type Sensitive } from '../sensitive'
@@ -180,7 +181,10 @@ export async function listEvents(
   const before = timeCursor(query.before)
   const where: SQL[] = [eq(events.productId, productId)]
   if (query.name) where.push(eq(events.name, query.name))
-  if (query.user_id) where.push(eq(events.userId, query.user_id))
+  if (query.user_id) {
+    const userId = await currentUserId(env, productId, query.user_id)
+    where.push(eq(events.userId, userId))
+  }
   if (query.event_id) where.push(eq(events.eventId, query.event_id))
   const at = query.user_id
     ? receivedAtOfUser

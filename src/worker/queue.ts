@@ -7,6 +7,7 @@ import { eventMessage } from './pipeline/event-message'
 import { decideFlows, flowEventMessage } from './pipeline/flow-events'
 import { advanceRun, runMessage } from './pipeline/flow-runs'
 import { writeMeta } from './pipeline/heartbeat'
+import { continueMerge, mergeMessage } from './pipeline/merge'
 import {
   messageEventsMessage,
   postMessageEvents,
@@ -185,6 +186,27 @@ async function handleMessage(
         JSON.stringify({
           ...data,
           event: 'queue_flow_failed',
+          attempts: message.attempts,
+          message: error instanceof Error ? error.message : 'unknown',
+        }),
+      )
+      message.retry()
+      return
+    }
+    message.ack()
+    return
+  }
+
+  const merge = mergeMessage.safeParse(message.body)
+  if (merge.success) {
+    try {
+      await continueMerge(env, merge.data.id, Date.now())
+    } catch (error) {
+      // Safe to run twice: it moves what still has the old id.
+      console.log(
+        JSON.stringify({
+          event: 'queue_merge_failed',
+          merge_id: merge.data.id,
           attempts: message.attempts,
           message: error instanceof Error ? error.message : 'unknown',
         }),

@@ -227,6 +227,44 @@ export const profiles = sqliteTable(
   ],
 )
 
+/**
+ * One row for each user id that was merged into another person
+ * (`src/worker/merges.ts`). It stays for good, also when the person is deleted:
+ * whatever still comes in for the old id is theirs. No foreign key, as in
+ * `agent_keys`.
+ */
+export const userMerges = sqliteTable(
+  'user_merges',
+  {
+    /** `mrg_` + UUID. */
+    id: text('id').primaryKey(),
+    productId: text('product_id').notNull(),
+    /** The old id. */
+    userId: text('user_id').notNull(),
+    /** The id the person has now, never itself an old one: a later merge of that id moves this along. */
+    intoUserId: text('into_user_id').notNull(),
+    /** When it became part of the person it is part of now. */
+    mergedAt: integer('merged_at', { mode: 'number' }).notNull(),
+    /** `null` while events and messages still have the old id. */
+    finishedAt: integer('finished_at', { mode: 'number' }),
+    /** While it is not finished: past it, the cron sends another `merge` message. */
+    leaseUntil: integer('lease_until', { mode: 'number' }),
+  },
+  (table) => [
+    uniqueIndex('user_merges_product_user').on(table.productId, table.userId),
+    // The old ids of a person, and those still being moved.
+    index('user_merges_product_into').on(
+      table.productId,
+      table.intoUserId,
+      table.finishedAt,
+    ),
+    // The cron.
+    index('user_merges_unfinished')
+      .on(table.leaseUntil)
+      .where(sql`finished_at IS NULL`),
+  ],
+)
+
 export const channels = sqliteTable(
   'channels',
   {
@@ -543,6 +581,8 @@ export const changeActions = [
   'removed',
   /** The address of a person, after it bounced. */
   'allowed',
+  /** Another user id, into this person. */
+  'merged',
   'paused',
   'resumed',
 ] as const
@@ -607,6 +647,7 @@ export const approvalActions = [
   /** `resubscribe_person` with `bounced_address`: its own step, never part of a resubscribe. */
   'allow_address',
   'delete_person',
+  'merge_people',
   'resume_rule',
   'resume_flow',
 ] as const
@@ -987,6 +1028,8 @@ export const deliveries = sqliteTable(
     pacedMs: integer('paced_ms', { mode: 'number' }),
     /** When it was due, while a pause of its rule or flow holds it (`pipeline/pause.ts`). It then has no `due_at`. */
     pausedFrom: integer('paused_from', { mode: 'number' }),
+    /** It was made for a user id that was merged into this one, so it counts for this person's cap whatever address it went to. */
+    merged: integer('merged', { mode: 'boolean' }).notNull().default(false),
   },
   (table) => [
     index('deliveries_status_due').on(table.status, table.dueAt),

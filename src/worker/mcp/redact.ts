@@ -127,14 +127,22 @@ export async function addressesOf(
   const found = new Set<string>()
   if (ids.length === 0) return found
   const people = JSON.stringify(ids)
+  // Of an id that was merged, the person it is part of; and old ids some rows still have.
+  const theirs = `user_id IN (
+    WITH named(id) AS (SELECT value FROM json_each(?2)),
+      now(id) AS (SELECT id FROM named UNION
+        SELECT m.into_user_id FROM named JOIN user_merges m ON m.product_id = ?1 AND m.user_id = named.id)
+    SELECT id FROM now UNION ALL
+    SELECT m.user_id FROM now JOIN user_merges m
+      ON m.product_id = ?1 AND m.into_user_id = now.id AND m.finished_at IS NULL)`
   const [profiles, messages] = await env.DB.batch<Record<string, unknown>>([
     env.DB.prepare(
       `SELECT traits FROM profiles
-       WHERE product_id = ?1 AND user_id IN (SELECT value FROM json_each(?2))`,
+       WHERE product_id = ?1 AND ${theirs}`,
     ).bind(productId, people),
     env.DB.prepare(
       `SELECT DISTINCT to_address, provider_address FROM deliveries
-       WHERE product_id = ?1 AND user_id IN (SELECT value FROM json_each(?2))`,
+       WHERE product_id = ?1 AND ${theirs}`,
     ).bind(productId, people),
   ])
   const add = (value: unknown) => {

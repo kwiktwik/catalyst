@@ -12,6 +12,7 @@ import { failures, type ReasonCode } from '../explain'
 import type { Flow } from '../flows/definition'
 import { findMessage } from '../flows/walk'
 import { limits } from '../limits'
+import { currentId, idsOfPerson } from '../merges'
 import { countedBy, countedTo } from '../message-cap'
 import { hoursFor } from '../person-hours'
 import { previewOn } from '../preview'
@@ -129,7 +130,7 @@ export async function laterUnlessEvent(
 ): Promise<boolean> {
   const later = await env.DB.prepare(
     `SELECT 1 AS hit FROM events
-     WHERE product_id = ?1 AND user_id = ?2 AND name = ?3 AND occurred_at > ?4
+     WHERE product_id = ?1 AND user_id IN ${idsOfPerson('?1', '?2')} AND name = ?3 AND occurred_at > ?4
      LIMIT 1`,
   )
     .bind(productId, userId, name, occurredAt)
@@ -387,6 +388,9 @@ async function flowMessage(
   return message ?? { skip: 'flow_off', detail: null }
 }
 
+/** Read after the claim, and the person may have been merged since: then it is the profile they have now. */
+const traitsOfPerson = `SELECT traits FROM profiles WHERE product_id = ?1 AND user_id = ${currentId('?1', '?2')}`
+
 /** The allowed hours for the person of the message. Their traits are read only when the hours ask for one. */
 async function hoursOf(
   env: Bindings,
@@ -394,9 +398,7 @@ async function hoursOf(
   hours: SendHours,
 ): Promise<SendHours> {
   if (hours.time_zone_trait === undefined) return hours
-  const traits = await env.DB.prepare(
-    'SELECT traits FROM profiles WHERE product_id = ?1 AND user_id = ?2',
-  )
+  const traits = await env.DB.prepare(traitsOfPerson)
     .bind(row.product_id, row.user_id)
     .first<string>('traits')
   return hoursFor(hours, parseObject(traits))
@@ -470,9 +472,7 @@ export async function dispatch(
     )
       .bind(row.product_id, row.event_id)
       .first<StoredEvent>(),
-    env.DB.prepare(
-      'SELECT traits FROM profiles WHERE product_id = ?1 AND user_id = ?2',
-    )
+    env.DB.prepare(traitsOfPerson)
       .bind(row.product_id, row.user_id)
       .first<{ traits: string }>(),
     env.DB.prepare(

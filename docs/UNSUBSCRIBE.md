@@ -87,7 +87,7 @@ A person who marks a message as spam gets nothing more on that medium, transacti
 - payload: base64url of the JSON array `[product_id, medium, user_id]`
 - signature: base64url of HMAC-SHA256 over the payload's text, with a key derived from `ENCRYPTION_KEY` by HKDF (info `catalyst-unsubscribe`)
 
-It does not expire, and the same person always gets the same link. A rule puts it in a message with `{{ unsubscribe_url }}`. An email gets it without that (docs/CHANNELS.md, kind `email_resend`); a WhatsApp message has it only when the rule passes it as a template variable.
+It does not expire, and the same person always gets the same link. The link of a user id that was merged into another person unsubscribes that person (docs/MERGE.md). A rule puts it in a message with `{{ unsubscribe_url }}`. An email gets it without that (docs/CHANNELS.md, kind `email_resend`); a WhatsApp message has it only when the rule passes it as a template variable.
 
 | Request                      | Does                                                                                                                                                                |
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

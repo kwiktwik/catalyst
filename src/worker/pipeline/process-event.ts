@@ -1,5 +1,6 @@
 import type { Bindings } from '../env'
 import { limits } from '../limits'
+import { currentId } from '../merges'
 import { previewOn } from '../preview'
 import { type DeliveryMessage, deliveryId } from './deliveries'
 import { type EventMessage, eventTimes } from './event-message'
@@ -11,7 +12,8 @@ import { upsertProfile } from './profiles'
 /**
  * Step 1 of the events consumer (PRD section 6): store the event, the profile
  * and the event name in one `db.batch()`. Every statement is safe to run twice,
- * so a redelivered message or a replayed `event_id` writes nothing new.
+ * so a redelivered message or a replayed `event_id` writes nothing new. An event
+ * for an id that was merged is stored for the person it is part of.
  */
 export async function storeEvent(
   env: Bindings,
@@ -30,7 +32,7 @@ export async function storeEvent(
   await env.DB.batch([
     env.DB.prepare(
       `INSERT INTO events (product_id, event_id, name, user_id, occurred_at, received_at, properties, sample, flows_decided_at)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+       VALUES (?1, ?2, ?3, ${currentId('?1', '?4')}, ?5, ?6, ?7, ?8, ?9)
        ON CONFLICT (product_id, event_id) DO NOTHING`,
     ).bind(
       event.product_id,
@@ -43,7 +45,14 @@ export async function storeEvent(
       sample ? 1 : 0,
       flowsDecidedAt,
     ),
-    upsertProfile(env, event.product_id, event.user_id, event.traits, now),
+    upsertProfile(
+      env,
+      event.product_id,
+      event.user_id,
+      event.traits,
+      now,
+      receivedAt,
+    ),
     // Read from the stored row, not the message: a replay of the same
     // event_id with a later received_at leaves first and last seen as they were.
     // The first real event of a name takes it over from the samples; a sample
@@ -229,7 +238,7 @@ export async function matchRules(
   const profile =
     rules.length > 0
       ? await env.DB.prepare(
-          'SELECT traits FROM profiles WHERE product_id = ?1 AND user_id = ?2',
+          `SELECT traits FROM profiles WHERE product_id = ?1 AND user_id = ${currentId('?1', '?2')}`,
         )
           .bind(event.product_id, event.user_id)
           .first<{ traits: string }>()
@@ -259,7 +268,7 @@ export async function matchRules(
       const leaseUntil = wait === 0 ? now + limits.leaseQueuedMs : null
       return env.DB.prepare(
         `INSERT INTO deliveries (id, product_id, rule_id, event_id, user_id, channel_id, status, due_at, attempts, lease_until, created_at, updated_at, transactional)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0, ?9, ?10, ?10, ?11)
+         VALUES (?1, ?2, ?3, ?4, ${currentId('?2', '?5')}, ?6, ?7, ?8, 0, ?9, ?10, ?10, ?11)
          ON CONFLICT (id) DO NOTHING`,
       ).bind(
         await deliveryId(rule.id, event.event_id),

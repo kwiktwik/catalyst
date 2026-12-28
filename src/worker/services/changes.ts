@@ -47,6 +47,8 @@ export type ChangeDetails = {
   /** For how many days the product keeps its events and messages from then on. */
   event_days?: number
   message_days?: number
+  /** Of a merge: the user id that became part of this person. Deleting them clears it. */
+  merged_user_id?: string
   /** The agent that asked for what this person approved. */
   asked_by?: string
 }

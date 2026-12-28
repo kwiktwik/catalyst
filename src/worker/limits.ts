@@ -188,6 +188,20 @@ export const limits = {
   sensitiveKeys: { items: 50, chars: 200 },
   /** The hour of the nightly prune, UTC: the cron `0 3 * * *` in `wrangler.jsonc`. */
   pruneHourUtc: 3,
+  /**
+   * Merging two user ids (`services/merge-people.ts`). Up to `eventsInCall`
+   * events move within the call, in at most `pagesInCall` statements; the rest
+   * goes on through the queue, and the cron takes up one that stood still for
+   * `leaseMs`.
+   */
+  merge: {
+    eventsInCall: 10_000,
+    pageRows: 1000,
+    pagesInCall: 60,
+    pagesPerMessage: 20,
+    leaseMs: 60_000,
+    perTick: 100,
+  },
   /** One `DELETE` of the nightly prune. */
   pruneBatchRows: 1000,
   /** Rows one prune run removes from one table; the next night carries on. */

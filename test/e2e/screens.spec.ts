@@ -257,6 +257,15 @@ for (const { name: size, width, height } of sizes) {
       for (const [index, head] of heads.slice(1).entries()) {
         expect(head.left).toBeGreaterThanOrEqual(heads[index]?.right ?? 0)
       }
+      await page
+        .getByRole('button', { name: 'Merge into another person…' })
+        .click()
+      await page.getByLabel('User id of the other person').fill('u_2')
+      await page.getByRole('button', { name: 'Show what will move' }).click()
+      await expect(
+        page.getByRole('button', { name: 'Merge for good' }),
+      ).toBeVisible()
+      await check(page, 'person merge', size)
 
       await open('channels')
       await expect(page.getByText('Shop WhatsApp').first()).toBeVisible()
@@ -361,6 +370,11 @@ for (const { name: size, width, height } of sizes) {
           'Claude Code asks to delete the person',
         ],
         [
+          'approval merge people',
+          await url('merge_people', { user_id: longUser, into_user_id: 'u_2' }),
+          'Claude Code asks to merge the person',
+        ],
+        [
           'write key from a link',
           await url('request_write_key', { name: longName }),
           'New write key',
@@ -384,7 +398,7 @@ for (const { name: size, width, height } of sizes) {
       await page.goto(`/products/${productId}/agents`)
       await expect(
         page.getByRole('list', { name: 'Waiting for you' }).locator('li'),
-      ).toHaveCount(4)
+      ).toHaveCount(5)
       await check(page, 'agents waiting', size)
       await page.goto(new URL(update).pathname)
       await page.getByRole('button', { name: 'Reject' }).click()

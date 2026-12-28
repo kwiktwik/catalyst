@@ -31,6 +31,7 @@ Plain HTTP and JSON, no SDK. \`Authorization: Bearer ck_…\`, a write key. It b
       ? ' An unsubscribe stops marketing; with `"reach": "everything"` it stops transactional messages, like an order confirmation, too.'
       : ''
   }
+- \`POST ${origin}/v1/merge\`: two user ids are one person, like a guest who made an account. \`{"user_id": "guest_1", "into_user_id": "u_1"}\`. What the first had goes to the second, for good, and so do its later events. \`202\` when the older events are still moving. Needs a key with full access.
 - What became of each message comes to a URL of the app's server, signed, once a person sets one in Settings: \`message.sent\`, \`message.delivered\`, \`message.read\`, \`message.failed\` and \`message.skipped\`. So does \`subscription.unsubscribed\` and \`subscription.resubscribed\` when a person, the provider or an agent changes who gets messages, or an address bounces for good or marks a message as spam, not for your own API calls. The same \`id\` twice is a repeat.
 - A key with limited access may only ping, track, identify and unsubscribe: \`403 key_scope\` for anything else.
 - A body is at most ${limits.requestBodyBytes / 1024} KB, a list of addresses ${limits.addressBatch.bodyBytes / 1024} KB, a list of events ${limits.eventBatch.bodyBytes / 1024} KB. Send only events that really happen in the app.

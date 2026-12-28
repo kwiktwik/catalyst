@@ -11,6 +11,7 @@ import {
   walk,
 } from '../flows/walk'
 import { limits } from '../limits'
+import { currentId, idsOfPerson } from '../merges'
 import { previewOn } from '../preview'
 import { reachOn } from '../reach'
 import { ruleWaiting } from './converted'
@@ -33,6 +34,7 @@ export type RunEnd =
       | 'exit_event_happened'
       | 'flow_off'
       | 'held_too_long'
+      | 'merged'
       | 'removed_from_flow'
       | 'version_stopped'
     >
@@ -86,7 +88,7 @@ export async function eventsSince(
   if (names.length === 0) return new Set()
   const { results } = await env.DB.prepare(
     `SELECT DISTINCT name FROM events
-     WHERE product_id = ?1 AND user_id = ?2
+     WHERE product_id = ?1 AND user_id IN ${idsOfPerson('?1', '?2')}
        AND name IN (SELECT value FROM json_each(?3)) AND occurred_at > ?4
        ${
          same.key === undefined
@@ -218,7 +220,7 @@ export async function advanceRun(
      FROM flow_versions v
      JOIN products p ON p.id = v.product_id
      JOIN events e ON e.product_id = v.product_id AND e.event_id = ?2
-     LEFT JOIN profiles u ON u.product_id = v.product_id AND u.user_id = ?3
+     LEFT JOIN profiles u ON u.product_id = v.product_id AND u.user_id = ${currentId('v.product_id', '?3')}
      WHERE v.id = ?1`,
   )
     .bind(run.version_id, run.event_id, run.user_id)
