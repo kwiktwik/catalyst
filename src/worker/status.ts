@@ -44,7 +44,12 @@ export type SetupStep = {
     /** Another way to do the same. */
     other: Action | null
     /** The rule to test or to turn on, `null` when it is a flow. */
-    rule: { id: string; name: string; revision: number } | null
+    rule: {
+      id: string
+      name: string
+      revision: number
+      transactional: boolean
+    } | null
     /** The flow to test or to turn on, `null` when it is a rule. */
     flow: { id: string; name: string } | null
   } | null
@@ -86,6 +91,7 @@ type RuleRow = {
   event_name: string
   channel_id: string
   enabled: number
+  transactional: number
   revision: number
   tested_at: number | null
   created_at: number
@@ -119,6 +125,8 @@ type Source = {
   event_name: string
   channel_ids: string[]
   on: boolean
+  /** A flow says it per message, when it is published. */
+  transactional: boolean
   revision: number
   tested_at: number | null
   created_at: number
@@ -132,6 +140,7 @@ function sourceOfRule(rule: RuleRow): Source {
     kind: 'rule',
     channel_ids: [rule.channel_id],
     on: rule.enabled === 1,
+    transactional: rule.transactional === 1,
     waits_since: rule.updated_at,
   }
 }
@@ -142,6 +151,7 @@ function sourceOfFlow(flow: FlowRow): Source {
     kind: 'flow',
     channel_ids: JSON.parse(flow.channel_ids) as string[],
     on: flow.status === 'on',
+    transactional: false,
     waits_since: flow.published_at ?? flow.created_at,
   }
 }
@@ -250,7 +260,12 @@ function setupSteps(
           other: other ?? null,
           rule:
             about?.kind === 'rule'
-              ? { id: about.id, name: about.name, revision: about.revision }
+              ? {
+                  id: about.id,
+                  name: about.name,
+                  revision: about.revision,
+                  transactional: about.transactional,
+                }
               : null,
           flow:
             about?.kind === 'flow' ? { id: about.id, name: about.name } : null,
@@ -556,7 +571,7 @@ export async function productStatus(
        WHERE product_id = ?1 AND deleted_at IS NULL ORDER BY created_at, id`,
     ),
     of(
-      `SELECT id, name, event_name, channel_id, enabled, revision, tested_at, created_at, updated_at, retired_at FROM rules
+      `SELECT id, name, event_name, channel_id, enabled, transactional, revision, tested_at, created_at, updated_at, retired_at FROM rules
        WHERE product_id = ?1 AND deleted_at IS NULL ORDER BY created_at, id`,
     ),
     of(

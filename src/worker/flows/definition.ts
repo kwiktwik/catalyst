@@ -32,6 +32,8 @@ export type DraftStep =
       retry_hours?: number[]
       /** Outside these hours it waits (`send-hours.ts`). A time or zone not chosen yet is `''`. */
       send_hours?: SendHours
+      /** An unsubscribe from marketing does not stop it (docs/UNSUBSCRIBE.md). Left out: a marketing message. */
+      transactional?: true
     }
   | {
       id: string
@@ -71,6 +73,7 @@ export type FlowStep =
       message: Record<string, unknown>
       retry_hours?: number[]
       send_hours?: SendHours
+      transactional?: true
     }
   | {
       id: string
@@ -217,6 +220,14 @@ function readSendHours(raw: unknown, note: Note): { send_hours?: SendHours } {
   }
 }
 
+/** `false` is a marketing message, as without it: the key is left out. */
+function readTransactional(raw: unknown, note: Note): { transactional?: true } {
+  if (raw == null || raw === false) return {}
+  if (raw === true) return { transactional: true }
+  note('transactional', 'send transactional as true or false.')
+  return {}
+}
+
 const stepIdPattern = /^[A-Za-z0-9_-]+$/
 
 /**
@@ -301,6 +312,7 @@ export function readShape(raw: unknown): {
           message: readMessage(item.message, note),
           ...readRetryHours(item.retry_hours, note),
           ...readSendHours(item.send_hours, note),
+          ...readTransactional(item.transactional, note),
         }
       case 'condition':
         return {

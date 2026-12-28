@@ -6,6 +6,7 @@ import type {
   LastChange,
 } from '../worker/services/changes'
 import { ApiError, api, unwrap } from './api'
+import { plural } from './approval-parts'
 import { useMe } from './auth'
 import { HeldList, useLiveList } from './live-list'
 import {
@@ -213,6 +214,7 @@ const fieldWords: Record<string, string> = {
   unless_event: '"unless" event',
   channel_id: 'channel',
   retry_hours: 'retries',
+  transactional: 'kind of message',
   enabled: 'on or off',
 }
 
@@ -225,7 +227,7 @@ function changeSentence({ action, target, user_id, details }: Change): string {
       return `Removed ${person} from the flow${details.name ? ` "${details.name}"` : ''}`
     }
     const word = action === 'resubscribed' ? 'to' : 'from'
-    return `${actionWords[action]} ${person}${details.medium ? ` ${word} ${details.medium}` : ''}`
+    return `${actionWords[action]} ${person}${details.medium ? ` ${word} ${details.reach === 'marketing' ? 'marketing on ' : ''}${details.medium}` : ''}`
   }
   const name = details.name ? ` "${details.name}"` : ''
   if (target === 'product') {
@@ -240,7 +242,11 @@ function changeSentence({ action, target, user_id, details }: Change): string {
       : `${actionWords[action]} the product${name}`
   }
   const fields = details.fields?.map((field) => fieldWords[field] ?? field)
-  return `${actionWords[action]} ${targetWords[target]}${name}${fields?.length ? `: ${fields.join(', ')}` : ''}`
+  return `${actionWords[action]} ${targetWords[target]}${name}${fields?.length ? `: ${fields.join(', ')}` : ''}${
+    details.transactional
+      ? `, with ${plural(details.transactional, 'transactional message')}`
+      : ''
+  }`
 }
 
 /** Everything people and agents changed in this product, newest first. */

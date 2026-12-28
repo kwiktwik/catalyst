@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import { useParams } from 'react-router'
 import { templateOf } from '../../worker/channels/templates'
 import type { Field } from '../../worker/channels/types'
+import { transactionalSentence } from '../../worker/explain'
 import { retryHoursWords } from '../../worker/retry-hours'
 import { agentsPath } from '../agent-key'
 import { api, live, unwrap } from '../api'
@@ -15,7 +16,7 @@ import {
 } from '../approval-parts'
 import { type ApprovalView, approvalQuery, expiresIn } from '../approvals'
 import { useWho } from '../changes'
-import { type Difference, labelOf, valueText } from '../differences'
+import { type Difference, kindWords, labelOf, valueText } from '../differences'
 import { FlowDetails } from '../flows/approval'
 import { flowPath } from '../flows/model'
 import { templatesQuery } from '../message-editor'
@@ -36,7 +37,12 @@ import {
   SkeletonRows,
   type Tone,
 } from '../ui'
-import { useFlowsOn, useProductId, useRuleList } from './Product'
+import {
+  useFlowsOn,
+  useProductId,
+  useRuleList,
+  useTransactionalOn,
+} from './Product'
 
 /**
  * `/approvals/:approvalId`: what an agent asks for, everything a person needs to
@@ -106,6 +112,11 @@ function differences(
       before: retryWords(before.retry_hours),
       after: retryWords(after.retry_hours),
     },
+    {
+      label: 'Kind of message',
+      before: kindWords(before.transactional),
+      after: kindWords(after.transactional),
+    },
   ]
   // Two channels may have one name.
   return rows.filter(
@@ -127,6 +138,7 @@ function RuleDetails({
   const before = details.rule
   const after = details.after
   const kind = useKind(after.channel?.kind)
+  const transactionalOn = useTransactionalOn()
   const templates = useQuery({
     ...templatesQuery(productId, after.channel_id),
     enabled: kind !== undefined && 'templates' in kind && kind.templates,
@@ -142,6 +154,9 @@ function RuleDetails({
         <Callout tone="bad" role="alert">
           This cannot be approved as it is. {details.problem}
         </Callout>
+      ) : null}
+      {!deleting && transactionalOn && after.transactional ? (
+        <Callout tone="warn">{transactionalSentence(1)}</Callout>
       ) : null}
       {details.warning ? (
         <Callout tone="warn">{details.warning}</Callout>
@@ -188,6 +203,9 @@ function RuleDetails({
                 ? `${after.channel.name}${kind ? ` (${kind.label})` : ''}`
                 : 'A removed channel'}
             </Detail>
+            {after.transactional ? (
+              <Detail label="Kind of message">{kindWords(true)}</Detail>
+            ) : null}
             {after.retry_hours ? (
               <Detail label='If the provider says "not now"'>
                 {retryWords(after.retry_hours)}
@@ -296,7 +314,13 @@ function PersonDetails({
           {plural(person.events, 'event')}, {plural(person.messages, 'message')}
         </Detail>
         <Detail label="Unsubscribed from">
-          {person.unsubscribed.map((row) => row.medium).join(', ') || 'Nothing'}
+          {person.unsubscribed
+            .map((row) =>
+              row.reach === 'marketing'
+                ? `${row.medium} (marketing)`
+                : row.medium,
+            )
+            .join(', ') || 'Nothing'}
         </Detail>
       </Details>
       <p>

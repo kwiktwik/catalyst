@@ -91,6 +91,7 @@ export function templateProblem(
   template: ChannelTemplate | null,
   fields: Field[],
   message: Message,
+  transactional = false,
 ): { field: string; message: string } | null {
   const first = fields[0]?.key ?? ''
   if (!template) {
@@ -102,6 +103,13 @@ export function templateProblem(
   }
   const pickKey = Object.keys(template.pick)[0] ?? first
   if (template.problem) return { field: pickKey, message: template.problem }
+  if (transactional && template.marketing) {
+    return {
+      field: pickKey,
+      message:
+        'The provider lists this template as marketing, so this message cannot be transactional. Choose another template, or make it a marketing message.',
+    }
+  }
   for (const key of setKeys(fields)) {
     const wanted = template.set[key]
     if (isEmpty(wanted) && isEmpty(message[key])) continue

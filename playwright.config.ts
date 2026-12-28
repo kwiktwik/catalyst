@@ -18,7 +18,7 @@ const flowsOffPort = 5176
 const flowsOffURL = `http://127.0.0.1:${flowsOffPort}`
 const flowsOffState = '.wrangler/e2e-flows-off'
 
-// A fifth, where agents can sign in with the browser.
+// A fifth, where agents can sign in with the browser, and with every part on.
 const signInPort = 5177
 const signInURL = `http://127.0.0.1:${signInPort}`
 const signInState = '.wrangler/e2e-sign-in'
@@ -63,6 +63,7 @@ export default defineConfig({
         'live-lists.spec.ts',
         'flows-off.spec.ts',
         'sign-in.spec.ts',
+        'transactional.spec.ts',
       ],
       use: { ...devices['Desktop Chrome'] },
     },
@@ -105,7 +106,7 @@ export default defineConfig({
     },
     {
       name: 'sign-in',
-      testMatch: 'sign-in.spec.ts',
+      testMatch: ['sign-in.spec.ts', 'transactional.spec.ts'],
       use: { ...devices['Desktop Chrome'], baseURL: signInURL },
     },
   ].filter(runs),

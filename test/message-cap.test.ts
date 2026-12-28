@@ -18,7 +18,8 @@ import {
   wait,
 } from './flows'
 import { mcpFor } from './mcp'
-import { createRuleOk, deliveryRows, type Setup } from './rules'
+import { createRuleOk, deliveryRows, drainAll, type Setup } from './rules'
+import { newEmailSetup } from './unsubscribe'
 import { connectKind, day, minute, trackOk } from './waits'
 
 /** The cap on messages per person (docs/RULES.md, "Message cap"). */
@@ -29,11 +30,13 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-const capPath = (setup: Setup, medium = 'webhook') =>
+type Owner = Pick<Setup, 'session' | 'productId'>
+
+const capPath = (setup: Owner, medium = 'webhook') =>
   `/api/products/${setup.productId}/message-caps/${medium}`
 
 async function cap(
-  setup: Setup,
+  setup: Owner,
   messages: number,
   days: number,
   medium?: string,
@@ -49,7 +52,7 @@ const enter = (setup: Setup, user_id = 'u_1', event = 'cart_abandoned') =>
   trackOk(setup, { event, user_id })
 
 /** `sent`, `skipped frequency_cap`, sorted. */
-const ends = async (setup: Setup) =>
+const ends = async (setup: Owner) =>
   (await deliveryRows(setup.productId))
     .map(({ status, reason }) => [status, reason].filter(Boolean).join(' '))
     .sort()
@@ -301,4 +304,54 @@ it('Test shows where the person stands, for a flow and for a rule', async () => 
     { session: setup.session, body: { event_id } },
   )
   expect(await tried.json()).toMatchObject({ stops: [stop] })
+})
+
+it('counts by address: two user ids with one share a cap, whoever is asked', async () => {
+  const setup = await newEmailSetup()
+  await cap(setup, 1, 7, 'email')
+  const { id } = await createRuleOk(setup, {
+    event_name: 'cart_abandoned',
+    channel_id: setup.channelId,
+    message: { subject: 'Hi', html: '<p>Your cart</p>' },
+  })
+  const send = async (user_id: string, email: string) => {
+    const event_id = await trackOk(setup, {
+      event: 'cart_abandoned',
+      user_id,
+      traits: { email },
+    })
+    await drainAll(setup)
+    return event_id
+  }
+  await send('u_1', 'asha@example.com')
+  expect(await ends(setup)).toEqual(['sent'])
+  const event_id = await send('u_2', ' ASHA@Example.com')
+  expect(await ends(setup)).toEqual(['sent', 'skipped frequency_cap'])
+  const tried = await call(
+    'POST',
+    `/api/products/${setup.productId}/rules/${id}/test`,
+    { session: setup.session, body: { event_id } },
+  )
+  expect(await tried.json()).toMatchObject({
+    stops: [{ code: 'frequency_cap' }],
+  })
+  // One user id, another address: its own places.
+  await send('u_1', 'asha@work.example')
+  expect(await ends(setup)).toEqual(['sent', 'sent', 'skipped frequency_cap'])
+
+  // A message from before the address was noted counts for its user.
+  await env.DB.prepare(
+    'UPDATE deliveries SET counted_to = NULL WHERE product_id = ?1',
+  )
+    .bind(setup.productId)
+    .run()
+  await send('u_2', 'asha@example.com')
+  await send('u_1', 'asha@third.example')
+  expect(await ends(setup)).toEqual([
+    'sent',
+    'sent',
+    'sent',
+    'skipped frequency_cap',
+    'skipped frequency_cap',
+  ])
 })

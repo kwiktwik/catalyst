@@ -4,6 +4,7 @@ import { eventFilters, listEventNames, listEvents } from '../services/events'
 import {
   deletePerson,
   latestEventsOf,
+  reachQuery,
   readPerson,
   setSubscription,
 } from '../services/people'
@@ -39,16 +40,22 @@ export const eventRoutes = new Hono<AppEnv>()
     )
     return c.json({ ok: true as const, deleted })
   })
-  .post('/users/:userId/suppressions/:medium', ownProduct, async (c) => {
-    await setSubscription(
-      c.env,
-      c.var.productId,
-      actorOf(c),
-      c.req.param(),
-      'unsubscribed',
-    )
-    return c.json({ ok: true as const })
-  })
+  /** `reach=marketing` leaves transactional messages; without it nothing goes out any more. */
+  .post(
+    '/users/:userId/suppressions/:medium',
+    ownProduct,
+    filters(reachQuery),
+    async (c) => {
+      await setSubscription(
+        c.env,
+        c.var.productId,
+        actorOf(c),
+        { ...c.req.param(), ...c.req.valid('query') },
+        'unsubscribed',
+      )
+      return c.json({ ok: true as const })
+    },
+  )
   .delete('/users/:userId/suppressions/:medium', ownProduct, async (c) => {
     await setSubscription(
       c.env,

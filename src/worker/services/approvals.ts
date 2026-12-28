@@ -96,11 +96,13 @@ async function withUnsubscribe(env: Bindings, row: Selected): Promise<Stored> {
     ...row,
     unsubscribed_at:
       about && row.user_id !== null && typeof medium === 'string'
-        ? await lastUnsubscribed(env, {
-            productId: row.product_id,
-            medium,
-            userId: row.user_id,
-          })
+        ? ((
+            await lastUnsubscribed(env, {
+              productId: row.product_id,
+              medium,
+              userId: row.user_id,
+            })
+          )?.at ?? null)
         : null,
   }
 }

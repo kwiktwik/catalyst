@@ -98,6 +98,7 @@ export function messageProblem(
   message: Message,
   /** `false` for a rule that is off: it may wait for a template's approval. */
   live: boolean,
+  transactional = false,
 ): { name: string; message: string } | null {
   if (!list || list.problem) return null
   const template = templateOf(list.templates, message)
@@ -110,6 +111,7 @@ export function messageProblem(
     live ? template : { ...template, problem: null },
     fields,
     message,
+    transactional,
   )
   return (
     problem && { name: `message.${problem.field}`, message: problem.message }

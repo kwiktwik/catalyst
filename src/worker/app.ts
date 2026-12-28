@@ -14,6 +14,7 @@ import { peopleRoutes } from './api/people'
 import { productRoutes } from './api/products'
 import { ruleRoutes } from './api/rules'
 import { statusRoutes } from './api/status'
+import { builtFile } from './assets'
 import { authRoutes } from './auth/routes'
 import { requireSession } from './auth/session'
 import { callbackRoutes } from './callbacks'
@@ -167,6 +168,7 @@ app.get('/llms.txt', (c) =>
 app.route('/u', unsubscribeRoutes)
 app.all('/u', notFound)
 app.all('/u/*', notFound)
+app.all('/assets/*', builtFile)
 app.notFound(notFound)
 
 app.onError((error, c) => {

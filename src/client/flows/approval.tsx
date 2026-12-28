@@ -1,6 +1,7 @@
 import { useQueries, useQuery } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import { templateOf } from '../../worker/channels/templates'
+import { transactionalSentence } from '../../worker/explain'
 import type { DraftStep, FlowDraft } from '../../worker/flows/definition'
 import { conditionText } from '../../worker/flows/words'
 import { sendHoursWords } from '../../worker/send-hours'
@@ -13,6 +14,7 @@ import {
 } from '../approval-parts'
 import type { ApprovalView } from '../approvals'
 import { templatesQuery } from '../message-editor'
+import { useTransactionalOn } from '../pages/Product'
 import { type Channel, type Kind, kindsQuery } from '../rules/model'
 import { Preview } from '../rules/preview'
 import { Callout, Detail, Details } from '../ui'
@@ -153,6 +155,8 @@ export function FlowDetails({
     live && !deleting
       ? flowDifferences(live.definition, next, channels, kinds)
       : null
+  const marked = messages.filter((step) => step.transactional).length
+  const transactionalOn = useTransactionalOn()
   const { most_messages: most, messages_name: name } = details
   const sends = `Sends up to ${most} ${most === 1 ? name.replace(/s$/, '') : name} per person`
   return (
@@ -161,6 +165,9 @@ export function FlowDetails({
         <Callout tone="bad" role="alert">
           This cannot be approved as it is. {details.problem}
         </Callout>
+      ) : null}
+      {!deleting && transactionalOn && marked > 0 ? (
+        <Callout tone="warn">{transactionalSentence(marked)}</Callout>
       ) : null}
       {details.warnings.map((warning) => (
         <Callout key={`${warning.step_id} ${warning.message}`} tone="warn">
@@ -245,6 +252,7 @@ export function FlowDetails({
                 {step.send_hours ? (
                   <p>Goes out {sendHoursWords(step.send_hours)}.</p>
                 ) : null}
+                {step.transactional ? <p>Transactional.</p> : null}
                 {template || fields ? (
                   <Preview
                     named

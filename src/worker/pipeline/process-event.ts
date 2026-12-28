@@ -127,6 +127,7 @@ type RuleRow = {
   conditions: string
   wait_seconds: number
   channel_id: string
+  transactional: number
 }
 
 /**
@@ -218,7 +219,7 @@ export async function matchRules(
   // 3. The product's enabled rules for this event, against the properties and
   // the merged traits. One that became a flow is left to `decideFlows`.
   const { results: rules } = await env.DB.prepare(
-    `SELECT id, conditions, wait_seconds, channel_id FROM rules
+    `SELECT id, conditions, wait_seconds, channel_id, transactional FROM rules
      WHERE product_id = ?1 AND event_name = ?2 AND enabled = 1 AND deleted_at IS NULL
        AND retired_at IS NULL`,
   )
@@ -257,8 +258,8 @@ export async function matchRules(
       const dueAt = receivedAt + wait
       const leaseUntil = wait === 0 ? now + limits.leaseQueuedMs : null
       return env.DB.prepare(
-        `INSERT INTO deliveries (id, product_id, rule_id, event_id, user_id, channel_id, status, due_at, attempts, lease_until, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0, ?9, ?10, ?10)
+        `INSERT INTO deliveries (id, product_id, rule_id, event_id, user_id, channel_id, status, due_at, attempts, lease_until, created_at, updated_at, transactional)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0, ?9, ?10, ?10, ?11)
          ON CONFLICT (id) DO NOTHING`,
       ).bind(
         await deliveryId(rule.id, event.event_id),
@@ -271,6 +272,7 @@ export async function matchRules(
         dueAt,
         leaseUntil,
         now,
+        rule.transactional,
       )
     }),
   )

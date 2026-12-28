@@ -7,12 +7,16 @@ import {
   templateProblem,
 } from '../channels/templates'
 import { getDb } from '../db/client'
-import { events, rules } from '../db/schema'
+import { deliveries, events, rules } from '../db/schema'
 import type { Bindings } from '../env'
 import { isoTime } from '../http'
 import { limits } from '../limits'
 import { type Condition, conditionOps, conditionPath } from '../pipeline/match'
-import { messageTemplateProblem } from '../pipeline/message'
+import {
+  messageTemplateProblem,
+  unsubscribeLinkProblem,
+} from '../pipeline/message'
+import { previewOn } from '../preview'
 import { retryHoursProblem } from '../retry-hours'
 import { parseObject, ruleReach, tryRule } from '../rule-check'
 import {
@@ -58,6 +62,9 @@ const channelField = z.string({ error: 'Choose a channel.' })
 const messageField = z.record(z.string(), z.unknown(), {
   error: 'Send the message as a JSON object.',
 })
+const transactionalField = z.boolean({
+  error: 'Send transactional as true or false.',
+})
 const enabledField = z.boolean({ error: 'Send enabled as true or false.' })
 
 export const newRuleBody = z.object({
@@ -69,6 +76,7 @@ export const newRuleBody = z.object({
   channel_id: channelField,
   message: messageField.default({}),
   retry_hours: z.unknown().default(null),
+  transactional: transactionalField.default(false),
   enabled: enabledField.default(true),
 })
 
@@ -81,6 +89,7 @@ export const ruleEditBody = z.object({
   channel_id: channelField.optional(),
   message: messageField.optional(),
   retry_hours: z.unknown().optional(),
+  transactional: transactionalField.optional(),
   enabled: enabledField.optional(),
   /** The one the edit was made from. Without it the edit is saved whatever happened since. */
   revision: revisionField,
@@ -240,6 +249,10 @@ function checkBasics(draft: Draft) {
   }
 }
 
+/** With the part switched off no message becomes transactional. One that is stays so (docs/UNSUBSCRIBE.md). */
+export const transactionalOff =
+  'Transactional messages are switched off in this installation. Leave "transactional" out.'
+
 type CheckedMessage = { message: Json; warning: string | null }
 
 /**
@@ -251,6 +264,7 @@ export async function compareWithTemplate(
   channel: ChannelRow,
   adapter: ChannelAdapter,
   message: Json,
+  transactional: boolean,
 ): Promise<{
   message: Json
   problem: { field: string; message: string } | null
@@ -277,7 +291,12 @@ export async function compareWithTemplate(
     : message
   return {
     message: whole,
-    problem: templateProblem(template, adapter.messageFields, whole),
+    problem: templateProblem(
+      template,
+      adapter.messageFields,
+      whole,
+      transactional,
+    ),
     unchecked: null,
   }
 }
@@ -288,8 +307,15 @@ async function checkTemplate(
   channel: ChannelRow,
   adapter: ChannelAdapter,
   message: Json,
+  transactional: boolean,
 ): Promise<CheckedMessage> {
-  const compared = await compareWithTemplate(env, channel, adapter, message)
+  const compared = await compareWithTemplate(
+    env,
+    channel,
+    adapter,
+    message,
+    transactional,
+  )
   const { problem, unchecked } = compared
   if (problem) throw invalid(`message.${problem.field}`, problem.message)
   return {
@@ -307,7 +333,7 @@ async function checkChannelAndMessage(
   productId: string,
   channelId: string,
   message: Json,
-  enabled: boolean,
+  { enabled, transactional }: { enabled: boolean; transactional: boolean },
 ): Promise<CheckedMessage & { channel: ChannelRow }> {
   if (channelId.trim() === '') throw invalid('channel_id', 'Choose a channel.')
   const channel = await findChannel(env, productId, channelId)
@@ -327,10 +353,14 @@ async function checkChannelAndMessage(
   const values = checkFields('message', adapter.messageFields, message, null)
   const template = messageTemplateProblem(adapter.messageFields, values)
   if (template) throw invalid(`message.${template.key}`, template.message)
+  const link = transactional
+    ? unsubscribeLinkProblem(adapter.messageFields, values)
+    : null
+  if (link) throw invalid(`message.${link.key}`, link.message)
   return {
     channel,
     ...(enabled
-      ? await checkTemplate(env, channel, adapter, values)
+      ? await checkTemplate(env, channel, adapter, values, transactional)
       : { message: values, warning: null }),
   }
 }
@@ -393,12 +423,16 @@ export async function createRule(
   const first = await madeBefore(env, productId, requestId)
   if (first) return first
   const basics = checkBasics(body)
+  const { transactional } = body
+  if (transactional && !previewOn(env, 'transactional')) {
+    throw invalid('transactional', transactionalOff)
+  }
   const { channel, message, warning } = await checkChannelAndMessage(
     env,
     productId,
     body.channel_id,
     body.message,
-    body.enabled,
+    body,
   )
   const now = Date.now()
   const row: RuleRow = {
@@ -415,6 +449,7 @@ export async function createRule(
     revision: 1,
     requestId,
     retiredAt: null,
+    transactional,
   }
   // One statement, so two saves at once cannot pass the limit together.
   // Every column, in the order of the schema.
@@ -424,7 +459,7 @@ export async function createRule(
       SELECT ${row.id}, ${productId}, ${row.name}, ${row.eventName}, ${row.conditions},
         ${row.waitSeconds}, ${row.unlessEvent}, ${row.channelId}, ${row.message},
         ${row.enabled ? 1 : 0}, NULL, ${now}, ${now}, NULL, ${row.revision},
-        ${requestId}, NULL, ${row.retryHours}
+        ${requestId}, NULL, ${row.retryHours}, ${transactional ? 1 : 0}
       WHERE (
         SELECT count(*) FROM rules
         WHERE product_id = ${productId} AND deleted_at IS NULL AND retired_at IS NULL
@@ -441,7 +476,10 @@ export async function createRule(
       action: 'created',
       target: 'rule',
       targetId: row.id,
-      details: { name: row.name },
+      details: {
+        name: row.name,
+        ...(row.enabled && transactional ? { transactional: 1 } : {}),
+      },
       now,
     }),
   ])
@@ -471,6 +509,7 @@ const editable = {
   channel_id: 'channelId',
   message: 'message',
   retry_hours: 'retryHours',
+  transactional: 'transactional',
 } as const satisfies Record<string, keyof RuleRow>
 
 /**
@@ -509,11 +548,17 @@ export async function planRuleEdit(
     channelId: row.channelId,
     message: row.message,
     enabled: body.enabled ?? row.enabled,
+    transactional: body.transactional ?? row.transactional,
+  }
+  const marked = next.transactional && !row.transactional
+  if (marked && !previewOn(env, 'transactional')) {
+    throw invalid('transactional', transactionalOff)
   }
   let warning: string | null = null
   if (
     body.channel_id !== undefined ||
     body.message !== undefined ||
+    marked ||
     (body.enabled === true && !row.enabled)
   ) {
     const target = await checkChannelAndMessage(
@@ -521,7 +566,7 @@ export async function planRuleEdit(
       productId,
       draft.channel_id,
       draft.message,
-      next.enabled,
+      next,
     )
     next.channelId = target.channel.id
     next.message = JSON.stringify(target.message)
@@ -557,6 +602,7 @@ export async function updateRule(
   const switched = next.enabled !== row.enabled
   const changed = fields.length > 0 || switched
   const db = getDb(env)
+  const kindChanged = fields.includes('transactional')
   const update = db
     .update(rules)
     .set({
@@ -595,9 +641,29 @@ export async function updateRule(
             ...(fields.length > 0
               ? { fields: switched ? [...fields, 'enabled'] : fields }
               : {}),
+            ...(next.enabled && next.transactional && (switched || kindChanged)
+              ? { transactional: 1 }
+              : {}),
           },
           now,
         }),
+        // What it has waiting goes in the line of its new kind.
+        ...(kindChanged
+          ? [
+              db
+                .update(deliveries)
+                .set({
+                  transactional: sql`(SELECT r.transactional FROM rules r WHERE r.id = ${row.id})`,
+                })
+                .where(
+                  and(
+                    eq(deliveries.ruleId, row.id),
+                    isNull(deliveries.flowRunId),
+                    sql`status IN ('scheduled', 'queued', 'sending')`,
+                  ),
+                ),
+            ]
+          : []),
       ])
     : [await update]
   if (!saved) {
@@ -716,6 +782,8 @@ export async function testRule(
     fields: tried.fields,
     /** What would keep the message from going out. Empty: it would be sent. */
     stops: tried.stops,
+    /** That it goes out although the person unsubscribed from marketing; else `null`. */
+    note: tried.note,
     tested_at: isoTime(now),
   }
 }

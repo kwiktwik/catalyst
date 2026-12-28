@@ -140,6 +140,7 @@ A kind whose provider holds approved templates implements `listTemplates`. The s
 
 - `pick` holds the message fields that name the template; `set` holds the fields the template fills by itself; `inputs` are the values a person fills in, each stored at `message[key]` or `message[key][index]`; `parts` is the text of the preview.
 - `problem` is one sentence that says why a rule cannot use the template and what to do instead, or `null`.
+- `marketing: true` when the provider lists the template as marketing. It is refused for a transactional message (docs/UNSUBSCRIBE.md, "Kind of message").
 - A message field with `pickerOnly: true` is not shown in the plain form. Without `templated` it is one that `set` fills.
 
 **On save**, a rule that is on is checked against the live template: it exists, it can be used, every value is there and none is left over. A refusal is `400 invalid_message.<key>` or `invalid_message.<key>.<index>`. An API caller may leave out the `set` fields; Catalyst fills them in. A rule that is off is not checked until it is turned on. When the provider cannot be asked, the rule is saved and the answer has a `warning`.
@@ -312,7 +313,7 @@ Channels → **Delivery updates** has the callback URL, the verify token and the
 
 A reply counts as stop when the whole text, or the pressed button's text, is `STOP`, `STOP ALL`, `UNSUBSCRIBE`, `OPT OUT`, `STOP PROMOTIONS` or one of the channel's own words. `START`, `UNSTOP`, `SUBSCRIBE` and `OPT IN` undo it. Case and punctuation do not matter. Catalyst sends no answer.
 
-**Stops inside WhatsApp.** A person can stop and resume the marketing messages of a business in WhatsApp itself. Meta posts that as the field `user_preferences`, with `category: "marketing_messages"` and `value: "stop"` or `"resume"`, and Catalyst takes it as an unsubscribe or a subscribe with source `provider` (docs/UNSUBSCRIBE.md). An unsubscribe is for the whole medium, so it stops the other messages of the product on WhatsApp too. When Meta hides the number, the person cannot be found; the refusal of the next marketing message (code `131050`, below) then unsubscribes them.
+**Stops inside WhatsApp.** A person can stop and resume the marketing messages of a business in WhatsApp itself. Meta posts that as the field `user_preferences`, with `category: "marketing_messages"` and `value: "stop"` or `"resume"`, and Catalyst takes it as an unsubscribe or a subscribe with source `provider` (docs/UNSUBSCRIBE.md). It stops every marketing message of the product on WhatsApp, and leaves the transactional ones (docs/UNSUBSCRIBE.md, "Kind of message"). When Meta hides the number, the person cannot be found; the refusal of the next marketing message (code `131050`, below) then unsubscribes them.
 
 One Meta app has one callback URL. Two numbers of one product can share it. For numbers of different products use one app each, or Meta's callback override per account or number: receipts and replies reach only the product whose channel is in the URL.
 
@@ -368,7 +369,7 @@ Code `131050` ("this recipient has chosen to stop receiving marketing messages")
 | `html`    | Templated HTML. Values from `{{ }}` are HTML-escaped (`<b>` arrives as `&lt;b&gt;`); the HTML you write is sent as written. |
 | `text`    | Optional templated plain text, for mail apps that do not show HTML. Left out when empty.                                    |
 
-**Unsubscribe** (docs/UNSUBSCRIBE.md): every email carries `List-Unsubscribe: <link>` and `List-Unsubscribe-Post: List-Unsubscribe=One-Click`, so mail apps show their own Unsubscribe button. A footer line with the link is added at the end of `html` (before `</body>` when there is one) and of `text`. To place the link yourself, put `{{ unsubscribe_url }}` in `html`: then no footer is added to either, so put it in `text` too.
+**Unsubscribe** (docs/UNSUBSCRIBE.md): every email that is not transactional carries `List-Unsubscribe: <link>` and `List-Unsubscribe-Post: List-Unsubscribe=One-Click`, so mail apps show their own Unsubscribe button. A footer line with the link is added at the end of `html` (before `</body>` when there is one) and of `text`. To place the link yourself, put `{{ unsubscribe_url }}` in `html`: then no footer is added to either, so put it in `text` too.
 
 ### Send
 
