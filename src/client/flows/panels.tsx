@@ -294,7 +294,7 @@ function HoldoutInputs({
           those who entered and of those held out. It changes nothing in who
           gets what.
           {key
-            ? ` It counts for each ${keyLabel(key)} by itself, so the event has to carry it.`
+            ? ` It is counted per ${keyLabel(key)}, so the event has to carry it.`
             : null}
         </p>
         <ErrorLine message={fieldError('goal.event')} />
