@@ -1045,6 +1045,84 @@ test('KWIK-2545: the time before someone can enter again is saved, refused outsi
   await expect.poll(seconds).toBeUndefined()
 })
 
+test('KWIK-2550: a holdout and a goal are saved, refused outside their limits, and People counts both sides', async ({
+  page,
+}) => {
+  const made = await shop(page)
+  const id = await openFlow(page, made, [email('m', made.channelId, 'Hi')])
+  const stored = async () => (await readFlow(page, made, id)).draft
+  const percent = page.getByLabel(/^Hold out, percent/)
+  await percent.fill('60')
+  await expect(
+    page.getByRole('alert').filter({ hasText: 'Hold out a whole number' }),
+  ).toBeVisible()
+  await percent.fill('50')
+  await page.getByLabel(/^Goal/).fill('order_paid')
+  await page.getByLabel(/^Days to do it/).fill('3')
+  await expect.poll(stored).toMatchObject({
+    holdout_percent: 50,
+    goal: { event: 'order_paid', days: 3 },
+  })
+  for (const { name, width, height } of sizes) {
+    await page.setViewportSize({ width, height })
+    await check(page, 'flow holdout', name)
+  }
+  await page.setViewportSize({ width: 1280, height: 800 })
+
+  const live = await api(
+    page,
+    'POST',
+    `/api/products/${made.productId}/flows/${id}/publish`,
+    {},
+  )
+  expect(live.status).toBe(200)
+  // Enough people that both sides have some.
+  const people = Array.from({ length: 24 }, (_, i) => `u_${i}`)
+  await sendEvents(
+    page.request,
+    made.key,
+    people.map((id) => cart(id)),
+  )
+  await waitForStored(page.request, made.productId, people.length)
+  const counts = async () => {
+    const { body } = await api<{ entered: number; held_out: number }>(
+      page,
+      'GET',
+      `/api/products/${made.productId}/flows/${id}/people`,
+    )
+    return body
+  }
+  await expect
+    .poll(async () => {
+      const { entered, held_out } = await counts()
+      return entered + held_out
+    })
+    .toBe(people.length)
+  const { entered, held_out } = await counts()
+  expect(held_out).toBeGreaterThan(0)
+  expect(entered).toBeGreaterThan(0)
+  await page.goto(`/products/${made.productId}/flows/${id}?view=people`)
+  await expect(
+    page.getByText(`came in ${entered} · held out ${held_out}`),
+  ).toBeVisible()
+  const goal = page.getByRole('region', { name: 'Goal' })
+  await expect(goal).toContainText('Goal: order_paid within 3 days')
+  await expect(goal).toContainText(`Entered: 0 of ${entered} did it`)
+  await expect(goal).toContainText(`Held out: 0 of ${held_out} did it`)
+  for (const { name, width, height } of sizes) {
+    await page.setViewportSize({ width, height })
+    await check(page, 'flow people goal', name)
+  }
+
+  // Off again when empty.
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.goto(`/products/${made.productId}/flows/${id}`)
+  await percent.fill('')
+  await expect
+    .poll(async () => 'holdout_percent' in (await stored()))
+    .toBe(false)
+})
+
 test('KWIK-2504: allowed hours on a message and a flow left out of the cap are saved, and Test says both', async ({
   page,
 }) => {
@@ -1062,10 +1140,16 @@ test('KWIK-2504: allowed hours on a message and a flow left out of the cap are s
   // Two hours that begin three hours from now, so Test says it would wait.
   const at = (hours: number) =>
     new Date(Date.now() + hours * 3_600_000).toISOString().slice(11, 16)
-  const send_hours = { from: at(3), to: at(5), time_zone: 'UTC' }
+  const send_hours = {
+    from: at(3),
+    to: at(5),
+    time_zone: 'UTC',
+    time_zone_trait: 'traits.time_zone',
+  }
   await page.getByLabel('From', { exact: true }).fill(send_hours.from)
   await page.getByLabel('Until', { exact: true }).fill(send_hours.to)
-  await page.getByLabel('Time zone').selectOption('UTC')
+  await page.getByLabel('Time zone', { exact: true }).selectOption('UTC')
+  await page.getByLabel(/^Trait with the person's own/).fill('traits.time_zone')
   await expect
     .poll(async () => (await readFlow(page, made, id)).draft.steps[0])
     .toMatchObject({ send_hours })

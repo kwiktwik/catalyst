@@ -68,6 +68,9 @@ export const limits = {
   exitEventsPerFlow: 5,
   /** How long someone who entered a flow may be kept from entering again. A run is kept for `minRetentionDays`, a day longer. */
   noReentrySeconds: { min: 60, max: 30 * 24 * 60 * 60 },
+  /** Of a hundred people, how many a flow may hold out (`flows/holdout.ts`), and the days its goal may take. */
+  holdoutPercent: { min: 1, max: 50 },
+  goalDays: { min: 1, max: 30 },
   /** The path of a flow's key, and a value of it. A longer value counts as none. */
   flowKeyChars: 200,
   flowKeyValueChars: 200,
@@ -103,6 +106,8 @@ export const limits = {
   retryHours: { max: 72, steps: 10 },
   /** The shortest allowed hours of a message (`send-hours.ts`). */
   sendHoursMinutes: 60,
+  /** The longest path of the trait that holds a person's time zone. */
+  zoneTraitChars: 200,
   /**
    * The cap on messages per person (`message-cap.ts`). A message is kept for
    * `minRetentionDays`, a day longer than the longest cap looks back.
@@ -126,6 +131,9 @@ export const limits = {
    * each delay, then given up.
    */
   messageEvents: {
+    /** How long each can be listed again, and how many a call lists at most. */
+    keptDays: 7,
+    listPage: 100,
     page: 20,
     atOnce: 5,
     leaseMs: 5 * 60_000,

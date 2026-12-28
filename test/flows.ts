@@ -98,7 +98,7 @@ export const wait = (id: string, seconds: number | null = 60) => ({
 
 export const end = (id: string) => ({ id, type: 'end' })
 
-/** One row in `flow_versions`, `flow_runs` and `flow_run_steps`, as publishing and running a flow will write them. */
+/** One row in `flow_versions`, `flow_runs`, `flow_run_steps` and `flow_holdouts`, as publishing and running a flow will write them. */
 export async function seedRun(
   productId: string,
   flowId: string,
@@ -134,6 +134,14 @@ export async function seedRun(
     product_id: productId,
     user_id: userId,
     result: 'done',
+    created_at: now,
+  })
+  await insertRow('flow_holdouts', {
+    id: `hold_${id}`,
+    product_id: productId,
+    flow_id: flowId,
+    event_id: `evt_${id}`,
+    user_id: userId,
     created_at: now,
   })
 }

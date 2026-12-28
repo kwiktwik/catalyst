@@ -74,7 +74,7 @@ With no product yet, `/products` asks one question, the product's name, and open
 
 - A key is `ck_` plus 32 random bytes in base64url (`ck_` and 43 characters). Only the create call returns it, in `secret`. D1 keeps its SHA-256 (`key_hash`) and its last 4 characters; the Home, Settings → Write keys and empty Events screens can create a key and embed it once straight into a copy-ready agent prompt (`src/worker/agent-prompt.ts`) that lives only in screen state. The Write keys screen also supports naming a key manually.
 - A product has at most 5 active keys. The sixth create answers `409 key_limit`. The insert counts the active keys in the same statement, so two creates at once cannot both pass.
-- `scope` is `full` (the default, and what every key from before it has) or `ingest`. An `ingest` key may call `ping`, `track`, `identify` and `unsubscribe`; `DELETE /v1/users/:user_id` and `POST /v1/resubscribe` answer it `403 key_scope`. The list shows it as "Limited access".
+- `scope` is `full` (the default, and what every key from before it has) or `ingest`. An `ingest` key may call `ping`, `track`, `identify` and `unsubscribe`; `DELETE /v1/users/:user_id`, `POST /v1/resubscribe` and `GET /v1/message-events` answer it `403 key_scope`. The list shows it as "Limited access".
 - An agent cannot make a write key. `request_write_key` (docs/MCP.md) gives a link to `/settings/keys/new?name=…`, where the person creates it, limited unless they choose full access, and sees it once.
 - Revoke sets `revoked_at`. The row stays and is listed as revoked.
 

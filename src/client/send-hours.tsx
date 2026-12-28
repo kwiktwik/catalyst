@@ -90,6 +90,31 @@ export function SendHoursInput({
               ))}
             </select>
           </div>
+          <div className="sm:col-span-2">
+            <label
+              htmlFor="field-send_hours.time_zone_trait"
+              className={labelLook}
+            >
+              Trait with the person's own time zone{' '}
+              <span className="font-normal text-muted">(optional)</span>
+            </label>
+            <input
+              id="field-send_hours.time_zone_trait"
+              value={hours.time_zone_trait ?? ''}
+              placeholder="traits.time_zone"
+              onChange={(event) => {
+                const { time_zone_trait: _, ...rest } = hours
+                const trait = event.target.value.trim()
+                onChange(trait ? { ...rest, time_zone_trait: trait } : rest)
+              }}
+              aria-invalid={invalid}
+              className={`${inputLook} font-mono`}
+            />
+            <p className="mt-2 text-xs text-muted">
+              The hours are then read in the zone it holds, a name like
+              Asia/Kolkata. Someone without one gets the time zone above.
+            </p>
+          </div>
         </div>
       ) : null}
       <ErrorLine message={error} />

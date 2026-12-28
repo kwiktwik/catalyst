@@ -239,6 +239,20 @@
       "when": 1798486656564,
       "tag": "0034_pause",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "6",
+      "when": 1798489273334,
+      "tag": "0035_holdouts",
+      "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "6",
+      "when": 1798489560701,
+      "tag": "0036_message_event_log",
+      "breakpoints": true
     }
   ]
 }

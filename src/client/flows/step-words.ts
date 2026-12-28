@@ -23,6 +23,16 @@ export const keyWords = (key: string | undefined): string =>
 export const reentryWords = (seconds: number | undefined): string =>
   seconds === undefined ? 'At once' : `After ${durationLabel(seconds)}`
 
+/** How many of the people who would enter get nothing. */
+export const holdoutWords = (percent: number | undefined): string =>
+  percent === undefined ? 'Nobody' : `${percent}% of people`
+
+/** "order_paid within 7 days" */
+export const goalWords = (goal: FlowDraft['goal']): string =>
+  goal
+    ? `${goal.event || 'Not chosen'} within ${goal.days === 1 ? '1 day' : `${goal.days ?? '?'} days`}`
+    : 'None'
+
 /** Whether the messages of a flow count for the cap of the product. */
 export const capWords = (notCounted: true | undefined): string =>
   notCounted ? 'Not counted, and not stopped by it' : 'Counted'

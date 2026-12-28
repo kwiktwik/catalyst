@@ -3,6 +3,7 @@ import type { AppEnv } from '../http'
 import { onlyPreview } from '../preview'
 import { convertRule } from '../services/convert'
 import {
+  flowGoal,
   flowPeople,
   flowsOfPerson,
   peopleAtFilters,
@@ -28,6 +29,12 @@ export const flowPeopleRoutes = new Hono<AppEnv>()
         c.req.param('flowId'),
         Date.now(),
       ),
+    ),
+  )
+  /** How many did the goal, of those who entered and those held out. By itself: it reads every person of 30 days. */
+  .get('/flows/:flowId/goal', flowsOn, ownProduct, async (c) =>
+    c.json(
+      await flowGoal(c.env, c.var.productId, c.req.param('flowId'), Date.now()),
     ),
   )
   /** The people at one step, 50 a page, the one whose wait ends first on top. */

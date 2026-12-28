@@ -1,3 +1,4 @@
+import { hoursFor } from '../person-hours'
 import type { MatchInput } from '../pipeline/match'
 import { conditionHolds } from '../pipeline/match'
 import { opensAt } from '../send-hours'
@@ -277,7 +278,9 @@ export function walk(
       }
       case 'message':
         walked.messages.push(step)
-        reached = step.send_hours ? opensAt(step.send_hours, now) : now
+        reached = step.send_hours
+          ? opensAt(hoursFor(step.send_hours, input.traits), now)
+          : now
         pass(step, 'done')
         break
       case 'condition': {

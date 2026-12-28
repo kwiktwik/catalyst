@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { plain } from '../db/client'
 import type { Bindings } from '../env'
 import type { Flow, FlowStep } from '../flows/definition'
-import { type RunKey, readRunKey } from '../flows/key'
+import { keyValueSql, type RunKey, readRunKey } from '../flows/key'
 import { findStep } from '../flows/walk'
 import { isoTime } from '../http'
 import { limits } from '../limits'
@@ -66,7 +66,7 @@ export async function flowPeople(
   const since = now - limits.flowPeopleDays * dayMs
   // Two parts, each with an index of its own.
   const lately = `r.flow_id = ?1 AND (r.status = 'active' OR (r.status IN ('finished', 'ended') AND r.updated_at >= ?2))`
-  const [waiting, passed, entered] = await env.DB.batch([
+  const [waiting, passed, entered, heldOut] = await env.DB.batch([
     env.DB.prepare(
       `SELECT version_id, step_id, count(*) AS people FROM flow_runs
        WHERE flow_id = ?1 AND status = 'active' GROUP BY version_id, step_id`,
@@ -81,6 +81,9 @@ export async function flowPeople(
     env.DB.prepare(
       `SELECT count(*) AS people FROM flow_runs r
        WHERE ${lately} AND r.created_at >= ?2`,
+    ).bind(flowId, since),
+    env.DB.prepare(
+      'SELECT count(*) AS people FROM flow_holdouts WHERE flow_id = ?1 AND created_at >= ?2',
     ).bind(flowId, since),
   ])
   const at = (waiting?.results ?? []) as {
@@ -125,12 +128,95 @@ export async function flowPeople(
     /** Times a person came in during those days. */
     entered:
       (entered?.results[0] as { people: number } | undefined)?.people ?? 0,
+    /** Times a person would have come in then and was held out. */
+    held_out:
+      (heldOut?.results[0] as { people: number } | undefined)?.people ?? 0,
     steps: steps.map((id) => ({
       step_id: id,
       waiting: here.get(id) ?? 0,
       passed: through.get(id) ?? 0,
     })),
     earlier: [...earlier.values()],
+  }
+}
+
+/**
+ * How many did the goal of the live version, of those who entered and of those
+ * it held out. Each counts once, from the first time in the days looked at: a
+ * second chance is something the two sides do not get equally often. In a flow
+ * with a key it is once per value. It starts no earlier than the holdout as it
+ * is now, so both sides are from the same days.
+ */
+export async function flowGoal(
+  env: Bindings,
+  productId: string,
+  flowId: string,
+  now: number,
+) {
+  const row = await requireFlow(env, productId, flowId)
+  const liveId = liveVersionId(row)
+  const live = liveId && (await definitionsOf(env, [liveId])).get(liveId)
+  // Written by `publishFlow` only.
+  const flow = live ? (JSON.parse(live.definition) as Flow) : null
+  if (!flow?.goal) return { goal: null }
+  const { event, days } = flow.goal
+  const percent = "json_extract(definition, '$.holdout_percent')"
+  const since = await env.DB.prepare(
+    `SELECT max(?2, min(created_at)) AS since FROM flow_versions
+     WHERE flow_id = ?1 AND number > (
+       SELECT coalesce(max(number), 0) FROM flow_versions WHERE flow_id = ?1 AND ${percent} IS NOT ?3
+     )`,
+  )
+    .bind(
+      flowId,
+      now - limits.flowPeopleDays * dayMs,
+      flow.holdout_percent ?? null,
+    )
+    .first<number>('since')
+  const key = flow.key ?? null
+  /** Of one side: whoever is in `rows`, and whether they did it from then on. */
+  const side = (rows: string) =>
+    env.DB.prepare(
+      `SELECT count(*) AS people, coalesce(sum(EXISTS (
+         SELECT 1 FROM events g
+         WHERE g.product_id = ?1 AND g.user_id = p.user_id AND g.name = ?4
+           AND g.occurred_at > p.at AND g.occurred_at <= p.at + ?5
+           AND (?6 IS NULL OR ?6 || '=' || ${keyValueSql('g.properties', '?6')} = p.of)
+       )), 0) AS did
+       FROM (
+         SELECT r.user_id, CASE WHEN ?6 IS NULL THEN '' ELSE r.run_key END AS of, min(t.occurred_at) AS at
+         FROM (${rows}) r
+         JOIN events t ON t.product_id = ?1 AND t.event_id = r.event_id
+         WHERE ?6 IS NULL OR substr(r.run_key, 1, length(?6) + 1) = ?6 || '='
+         GROUP BY 1, 2
+       ) p`,
+    ).bind(productId, flowId, since, event, days * dayMs, key)
+  // As in `flowPeople`: two parts, each with an index of its own.
+  const [entered, heldOut] = await env.DB.batch<{
+    people: number
+    did: number
+  }>([
+    side(
+      `SELECT user_id, event_id, run_key FROM flow_runs
+         WHERE flow_id = ?2 AND (status = 'active' OR (status IN ('finished', 'ended') AND updated_at >= ?3))
+           AND created_at >= ?3`,
+    ),
+    side(
+      `SELECT user_id, event_id, run_key FROM flow_holdouts
+         WHERE flow_id = ?2 AND created_at >= ?3`,
+    ),
+  ])
+  const counts = (result: typeof entered) =>
+    result?.results[0] ?? { people: 0, did: 0 }
+  return {
+    goal: {
+      event,
+      days,
+      /** People who came in, or would have, from here on. */
+      since: isoTime(since ?? now),
+      entered: counts(entered),
+      held_out: counts(heldOut),
+    },
   }
 }
 

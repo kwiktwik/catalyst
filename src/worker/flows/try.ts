@@ -7,6 +7,7 @@ import {
   eventConditionSentence,
   exitEventSentence,
   type Fix,
+  heldOutSentence,
   keyMissingSentence,
   messageFoundSentence,
   reachFoundSentence,
@@ -14,6 +15,7 @@ import {
 } from '../explain'
 import { isoTime } from '../http'
 import { type CapStanding, readCap } from '../message-cap'
+import { hoursFor } from '../person-hours'
 import { eventsSince } from '../pipeline/flow-runs'
 import { type Condition, type MatchInput, tooOld } from '../pipeline/match'
 import type { PreviewField } from '../pipeline/message'
@@ -30,6 +32,7 @@ import {
 import { opensAt, type SendHours } from '../send-hours'
 import type { ChannelRow } from '../services/channels'
 import type { DraftStep, Flow, FlowStep, StepCondition } from './definition'
+import { isHeldOut } from './holdout'
 import { keyValueSql, startValueSql } from './key'
 import { type MessageState, messageHolds } from './walk'
 import { messageName } from './words'
@@ -40,7 +43,7 @@ import { messageName } from './words'
  */
 
 export type FlowStop = {
-  code: Stop['code'] | 'entered_recently' | 'exit_event_happened'
+  code: Stop['code'] | 'entered_recently' | 'held_out' | 'exit_event_happened'
   sentence: string
   fix: Fix | null
 }
@@ -57,7 +60,7 @@ export type PathStep =
       fields: PreviewField[]
       /** What would skip this message. The person goes on to the next step all the same. */
       stops: FlowStop[]
-      /** `null`: it may go out at any hour. */
+      /** In the time zone of this person. `null`: it may go out at any hour. */
       send_hours: SendHours | null
       /** When its hours open, for a message that would wait for them now. */
       held_until: string | null
@@ -202,6 +205,16 @@ export async function tryFlow(
       })
     }
   }
+  if (await isHeldOut(flowId, event.userId, flow.holdout_percent)) {
+    stops.push({
+      code: 'held_out',
+      sentence: heldOutSentence,
+      fix: {
+        text: 'The flow asks for this. Test with an event of another person, or take the holdout out of the flow.',
+        link: null,
+      },
+    })
+  }
   for (const name of flow.exit_events) {
     if (!(await happened(name))) continue
     stops.push({
@@ -267,7 +280,10 @@ export async function tryFlow(
             { userId: event.userId, to: sendsTo(adapter, filled.traits) },
             now,
           )
-    const opens = step.send_hours ? opensAt(step.send_hours, now) : now
+    const hours = step.send_hours
+      ? hoursFor(step.send_hours, input.traits)
+      : null
+    const opens = hours ? opensAt(hours, now) : now
     const { stops, note } = await messageStops(
       env,
       productId,
@@ -283,7 +299,7 @@ export async function tryFlow(
       channel: { id, name, kind },
       fields: filled.fields,
       stops: stops.map(forFlow),
-      send_hours: step.send_hours ?? null,
+      send_hours: hours,
       held_until: opens > now ? isoTime(opens) : null,
       cap,
       transactional,

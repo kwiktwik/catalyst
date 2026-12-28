@@ -34,6 +34,10 @@ function fixOf({ step_id, field }: FlowProblem): string {
       return `Set no_reentry_seconds to a whole number from ${limits.noReentrySeconds.min} to ${limits.noReentrySeconds.max}, or leave it out to let people in again at once.`
     case 'not_counted':
       return 'Set not_counted to true or false, or leave it out.'
+    case 'holdout_percent':
+      return `Set holdout_percent to a whole number from ${limits.holdoutPercent.min} to ${limits.holdoutPercent.max}, or leave it out to hold out nobody. It has to be left out when a message of the flow is transactional.`
+    case 'goal':
+      return `Set goal to { "event": "<name>", "days": ${limits.goalDays.min} to ${limits.goalDays.max} } with a name from list_event_names, or leave it out.`
     case 'steps':
     case 'yes':
     case 'no':
@@ -49,7 +53,7 @@ function fixOf({ step_id, field }: FlowProblem): string {
     case 'message':
       return `Correct ${part ? known : 'message'}. list_channel_kinds has the messageFields of the channel’s kind, and list_templates what a channel with templates may send.`
     case 'send_hours':
-      return `Set send_hours to { "from": "09:00", "to": "21:00", "time_zone": "Asia/Kolkata" }: two times of the day at least ${limits.sendHoursMinutes} minutes apart and an IANA time zone. Leave it out to send at any hour.`
+      return `Set send_hours to { "from": "09:00", "to": "21:00", "time_zone": "Asia/Kolkata" }: two times of the day at least ${limits.sendHoursMinutes} minutes apart and an IANA time zone. "time_zone_trait" like "traits.time_zone" is optional. Leave it out to send at any hour.`
     case 'transactional':
       return 'Set transactional to true or false, or leave it out for a marketing message.'
     case 'all':

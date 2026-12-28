@@ -3,6 +3,7 @@ import { sha256Hex } from '../crypto'
 import type { FlowEntry } from '../db/schema'
 import type { Bindings } from '../env'
 import type { Flow } from '../flows/definition'
+import { isHeldOut } from '../flows/holdout'
 import { keyValueSql, runKeyOf, startValueSql } from '../flows/key'
 import { limits } from '../limits'
 import { convertedReason, liveVersionOf } from './converted'
@@ -49,6 +50,7 @@ type LiveFlow = {
   trigger: string
   entry: FlowEntry
   no_reentry_seconds: number | null
+  holdout_percent: number | null
   key: string | null
   /** What the event has at the key. */
   key_value: string | null
@@ -56,9 +58,9 @@ type LiveFlow = {
   source_rule_id: string | null
 }
 
-/** `run_` + the first 32 hex of SHA-256(`flow_id:event_id`): one flow and one event make one run. */
-async function runId(flowId: string, eventId: string): Promise<string> {
-  return `run_${(await sha256Hex(`${flowId}:${eventId}`)).slice(0, 32)}`
+/** The first 32 hex of SHA-256(`flow_id:event_id`): one flow and one event make one run, or one holdout. */
+async function entryHash(flowId: string, eventId: string): Promise<string> {
+  return (await sha256Hex(`${flowId}:${eventId}`)).slice(0, 32)
 }
 
 /**
@@ -94,6 +96,38 @@ const sameValue = `EXISTS (
       q.value->>'key' IS NULL OR ${startValueSql('r', "q.value->>'key'")} = q.value->>'key_value')
   )`
 
+/** The same for a holdout `r`, which keeps its value itself. */
+const sameHeldValue = `EXISTS (
+    SELECT 1 FROM json_each(?4) q WHERE q.value->>'flow' = r.flow_id AND (
+      q.value->>'key' IS NULL OR r.run_key = q.value->>'key' || '=' || (q.value->>'key_value'))
+  )`
+
+/**
+ * The flow `f` would take in the person of the event `e` now: they are not
+ * inside, did not come in too short a while ago, and the rule behind the flow
+ * did not use the event. `?8` is the entry, `?11` the rule's message.
+ */
+const mayEnter = `NOT (?8 = 'once_at_a_time' AND EXISTS (
+    SELECT 1 FROM flow_runs r
+    WHERE r.product_id = e.product_id AND r.user_id = e.user_id AND r.flow_id = f.id
+      AND r.status = 'active' AND ${sameValue}
+  )) AND NOT EXISTS (
+    SELECT 1 FROM flow_runs r
+    WHERE r.product_id = e.product_id AND r.user_id = e.user_id AND r.flow_id = f.id
+      AND ${enteredRecently} AND ${sameValue}
+  ) AND NOT EXISTS (SELECT 1 FROM deliveries d WHERE d.id = ?11)`
+
+/**
+ * The outcome `o` of the event `e` is about a flow that held the person out:
+ * for this event, or for an earlier one in the time of its
+ * `no_reentry_seconds`. `?7` are the flows that hold them out now.
+ */
+const heldOutOf = `(o.value->>'flow_id' IN (SELECT value FROM json_each(?7)) AND EXISTS (
+    SELECT 1 FROM flow_holdouts r
+    WHERE r.product_id = ?1 AND r.user_id = e.user_id AND r.flow_id = o.value->>'flow_id'
+      AND (r.event_id = ?2 OR (${enteredRecently} AND ${sameHeldValue}))
+  ))`
+
 /** SQL: the key of the version `v`. */
 const keyOfVersion = `json_extract(v.definition, '$.key')`
 
@@ -119,6 +153,7 @@ export async function decideFlows(
       `SELECT f.id, v.id AS version_id, json_extract(v.definition, '$.trigger') AS trigger,
          json_extract(v.definition, '$.entry') AS entry,
          json_extract(v.definition, '$.no_reentry_seconds') AS no_reentry_seconds, f.source_rule_id,
+         json_extract(v.definition, '$.holdout_percent') AS holdout_percent,
          ${keyOfVersion} AS key, ${keyValueSql('e.properties', keyOfVersion)} AS key_value
        FROM events e
        JOIN flows f ON f.product_id = e.product_id AND f.status = 'on' AND f.deleted_at IS NULL
@@ -162,12 +197,14 @@ export async function decideFlows(
       ? keyMissing(flow.id, flow.key, input)
       : outcome
   })
-  const starting = await Promise.all(
+  const matched = await Promise.all(
     listening
       .filter((_, index) => outcomes[index]?.result === 'matched')
       .map(async (flow) => ({
         ...flow,
-        runId: await runId(flow.id, eventId),
+        heldOut: await isHeldOut(flow.id, event.user_id, flow.holdout_percent),
+        runId: `run_${await entryHash(flow.id, eventId)}`,
+        holdoutId: `hold_${await entryHash(flow.id, eventId)}`,
         // What the rule's own message for this event is called.
         ruleMessageId:
           flow.source_rule_id === null
@@ -175,6 +212,9 @@ export async function decideFlows(
             : await deliveryId(flow.source_rule_id, eventId),
       })),
   )
+
+  const starting = matched.filter((flow) => !flow.heldOut)
+  const holdingOut = matched.filter((flow) => flow.heldOut)
 
   const versionsRead = JSON.stringify(
     listening.map((flow) => ({
@@ -231,15 +271,7 @@ export async function decideFlows(
            due_at, lease_until, status, created_at, updated_at, run_key)
          SELECT ?5, e.product_id, f.id, ?7, e.event_id, e.user_id, ?8, ?9, ?10, 'active', ?9, ?9, ?12
          FROM events e JOIN flows f ON f.id = ?6 AND f.status = 'on' AND f.deleted_at IS NULL
-         WHERE ${undecided} AND NOT (?8 = 'once_at_a_time' AND EXISTS (
-           SELECT 1 FROM flow_runs r
-           WHERE r.product_id = e.product_id AND r.user_id = e.user_id AND r.flow_id = f.id
-             AND r.status = 'active' AND ${sameValue}
-         )) AND NOT EXISTS (
-           SELECT 1 FROM flow_runs r
-           WHERE r.product_id = e.product_id AND r.user_id = e.user_id AND r.flow_id = f.id
-             AND ${enteredRecently} AND ${sameValue}
-         ) AND NOT EXISTS (SELECT 1 FROM deliveries d WHERE d.id = ?11)
+         WHERE ${undecided} AND ${mayEnter}
          ON CONFLICT DO NOTHING`,
         flow.runId,
         flow.id,
@@ -272,6 +304,38 @@ export async function decideFlows(
             ),
           ],
     ),
+    // Who is held out gets a row and an event to post where the others get a
+    // run, and by the same rules: not while they are inside, and with
+    // `no_reentry_seconds` not again before that time is over.
+    ...holdingOut.flatMap((flow) => [
+      write(
+        `INSERT INTO flow_holdouts (id, product_id, flow_id, event_id, user_id, run_key, created_at)
+         SELECT ?5, e.product_id, f.id, e.event_id, e.user_id, ?7, ?9
+         FROM events e JOIN flows f ON f.id = ?6 AND f.status = 'on' AND f.deleted_at IS NULL
+         WHERE ${undecided} AND ${mayEnter} AND NOT EXISTS (
+           SELECT 1 FROM flow_holdouts r
+           WHERE r.product_id = e.product_id AND r.user_id = e.user_id AND r.flow_id = f.id
+             AND ${enteredRecently} AND ${sameHeldValue}
+         )
+         ON CONFLICT DO NOTHING`,
+        flow.holdoutId,
+        flow.id,
+        runKeyOf(flow.key, flow.key_value),
+        flow.entry,
+        now,
+        null,
+        flow.ruleMessageId,
+      ),
+      write(
+        `INSERT INTO message_events (id, product_id, type, at, delivery_id, rule_id, rule_name, event_id, user_id, reason, transactional, due_at)
+         SELECT 'mev_' || lower(hex(randomblob(16))), h.product_id, 'skipped', h.created_at, '', f.id, f.name,
+           h.event_id, h.user_id, 'holdout', 0, h.created_at
+         FROM flow_holdouts h JOIN flows f ON f.id = h.flow_id
+         WHERE h.id = ?5 AND EXISTS (SELECT 1 FROM events e WHERE ${undecided})
+           AND EXISTS (SELECT 1 FROM message_event_urls u WHERE u.product_id = ?1)`,
+        flow.holdoutId,
+      ),
+    ]),
     // Last: it closes the event. A flow that matched and has no run here found
     // the person inside, or took them in too short a while ago, or was turned
     // off a moment ago, or came after the rule it replaces; then it did nothing.
@@ -285,7 +349,13 @@ export async function decideFlows(
              SELECT 1 FROM flow_runs r
              WHERE r.product_id = ?1 AND r.user_id = e.user_id AND r.flow_id = o.value->>'flow_id'
                AND ${enteredRecently} AND ${sameValue}
-           ) THEN 'entered_recently' ELSE 'already_in_flow' END)
+           ) THEN 'entered_recently' WHEN ${heldOutOf} AND NOT (o.value->>'flow_id' IN (
+             SELECT value FROM json_each(?8)
+           ) AND EXISTS (
+             SELECT 1 FROM flow_runs r
+             WHERE r.product_id = ?1 AND r.user_id = e.user_id AND r.flow_id = o.value->>'flow_id'
+               AND r.status = 'active' AND ${sameValue}
+           )) THEN 'held_out' ELSE 'already_in_flow' END)
            ELSE o.value END))
          FROM json_each(?6) o
          WHERE o.value->>'flow_id' IS NULL OR o.value->>'result' <> 'matched' OR EXISTS (
@@ -295,7 +365,7 @@ export async function decideFlows(
                SELECT 1 FROM flows f JOIN deliveries d ON d.rule_id = f.source_rule_id
                WHERE f.id = r.flow_id AND d.product_id = ?1 AND d.event_id = ?2
              )))
-         )
+         ) OR ${heldOutOf}
        ) END
        WHERE ${undecided}`,
       now,
@@ -304,6 +374,12 @@ export async function decideFlows(
         : JSON.stringify(
             mergeOutcomes(readOutcomes(event.outcomes), [], outcomes),
           ),
+      JSON.stringify(holdingOut.map((flow) => flow.id)),
+      JSON.stringify(
+        holdingOut
+          .filter((flow) => flow.entry === 'once_at_a_time')
+          .map((flow) => flow.id),
+      ),
     ),
   ])
   if (results.at(-1)?.meta.changes === 0) {

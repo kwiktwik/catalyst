@@ -25,6 +25,7 @@ import {
   type ReachCondition,
   type StepCondition,
 } from './definition'
+import type { Goal } from './holdout'
 import { keyProblem } from './key'
 import { messagesBefore } from './walk'
 import { messageName, stepsInOrder } from './words'
@@ -407,6 +408,7 @@ export function checkFlow(
 
   const { trigger, entry, exit_events, key, no_reentry_seconds, not_counted } =
     draft
+  const { holdout_percent, goal } = draft
   const triggerProblem = eventNameProblem(
     trigger.event,
     'Choose the event that starts the flow.',
@@ -464,6 +466,48 @@ export function checkFlow(
     )
   }
 
+  if (holdout_percent !== undefined) {
+    const { min, max } = limits.holdoutPercent
+    if (
+      !Number.isInteger(holdout_percent) ||
+      holdout_percent < min ||
+      holdout_percent > max
+    ) {
+      add(
+        null,
+        'holdout_percent',
+        `Hold out a whole number from ${min} to ${max} percent. Leave it empty to hold out nobody.`,
+      )
+    }
+    if (inOrder.some((step) => step.type === 'message' && step.transactional)) {
+      add(
+        null,
+        'holdout_percent',
+        'A flow with a transactional message cannot hold people out: they need that message. Take out the holdout, or the mark on the message.',
+      )
+    }
+  }
+  if (goal) {
+    const { min, max } = limits.goalDays
+    const problem = eventNameProblem(
+      goal.event,
+      'Choose the event that is the goal, or take the goal out.',
+    )
+    if (problem) add(null, 'goal.event', problem)
+    if (
+      goal.days === null ||
+      !Number.isInteger(goal.days) ||
+      goal.days < min ||
+      goal.days > max
+    ) {
+      add(
+        null,
+        'goal.days',
+        `Give people a whole number from ${min} to ${max} days to do the goal.`,
+      )
+    }
+  }
+
   return {
     problems,
     warnings: [
@@ -484,6 +528,9 @@ export function checkFlow(
             ...(key === undefined ? {} : { key }),
             ...(no_reentry_seconds === undefined ? {} : { no_reentry_seconds }),
             ...(not_counted ? { not_counted } : {}),
+            ...(holdout_percent === undefined ? {} : { holdout_percent }),
+            // Checked above, so the days are there.
+            ...(goal ? { goal: goal as Goal } : {}),
             steps,
           },
     messages,

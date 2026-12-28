@@ -20,7 +20,7 @@ import {
   Table,
 } from '../ui'
 import { people, useWide } from './model'
-import { stepWords } from './step-words'
+import { goalWords, stepWords } from './step-words'
 import { Card, startPart } from './steps'
 import { allSteps } from './tree'
 import { type Look, LookSwitch, sideBySide, Visual } from './visual'
@@ -214,6 +214,55 @@ function PlainSteps({
   )
 }
 
+/** How many did the goal, of those who entered and of those held out. Read once: it looks at everyone of 30 days. */
+function GoalLines({
+  productId,
+  flowId,
+  version,
+  label,
+}: {
+  productId: string
+  flowId: string
+  /** Another live version may have another goal. */
+  version: number
+  /** The key of the flow, `null` without one. */
+  label: string | null
+}) {
+  const view = useQuery({
+    queryKey: ['flow-goal', productId, flowId, version],
+    queryFn: () =>
+      unwrap(
+        api.products[':id'].flows[':flowId'].goal.$get({
+          param: { id: productId, flowId },
+        }),
+      ),
+  })
+  if (view.isPending) return <SkeletonRows />
+  if (!view.data) {
+    return (
+      <ErrorState message={view.error.message} onRetry={() => view.refetch()} />
+    )
+  }
+  const { goal } = view.data
+  if (!goal) return null
+  const line = ({ people: all, did }: { people: number; did: number }) =>
+    `${count(did)} of ${count(all)}`
+  return (
+    <section aria-label="Goal" className={`${cardLook} space-y-2 p-4`}>
+      <h2 className="text-base font-semibold [overflow-wrap:anywhere]">
+        Goal: {goalWords(goal)}
+      </h2>
+      <p>Entered: {line(goal.entered)} did it</p>
+      <p>Held out: {line(goal.held_out)} did it</p>
+      <p className="text-xs text-muted">
+        {label === null ? 'People' : `Each ${label}`} since{' '}
+        {formatTime(goal.since)}, counted once, from the first time. The latest
+        still have time to do it.
+      </p>
+    </section>
+  )
+}
+
 export function FlowPeople({
   productId,
   flowId,
@@ -247,7 +296,14 @@ export function FlowPeople({
       <ErrorState message={view.error.message} onRetry={() => view.refetch()} />
     )
   }
-  const { version, days, entered, steps: counted, earlier } = view.data
+  const {
+    version,
+    days,
+    entered,
+    held_out,
+    steps: counted,
+    earlier,
+  } = view.data
   if (!version) {
     return (
       <p className="text-muted">
@@ -296,7 +352,12 @@ export function FlowPeople({
           One run per {keyLabel(definition.key)}
         </p>
       ) : null}
-      <p className="mt-1 text-muted">came in {count(entered)}</p>
+      <p className="mt-1 text-muted">
+        came in {count(entered)}
+        {definition.holdout_percent || held_out > 0
+          ? ` · held out ${count(held_out)}`
+          : null}
+      </p>
     </div>
   )
   const drawStep = (one: DraftStep) => (
@@ -327,6 +388,14 @@ export function FlowPeople({
         The steps of version {version.number}, which new people get. "Passed"
         counts the last {days} days. Choose a step to see who is there.
       </p>
+      {definition.goal ? (
+        <GoalLines
+          productId={productId}
+          flowId={flowId}
+          version={version.number}
+          label={definition.key ? keyLabel(definition.key) : null}
+        />
+      ) : null}
       <div className={sideBySide[look]}>
         <div className="min-w-0 space-y-2">
           <LookSwitch look={look} onChoose={onLook} />

@@ -621,6 +621,10 @@ export function exitEventSentence(eventName: string): string {
   return `The person did ${eventName} after this event, and that ends the flow.`
 }
 
+/** The flow keeps some people out to compare them with the others (`holdout_percent`). */
+export const heldOutSentence =
+  'Held out: the flow keeps this person out, to compare them with the people who enter.'
+
 /** The flow has a time in which nobody enters twice (`no_reentry_seconds`). */
 export const enteredRecentlySentence =
   'The person entered this flow a short while ago, and it does not take them in again that soon.'
@@ -686,6 +690,8 @@ export function outcomeSentence(outcome: Outcome, rule: string): string {
       return `${rule}: not started. The person was already in this flow.`
     case 'entered_recently':
       return `${rule}: not started. ${enteredRecentlySentence}`
+    case 'held_out':
+      return `${rule}: not started. ${heldOutSentence}`
     case 'too_old':
       return `Nothing was sent. ${tooOldSentence}`
     case 'more':
@@ -700,6 +706,7 @@ export function noListenerSentence(eventName: string): string {
 /** One thing that happened to a person in a flow, its messages left out: they say it themselves. */
 export type FlowMoment =
   | { what: 'entered' }
+  | { what: 'held_out' }
   | { what: 'waited'; seconds: number }
   | {
       what: 'checked'
@@ -727,6 +734,8 @@ export function flowMomentSentence(moment: FlowMoment): string {
   switch (moment.what) {
     case 'entered':
       return 'Entered the flow.'
+    case 'held_out':
+      return heldOutSentence
     case 'waited':
       return `Waited ${durationLabel(moment.seconds)}.`
     case 'checked':

@@ -3,6 +3,7 @@ import { bodyLimit } from 'hono/body-limit'
 import { createMiddleware } from 'hono/factory'
 import { z } from 'zod'
 import { addressKind, addressSpelling } from '../addresses'
+import { filters } from '../api/query'
 import { requireFullKey, requireWriteKey } from '../auth/write-keys'
 import { listMediums } from '../channels'
 import { getDb } from '../db/client'
@@ -11,6 +12,10 @@ import { type AppEnv, apiError } from '../http'
 import { limits } from '../limits'
 import { type EventMessage, eventTimes } from '../pipeline/event-message'
 import { upsertProfile } from '../pipeline/profiles'
+import {
+  listMessageEvents,
+  messageEventListQuery,
+} from '../services/message-event-list'
 import {
   suppress,
   suppressAddresses,
@@ -379,6 +384,21 @@ export const ingestRoutes = new Hono<AppEnv>()
     ).run()
     return c.json({ ok: true as const, user_id: input.user_id })
   })
+  /** The message events of the last days again, posted or not, oldest first. */
+  .get(
+    '/message-events',
+    requireFullKey,
+    filters(messageEventListQuery),
+    async (c) =>
+      c.json(
+        await listMessageEvents(
+          c.env,
+          c.var.productId,
+          c.req.valid('query'),
+          Date.now(),
+        ),
+      ),
+  )
   /** Removes the user's profile, events and deliveries. Unsubscribes are kept. Safe to repeat. */
   .delete('/users/:user_id', requireFullKey, async (c) => {
     const userId = c.req.param('user_id')

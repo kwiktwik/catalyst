@@ -11,6 +11,8 @@ import { type Difference, kindWords, labelOf, valueText } from '../differences'
 import {
   capWords,
   entryLabels,
+  goalWords,
+  holdoutWords,
   keyWords,
   reentryWords,
   type StepChannel,
@@ -96,6 +98,8 @@ export function flowDifferences(
     reentryWords,
   )
   compare('Message cap', live.not_counted, next.not_counted, capWords)
+  compare('Hold out', live.holdout_percent, next.holdout_percent, holdoutWords)
+  compare('Goal', live.goal, next.goal, goalWords)
 
   const before = allSteps(live.steps)
   const after = allSteps(next.steps)

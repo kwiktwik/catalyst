@@ -203,7 +203,7 @@ function MessageEventsForm({
               onClick={async () => {
                 const yes = await confirm({
                   title: 'Stop message events?',
-                  body: 'Nothing more is posted to this URL, and what still waits is dropped.',
+                  body: 'Nothing more is posted to this URL. What still waits is dropped, and your server can no longer list the last 7 days.',
                   confirm: 'Stop',
                 })
                 if (yes) remove.mutate()
@@ -237,7 +237,9 @@ function MessageEvents({ id }: { id: string }) {
           failed or skipped, when a person unsubscribes or subscribes again, and
           when an address bounces for good or marks a message as spam, signed
           with your secret. Without a URL nothing is posted. Saving sends a
-          signed ping that must be answered with a 2xx.
+          signed ping that must be answered with a 2xx. If your server missed
+          some, it can list those of the last 7 days again with{' '}
+          <code className="font-mono">GET /v1/message-events</code>.
         </p>
       </div>
       {stored.isError ? (
