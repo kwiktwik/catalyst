@@ -49,7 +49,7 @@ This part is switched on by `transactional` in `PREVIEW_FEATURES` (docs/DEPLOY.m
 | Marking a message as spam (`complaint`)            | `everything`                                           |
 
 - **The wider one counts.** With a row for the user and one for the address, the one that stops more decides. A narrower unsubscribe never takes back a wider one: a click on the link after a `STOP` changes nothing.
-- **A person's page sets exactly what is chosen**, also from nothing back to no marketing, and for that person only. The row of their address stays as it is, because others may have the same address: it goes on stopping everything for them. `suppressions.chosen_at` keeps when "no marketing" was chosen, and an `everything` of the address from before that no longer counts for this person. One made after it does, also when the address had one already.
+- **A person's page sets exactly what is chosen**, also from nothing back to no marketing, and for that person only. The row of their address stays as it is, because others may have the same address: it goes on stopping everything for them. `suppressions.chosen_at` keeps when "no marketing" was chosen, and an `everything` of the address from before that no longer counts for this person. One made after it does, also when the address had one already. A complaint always counts, whenever it was made (below, "Complaints").
 - **Subscribing again takes back everything**, whatever the reach was.
 - **A transactional email** has no `List-Unsubscribe` header and no footer. A transactional message that uses `{{ unsubscribe_url }}` is refused, because the link would not stop it: `400` on a rule, a problem on a flow, which cannot be published with it.
 - **A template the provider lists as marketing** cannot be a transactional message (docs/CHANNELS.md, "Templates"). A rule that is on is refused, and a flow with it has a problem and is not published.
@@ -78,7 +78,7 @@ When a message bounces for good, the address cannot be delivered to, and sending
 
 A person who marks a message as spam gets nothing more on that medium, transactional messages included. It is a row in `address_suppressions` with reach `everything` and source `complaint`, so it holds for everybody with the address, and later messages are `skipped: unsubscribed`. It replaces a narrower unsubscribe of the address.
 
-Every way a person has back removes it. `/v1/resubscribe` with `addresses` does not: the person did this themselves.
+"No marketing" on a person's page does not narrow it: the choice is refused with `409 complained`, for everybody with the address. Every way a person has back removes it, "Gets everything" on the page too. `/v1/resubscribe` with `addresses` does not: the person did this themselves.
 
 ## The link
 

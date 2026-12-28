@@ -26,6 +26,7 @@ import { isoTime } from '../http'
 import { limits } from '../limits'
 import { isMessage } from '../pipeline/converted'
 import {
+  hasComplaint,
   hasUnsubscribed,
   listSuppressions,
   setReach,
@@ -43,7 +44,7 @@ import {
   receivedAtOfUser,
 } from './events'
 import { type DeliveryJson, deliveryJson, joinedSelect } from './messages'
-import { invalid, invalidBefore, timeCursor } from './refusal'
+import { invalid, invalidBefore, Refusal, timeCursor } from './refusal'
 
 /** People and what happened to them, for `/api` and `/mcp`. */
 
@@ -500,6 +501,8 @@ export const reachQuery = z.object({
  * marketing (`unsubscribed`, with its reach), or everything again. A person at
  * the screen sets exactly that, and without a reach stops everything. An agent
  * stops marketing unless it says more, and never takes back what was stopped.
+ * After a complaint nothing goes out until they get everything again, so "no
+ * marketing" is refused: it would change nothing.
  */
 export async function setSubscription(
   env: Bindings,
@@ -536,6 +539,13 @@ export async function setSubscription(
         recordChange(env, unsubscribed),
       ])
       return
+    }
+    if (wanted === 'marketing' && (await hasComplaint(env, recipient))) {
+      throw new Refusal(
+        409,
+        'complained',
+        'Somebody at this address marked a message as spam, so nothing goes to it. Only "Gets everything" takes that back.',
+      )
     }
     const { changed, statements } = await setReach(env, recipient, wanted, now)
     await db.batch([recordChange(env, unsubscribed, changed), ...statements])

@@ -152,6 +152,7 @@ const person = async (world: World, userId = 'u1') =>
   (await (
     await call('GET', `/api/products/${world.productId}/users/${userId}`, {
       session: world.session,
+      env: world.env,
     })
   ).json()) as {
     unsubscribed: { source: string; reach: string; by_address: boolean }[]
@@ -398,6 +399,50 @@ describe('a complaint', () => {
     await deliver(world, complaint)
     await send(world, 'm3')
     expect(emailsSent(world.provider)).toHaveLength(2)
+  })
+
+  it('goes on stopping everything when somebody chooses "No marketing" on the page', async () => {
+    const world = await newWorld({ transactional: true })
+    const page = (method: string, userId: string, query = '') =>
+      call(
+        method,
+        `/api/products/${world.productId}/users/${userId}/suppressions/email${query}`,
+        { session: world.session, env: world.env },
+      )
+    await identifyOk(world, 'u2', { email: ada })
+    await send(world, 'm1')
+    // Chosen before the complaint, by somebody else with the address.
+    expect((await page('POST', 'u2', '?reach=marketing')).status).toBe(200)
+    await deliver(world, report('email.complained', 'm1'))
+    const calls = world.provider.requests.length
+    for (const userId of ['u1', 'u2']) {
+      const before = await rowsOf(world, 'changes')
+      const refused = await page('POST', userId, '?reach=marketing')
+      expect(refused.status).toBe(409)
+      expect(await refused.text()).toContain('marked a message as spam')
+      expect(await rowsOf(world, 'changes')).toEqual(before)
+      await send(world, 'm2', userId)
+      expect((await person(world, userId)).unsubscribed).toMatchObject([
+        { source: 'complaint', reach: 'everything' },
+      ])
+    }
+    // A choice stored in the same moment as the complaint does not win either.
+    await env.DB.prepare(
+      'UPDATE suppressions SET chosen_at = ? WHERE product_id = ?',
+    )
+      .bind(now + 60_000, world.productId)
+      .run()
+    await send(world, 'm3', 'u2')
+    expect((await person(world, 'u2')).unsubscribed).toMatchObject([
+      { source: 'complaint', reach: 'everything' },
+    ])
+    expect(world.provider.requests).toHaveLength(calls)
+
+    // The page's own way back, and then the narrower choice.
+    expect((await page('DELETE', 'u1')).status).toBe(200)
+    expect((await page('POST', 'u1', '?reach=marketing')).status).toBe(200)
+    await send(world, 'm4')
+    expect(world.provider.requests).toHaveLength(calls + 1)
   })
 
   it('widens an unsubscribe from marketing', async () => {

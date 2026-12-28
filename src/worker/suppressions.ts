@@ -66,11 +66,12 @@ const everythingIn = (table: 'suppressions' | 's' | 'excluded') =>
  * Whether a row of `address_suppressions` stops everything for the user `?3`,
  * in a query with the product in `?1` and the medium in `?2`. Not when they
  * chose less on their page after it: the row is for everybody at the address,
- * so it stays as it is, and their own choice decides for them alone.
+ * so it stays as it is, and their own choice decides for them alone. A
+ * complaint always does: only subscribing again takes it back.
  */
-const addressStopsAll = `(reach IS 'everything' AND created_at >= coalesce((
+const addressStopsAll = `(reach IS 'everything' AND (source IS 'complaint' OR created_at >= coalesce((
   SELECT s.chosen_at FROM suppressions s
-  WHERE s.product_id = ?1 AND s.medium = ?2 AND s.user_id = ?3), 0))`
+  WHERE s.product_id = ?1 AND s.medium = ?2 AND s.user_id = ?3), 0)))`
 
 const reachOf = (everything: number): Reach =>
   everything === 1 ? 'everything' : 'marketing'
@@ -325,6 +326,7 @@ export async function suppress(
  * states on their page: also from everything back to marketing. An unsubscribe
  * of their address stays as it is, because others may have that address too:
  * `chosenAt` says that this person's own row decides over it (`addressStopsAll`).
+ * Not over a complaint, so ask `hasComplaint` before `marketing`.
  */
 export async function setReach(
   env: Bindings,
@@ -382,6 +384,25 @@ export async function setReach(
       }),
   )
   return { statements, changed: asked(news) }
+}
+
+/** Whether somebody at the address the person has now marked a message as spam. */
+export async function hasComplaint(
+  env: Bindings,
+  { productId, medium, userId }: Recipient,
+): Promise<boolean> {
+  const addresses = await addressesOf(env, productId, medium, [userId])
+  const [row] = await getDb(env)
+    .select({ address: addressSuppressions.address })
+    .from(addressSuppressions)
+    .where(
+      and(
+        addressRows(productId, medium, addresses),
+        eq(addressSuppressions.source, 'complaint'),
+      ),
+    )
+    .limit(1)
+  return row !== undefined
 }
 
 /** Whether `unsuppress` has a row to remove, for the log: asked before it runs. */
@@ -480,8 +501,8 @@ export async function complain(
   const db = getDb(env)
   const { medium } = adapter
   const userIds = await usersWithAddress(env, productId, adapter, address)
-  const known = (more: SQL) => sql`EXISTS (SELECT 1 FROM address_suppressions
-    WHERE ${addressRows(productId, medium, [address])} AND source = 'complaint' ${more})`
+  const isNew = sql`NOT EXISTS (SELECT 1 FROM address_suppressions
+    WHERE ${addressRows(productId, medium, [address])} AND source = 'complaint')`
   const event = await subscriptionEvent(
     env,
     { productId, medium },
@@ -490,10 +511,8 @@ export async function complain(
     { userIds, address },
     'everything',
     now,
-    // As `addressStopsAll`: who chose less on their page since is stopped again.
-    sql`NOT ${known(sql`AND created_at >= coalesce((SELECT s.chosen_at FROM suppressions s
-      WHERE s.product_id = ${productId} AND s.medium = ${medium} AND s.user_id = u.value), 0)`)}`,
-    userIds.length === 0 ? sql`NOT ${known(sql``)}` : undefined,
+    isNew,
+    userIds.length === 0 ? isNew : undefined,
   )
   await db.batch(
     batchOf(
@@ -651,7 +670,8 @@ export type Unsubscribed = {
 /**
  * What stops a user on the mediums of the registered kinds, one a medium: the
  * one that stops more, and their own before that of their address. As before a
- * send, their address does not stop more than they chose on their page since.
+ * send, their address does not stop more than they chose on their page since,
+ * unless somebody there complained.
  */
 export async function listSuppressions(
   env: Bindings,
@@ -696,7 +716,9 @@ export async function listSuppressions(
         .from(addressSuppressions)
         .where(addressRows(productId, medium, addresses))
       const wide = found.find(
-        (one) => one.reach === 'everything' && one.createdAt >= chosenAt,
+        (one) =>
+          one.reach === 'everything' &&
+          (one.source === 'complaint' || one.createdAt >= chosenAt),
       )
       const row = wide ?? found[0]
       if (!row) return []
