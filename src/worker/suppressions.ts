@@ -53,6 +53,16 @@ function addressRows(productId: string, medium: string, addresses: string[]) {
 const everythingIn = (table: 'suppressions' | 's' | 'excluded') =>
   `(${table}.source = 'reply' OR coalesce(${table}.reach = 'everything', ${table}.source = 'dashboard'))`
 
+/**
+ * Whether a row of `address_suppressions` stops everything for the user `?3`,
+ * in a query with the product in `?1` and the medium in `?2`. Not when they
+ * chose less on their page after it: the row is for everybody at the address,
+ * so it stays as it is, and their own choice decides for them alone.
+ */
+const addressStopsAll = `(reach IS 'everything' AND created_at >= coalesce((
+  SELECT s.chosen_at FROM suppressions s
+  WHERE s.product_id = ?1 AND s.medium = ?2 AND s.user_id = ?3), 0))`
+
 const reachOf = (everything: number): Reach =>
   everything === 1 ? 'everything' : 'marketing'
 
@@ -70,7 +80,11 @@ export function stopsMessage(
   return !transactional || toldReach(env, reach) === 'everything'
 }
 
-/** The wider reach of what the user, and the address a message would go to, unsubscribed from. `null`: neither did. */
+/**
+ * The wider reach of what the user, and the address a message would go to,
+ * unsubscribed from, unless the user chose less on their page since. `null`:
+ * neither did.
+ */
 export async function unsubscribedReach(
   env: Bindings,
   { productId, medium, userId }: Recipient,
@@ -81,7 +95,7 @@ export async function unsubscribedReach(
     `SELECT ${everythingIn('suppressions')} AS everything FROM suppressions
        WHERE product_id = ?1 AND medium = ?2 AND user_id = ?3
      UNION ALL
-     SELECT reach IS 'everything' FROM address_suppressions
+     SELECT ${addressStopsAll} FROM address_suppressions
        WHERE product_id = ?1 AND medium = ?2 AND address = ?4
      ORDER BY everything DESC LIMIT 1`,
   )
@@ -284,8 +298,9 @@ export async function suppress(
 
 /**
  * The statements that set a person to exactly this reach, as one of the three
- * states on their page: also from everything back to marketing. The address
- * they have now is narrowed with them, or it would go on stopping everything.
+ * states on their page: also from everything back to marketing. An unsubscribe
+ * of their address stays as it is, because others may have that address too:
+ * `chosenAt` says that this person's own row decides over it (`addressStopsAll`).
  */
 export async function setReach(
   env: Bindings,
@@ -307,12 +322,14 @@ export async function setReach(
   }
   const { productId, medium, userId } = recipient
   const addresses = await addressesOf(env, productId, medium, [userId])
-  const wide = and(
-    addressRows(productId, medium, addresses),
-    eq(addressSuppressions.reach, 'everything'),
-  )
-  const news = sql`(NOT ${ownRow(recipient, sql.raw(`AND NOT ${everythingIn('s')}`))}
-    OR EXISTS (SELECT 1 FROM address_suppressions WHERE ${wide}))`
+  // They have no row that says marketing, or their address stops more than it says.
+  const news = sql`NOT ${ownRow(
+    recipient,
+    sql`AND NOT ${sql.raw(everythingIn('s'))} AND NOT EXISTS (
+      SELECT 1 FROM address_suppressions
+      WHERE ${addressRows(productId, medium, addresses)} AND reach = 'everything'
+        AND created_at >= coalesce(s.chosen_at, 0))`,
+  )}`
   const event = await subscriptionEvent(
     env,
     recipient,
@@ -323,19 +340,22 @@ export async function setReach(
     now,
     news,
   )
-  const values = { source: 'dashboard', createdAt: now, reach } as const
-  const db = getDb(env)
+  const values = {
+    source: 'dashboard',
+    createdAt: now,
+    reach,
+    chosenAt: now,
+  } as const
   const statements = batchOf(
     ...event,
-    db
+    getDb(env)
       .insert(suppressions)
       .values({ ...recipient, ...values })
       .onConflictDoUpdate({
         target: rowKey,
         set: values,
-        setWhere: sql.raw(everythingIn('suppressions')),
+        setWhere: asked(news),
       }),
-    db.update(addressSuppressions).set({ reach }).where(wide),
   )
   return { statements, changed: asked(news) }
 }
@@ -375,7 +395,11 @@ export async function unsuppress(
   )
 }
 
-/** Stops these addresses, in their one spelling. Repeating it keeps the first time, unless it stops more. */
+/**
+ * Stops these addresses, in their one spelling. Repeating it keeps the first
+ * time, except for `everything`: that one also stops a person who chose less
+ * on their page since (`addressStopsAll`), so it needs the new time.
+ */
 export async function suppressAddresses(
   env: Bindings,
   productId: string,
@@ -388,7 +412,7 @@ export async function suppressAddresses(
     `INSERT INTO address_suppressions (product_id, medium, address, created_at, reach)
      SELECT ?1, ?2, value, ?4, ?5 FROM json_each(?3) WHERE true
      ON CONFLICT DO UPDATE SET reach = excluded.reach, created_at = excluded.created_at
-       WHERE excluded.reach = 'everything' AND reach IS NOT 'everything'`,
+       WHERE excluded.reach = 'everything'`,
   )
     .bind(productId, medium, JSON.stringify(addresses), now, reach)
     .run()
@@ -454,7 +478,7 @@ export async function applyReply(
         db
           .insert(suppressions)
           .select(
-            sql`SELECT ${productId}, ${medium}, u.value, ${source}, ${at}, ${reach} FROM ${users} u WHERE ${stops}`,
+            sql`SELECT ${productId}, ${medium}, u.value, ${source}, ${at}, ${reach}, NULL FROM ${users} u WHERE ${stops}`,
           )
           .onConflictDoUpdate({
             target: rowKey,
@@ -525,7 +549,11 @@ export type Unsubscribed = {
   byAddress: boolean
 }
 
-/** What stops a user on the mediums of the registered kinds, one a medium: the one that stops more, and their own before that of their address. */
+/**
+ * What stops a user on the mediums of the registered kinds, one a medium: the
+ * one that stops more, and their own before that of their address. As before a
+ * send, their address does not stop more than they chose on their page since.
+ */
 export async function listSuppressions(
   env: Bindings,
   productId: string,
@@ -537,6 +565,7 @@ export async function listSuppressions(
       source: suppressions.source,
       createdAt: suppressions.createdAt,
       everything: sql<number>`${sql.raw(everythingIn('suppressions'))}`,
+      chosenAt: suppressions.chosenAt,
     })
     .from(suppressions)
     .where(
@@ -548,7 +577,7 @@ export async function listSuppressions(
     )
     .orderBy(asc(suppressions.medium))
   const own = rows.map(
-    ({ everything, ...row }): Unsubscribed => ({
+    ({ everything, chosenAt: _, ...row }): Unsubscribed => ({
       ...row,
       reach: toldReach(env, reachOf(everything)),
       byAddress: false,
@@ -558,22 +587,26 @@ export async function listSuppressions(
     (medium) =>
       !own.some((row) => row.medium === medium && row.reach === 'everything'),
   )
-  const found = await Promise.all(
+  const stopped = await Promise.all(
     others.map(async (medium): Promise<Unsubscribed[]> => {
       const addresses = await addressesOf(env, productId, medium, [userId])
       if (addresses.length === 0) return []
-      const rows = await getDb(env)
+      const chosenAt = rows.find((one) => one.medium === medium)?.chosenAt ?? 0
+      const found = await getDb(env)
         .select()
         .from(addressSuppressions)
         .where(addressRows(productId, medium, addresses))
-      const row = rows.find((one) => one.reach === 'everything') ?? rows[0]
+      const wide = found.find(
+        (one) => one.reach === 'everything' && one.createdAt >= chosenAt,
+      )
+      const row = wide ?? found[0]
       if (!row) return []
-      const reach = toldReach(env, row.reach ?? 'marketing')
+      const reach = toldReach(env, wide ? 'everything' : 'marketing')
       const { createdAt } = row
       return [{ medium, source: 'api', createdAt, reach, byAddress: true }]
     }),
   )
-  const byAddress = found
+  const byAddress = stopped
     .flat()
     .filter(
       (row) =>
@@ -597,7 +630,7 @@ export async function lastUnsubscribed(
        SELECT created_at AS at, ${everythingIn('suppressions')} AS everything FROM suppressions
          WHERE product_id = ?1 AND medium = ?2 AND user_id = ?3
        UNION ALL
-       SELECT created_at, reach IS 'everything' FROM address_suppressions
+       SELECT created_at, ${addressStopsAll} FROM address_suppressions
          WHERE product_id = ?1 AND medium = ?2 AND address IN (SELECT value FROM json_each(?4)))`,
   )
     .bind(productId, medium, userId, JSON.stringify(addresses))

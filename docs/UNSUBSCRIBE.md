@@ -9,6 +9,7 @@ A person who gets a message can stop them, and Catalyst then sends that person n
 | Table `suppressions`                                              | `src/worker/db/schema.ts`, `migrations/0007_suppressions.sql`       |
 | Table `address_suppressions`                                      | the same, `migrations/0020_address_suppressions.sql`                |
 | `reach` in both, and `transactional` on a message                 | the same, `migrations/0028_transactional.sql`                       |
+| `chosen_at`, a reach chosen on a person's page                    | the same, `migrations/0029_chosen_reach.sql`                        |
 | Read, add and remove a suppression                                | `src/worker/suppressions.ts`                                        |
 | The token and the link                                            | `src/worker/unsubscribe/token.ts`, `signUnsubscribe` in `crypto.ts` |
 | The public pages `/u/:token`                                      | `src/worker/unsubscribe/routes.ts`, `page.ts`                       |
@@ -19,9 +20,9 @@ A person who gets a message can stop them, and Catalyst then sends that person n
 
 ## The table
 
-`suppressions` has one row per `(product_id, medium, user_id)`, with `created_at` and `source`: `link` (the page or the mail app's button), `api` (`/v1/unsubscribe`), `dashboard` (a person's page), `reply` (a `STOP`) or `provider` (in the settings of the messaging app). Unsubscribing again keeps the first row, except that a newer `STOP` or stop at the provider updates it, and that one from everything replaces one from marketing. Subscribing again deletes it.
+`suppressions` has one row per `(product_id, medium, user_id)`, with `created_at` and `source`: `link` (the page or the mail app's button), `api` (`/v1/unsubscribe`), `dashboard` (a person's page), `reply` (a `STOP`) or `provider` (in the settings of the messaging app). Unsubscribing again keeps the first row and its time, except that a newer `STOP` or stop at the provider updates it, and that one from everything replaces one from marketing. Subscribing again deletes it.
 
-`address_suppressions` has one row per `(product_id, medium, address)`, for an unsubscribe of an address and not of a user (below, "Unsubscribe addresses"). The address is kept in the one spelling of the medium's kind (`normaliseAddress`, docs/CHANNELS.md), so `+91 98765 43210` and `919876543210` are one row. Kinds that share a medium must spell an address the same way.
+`address_suppressions` has one row per `(product_id, medium, address)`, for an unsubscribe of an address and not of a user (below, "Unsubscribe addresses"). The address is kept in the one spelling of the medium's kind (`normaliseAddress`, docs/CHANNELS.md), so `+91 98765 43210` and `919876543210` are one row. Kinds that share a medium must spell an address the same way. Unsubscribing it again keeps the first time with `marketing`, and takes the new one with `everything`.
 
 `reach` in both tables is `marketing` or `everything`. A row from before there was one has `null`: it counts as `everything` when it came from a reply or was set on a person's page, and as `marketing` otherwise (`everythingIn` in `suppressions.ts`).
 
@@ -44,7 +45,8 @@ This part is switched on by `transactional` in `PREVIEW_FEATURES` (docs/DEPLOY.m
 | `/v1/unsubscribe`, by user or by address; an agent | what the call says in `reach`, `marketing` when absent |
 | A person's page                                    | the state chosen there                                 |
 
-- **The wider one counts.** With a row for the user and one for the address, the one that stops more decides. A narrower unsubscribe never takes back a wider one: a click on the link after a `STOP` changes nothing. Only a person's page sets exactly what is chosen, also from nothing back to no marketing, and then narrows the row of the address they have now.
+- **The wider one counts.** With a row for the user and one for the address, the one that stops more decides. A narrower unsubscribe never takes back a wider one: a click on the link after a `STOP` changes nothing.
+- **A person's page sets exactly what is chosen**, also from nothing back to no marketing, and for that person only. The row of their address stays as it is, because others may have the same address: it goes on stopping everything for them. `suppressions.chosen_at` keeps when "no marketing" was chosen, and an `everything` of the address from before that no longer counts for this person. One made after it does, also when the address had one already.
 - **Subscribing again takes back everything**, whatever the reach was.
 - **A transactional email** has no `List-Unsubscribe` header and no footer. A transactional message that uses `{{ unsubscribe_url }}` is refused, because the link would not stop it: `400` on a rule, a problem on a flow, which cannot be published with it.
 - **A template the provider lists as marketing** cannot be a transactional message (docs/CHANNELS.md, "Templates"). A rule that is on is refused, and a flow with it has a problem and is not published.

@@ -586,6 +586,121 @@ it('the page of a person sets exactly one of three states', async () => {
   expect(await set(null)).toEqual([[], ['marketing', 'transactional']])
 })
 
+it('the page of one person changes nothing for another at the same address', async () => {
+  const setup = await emailWorld()
+  await insertRow('message_event_urls', {
+    product_id: setup.productId,
+    url: 'https://app.example.com/events',
+    secret: 'sealed',
+    created_at: 1,
+    updated_at: 1,
+  })
+  await identifyOk(setup, 'u_2', { email: 'Asha@example.com' })
+  const stopAddress = () =>
+    v1(setup, 'unsubscribe', {
+      medium: 'email',
+      ...whom.address,
+      reach: 'everything',
+    })
+  const linkOf = async (userId: string) => {
+    const url = await unsubscribeUrlFor(setup.env, {
+      productId: setup.productId,
+      medium: 'email',
+      userId,
+    })
+    return new URL(String(url)).pathname
+  }
+  const title = async (userId: string) => {
+    const response = await call('GET', await linkOf(userId), { env: setup.env })
+    return /<h1[^>]*>([^<]*)/.exec(await response.text())?.[1]
+  }
+  /** What the page says of the person, what they get, and what their link says. */
+  const state = async (userId: string) => {
+    const response = await call(
+      'GET',
+      `/api/products/${setup.productId}/users/${userId}`,
+      { session: setup.session, env: setup.env },
+    )
+    const { unsubscribed } = (await response.json()) as {
+      unsubscribed: { reach: string; by_address: boolean }[]
+    }
+    return [
+      unsubscribed.map((row) => [row.reach, row.by_address]),
+      await sentTo(setup, userId),
+      /marketing/.test(String(await title(userId))),
+    ]
+  }
+  const nothing = [[['everything', true]], [], false]
+  const noMarketing = [[['marketing', false]], ['transactional'], true]
+  const choose = () =>
+    call(
+      'POST',
+      `/api/products/${setup.productId}/users/u_1/suppressions/email?reach=marketing`,
+      { session: setup.session, env: setup.env },
+    )
+
+  await stopAddress()
+  // A click on a link is no such choice: it leaves the wider one of the address.
+  await postForm(await linkOf('u_1'))
+  expect(await state('u_1')).toEqual(nothing)
+  await env.DB.prepare('DELETE FROM message_events').run()
+
+  expect((await choose()).status).toBe(200)
+  expect(await state('u_1')).toEqual(noMarketing)
+  expect(await state('u_2')).toEqual(nothing)
+  // Chosen again, it is no news.
+  expect((await choose()).status).toBe(200)
+  const { message_events = [], changes = [] } = await productRows(
+    setup.productId,
+  )
+  const told = message_events
+    .filter((row) => row.type === 'unsubscribed')
+    .map((row) => JSON.parse(String(row.body)))
+  expect(told).toMatchObject([{ reach: 'marketing', user_ids: ['u_1'] }])
+  expect(changes.filter((row) => row.action === 'unsubscribed')).toHaveLength(1)
+
+  // Stopped again after the choice, the address decides again.
+  await stopAddress()
+  expect(await state('u_1')).toEqual(nothing)
+  expect(await state('u_2')).toEqual(nothing)
+})
+
+it('a stop inside the app keeps what the person chose on their page', async () => {
+  const setup = withSwitch(await newWhatsApp())
+  await identifyOk(setup, 'u1', { phone: waId })
+  await drainAll(setup)
+  await v1(setup, 'unsubscribe', {
+    medium: 'whatsapp',
+    addresses: [waId],
+    reach: 'everything',
+  })
+  const path = `/api/products/${setup.productId}/users/u1`
+  const options = { session: setup.session, env: setup.env }
+  await call('POST', `${path}/suppressions/whatsapp?reach=marketing`, options)
+  await callback(
+    setup,
+    change(
+      {
+        user_preferences: [
+          {
+            wa_id: waId,
+            category: 'marketing_messages',
+            value: 'stop',
+            timestamp: Math.floor((Date.now() + minute) / 1000),
+          },
+        ],
+      },
+      undefined,
+      'user_preferences',
+    ),
+  )
+  expect(await (await call('GET', path, options)).json()).toMatchObject({
+    unsubscribed: [
+      { source: 'provider', reach: 'marketing', by_address: false },
+    ],
+  })
+})
+
 it('with the switch off nothing becomes transactional, and what is stays so until it is taken back', async () => {
   const setup = await emailWorld()
   const off = withSwitch(setup, false)

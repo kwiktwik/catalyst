@@ -620,8 +620,10 @@ export const suppressions = sqliteTable(
     /** How the person unsubscribed: the link in a message, `/v1/unsubscribe`, the person's page, a `STOP` reply, or at the provider. */
     source: text('source', { enum: suppressionSources }).notNull(),
     createdAt: integer('created_at', { mode: 'number' }).notNull(),
-    /** `null` on a row from before there was one: `reachOf` in `suppressions.ts` reads it from the source. */
+    /** `null` on a row from before there was one: `everythingIn` in `suppressions.ts` reads it from the source. */
     reach: text('reach', { enum: reaches }),
+    /** When "no marketing" was last chosen on the person's page: an older unsubscribe of their address then stops them from no more than that. */
+    chosenAt: integer('chosen_at', { mode: 'number' }),
   },
   (table) => [
     primaryKey({ columns: [table.productId, table.medium, table.userId] }),

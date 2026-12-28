@@ -96,11 +96,14 @@ export async function sendFlowMessages(
       user: { id: event.userId, traits },
       product: { name: product?.name ?? '' },
       // Never the link of the event's person: whoever gets this may click it.
-      unsubscribe_url: await unsubscribeUrlFor(env, {
-        productId,
-        medium: adapter.medium,
-        userId: testUserId,
-      }),
+      // None in a transactional message, as in `dispatch`.
+      unsubscribe_url: step.transactional
+        ? null
+        : await unsubscribeUrlFor(env, {
+            productId,
+            medium: adapter.medium,
+            userId: testUserId,
+          }),
     })
     messages.push({
       step_id,
