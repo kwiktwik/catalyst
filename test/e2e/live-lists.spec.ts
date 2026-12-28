@@ -3,7 +3,6 @@ import type { Page, Request } from '@playwright/test'
 import { expect, test } from './helpers'
 import {
   createRule,
-  d1,
   type LocalReceiver,
   productWithWebhook,
   q,
@@ -13,7 +12,7 @@ import { check, sizes } from './screen-check'
 
 /**
  * Lists that update by themselves (docs/SCREENS.md), for a reader who paged
- * down. The rows are written straight into D1, and the page's clock is moved,
+ * down. The rows are written into D1, and the page's clock is moved,
  * so an update comes when a test wants one.
  */
 
@@ -27,11 +26,16 @@ test.afterAll(async () => {
   await receiver.close()
 })
 
-// One after another: a write straight into D1 makes the dev server refuse one of
-// another test at that moment (`SQLITE_BUSY`), and these tests write a lot.
-test.describe.configure({ mode: 'default', timeout: 60_000 })
+// A test makes a product and dozens of reads.
+test.describe.configure({ timeout: 60_000 })
 
 const second = 1000
+
+/** Writes rows, through the dev server (`channels-worker.ts`). */
+async function write(page: Page, sql: string) {
+  const answer = await page.request.post('/api/test-d1', { data: sql })
+  expect(answer.status()).toBe(200)
+}
 
 /** A product with messages `m_<number>`, a second apart; a higher number is newer. */
 async function productWithMessages(page: Page, count: number) {
@@ -45,16 +49,18 @@ async function productWithMessages(page: Page, count: number) {
   const start = Date.now() - 3600 * second
   /** Messages `from` up to and including `to`. */
   const add = (from: number, to: number) =>
-    d1(
+    write(
+      page,
       `INSERT INTO deliveries (id, product_id, rule_id, event_id, user_id, channel_id, status, attempts, created_at, updated_at)
        WITH RECURSIVE n(i) AS (SELECT ${from} UNION ALL SELECT i + 1 FROM n WHERE i < ${to})
        SELECT 'dlv_${productId}_' || i, ${q(productId)}, ${q(rule.id)}, 'e_' || i, 'm_' || i, ${q(channelId)}, 'queued', 1, ${start} + i * 1000, ${start} FROM n`,
     )
   const set = (user: string, status: string) =>
-    d1(
+    write(
+      page,
       `UPDATE deliveries SET status = ${q(status)} WHERE product_id = ${q(productId)} AND user_id = ${q(user)}`,
     )
-  add(1, count)
+  await add(1, count)
   return { productId, add, set }
 }
 
@@ -118,14 +124,14 @@ test('an update reads two pages at most, and the rows below keep their place and
   const top = () => far.evaluate((row) => row.getBoundingClientRect().top)
   const before = await top()
   const seen = reads(page)
-  add(221, 223)
+  await add(221, 223)
   await update(page)
   await expect(rows(page)).toHaveCount(203)
   expect(await listed(page)).toEqual(down(223, 21))
   expect(Math.abs((await top()) - before)).toBeLessThan(2)
 
   // The first page is read each time, and one of the other three every other time.
-  set('m_60', 'sent')
+  await set('m_60', 'sent')
   for (let i = 0; i < 6; i++) await update(page)
   await expect(far).toContainText('Sent')
   expect(seen.filter((cursor) => cursor === '')).toHaveLength(7)
@@ -151,12 +157,12 @@ test('more new rows than a page join the list; far more wait until the reader as
   await expect(rows(page)).toHaveCount(50)
   await older(page, 100)
 
-  add(121, 240)
+  await add(121, 240)
   await update(page)
   await expect(rows(page)).toHaveCount(220)
   expect(await listed(page)).toEqual(down(240, 21))
 
-  add(241, 540)
+  await add(241, 540)
   await update(page)
   const again = page.getByRole('button', { name: 'Show the latest' })
   await expect(again).toBeVisible()
@@ -166,7 +172,7 @@ test('more new rows than a page join the list; far more wait until the reader as
     await check(page, 'messages held', name)
   }
   // What stays is still kept current.
-  set('m_200', 'sent')
+  await set('m_200', 'sent')
   for (let i = 0; i < 5; i++) await update(page)
   await expect(rows(page).filter({ hasText: 'm_200' })).toContainText('Sent')
   await again.click()
@@ -193,7 +199,7 @@ test('rows that arrive while "Older" is on its way leave no hole, and another fi
   })
   await page.getByRole('button', { name: 'Older', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Loading…' })).toBeVisible()
-  add(121, 123)
+  await add(121, 123)
   await page.clock.fastForward(5 * second)
   await expect(rows(page).first()).toContainText('m_123')
   answer()
@@ -210,8 +216,8 @@ test('rows that arrive while "Older" is on its way leave no hole, and another fi
     await slow
     await route.continue()
   })
-  set('m_90', 'sent')
-  add(124, 124)
+  await set('m_90', 'sent')
+  await add(124, 124)
   const asked = page.waitForRequest(/\/deliveries$/)
   await page.clock.fastForward(5 * second)
   await asked
@@ -242,33 +248,37 @@ test('people at a step: who left goes, also from the middle, and who comes last 
       steps: [{ id: 'w1', type: 'wait', seconds: 86_400 }],
     }),
   )
-  d1(
+  await write(
+    page,
     `INSERT INTO flow_versions (id, product_id, flow_id, number, definition, created_at) VALUES ('ver_${flow}', ${q(productId)}, ${q(flow)}, 1, ${draft}, ${now})`,
   )
-  d1(
+  await write(
+    page,
     `INSERT INTO flows (id, product_id, name, status, draft, live_version_id, created_at, updated_at) VALUES (${q(flow)}, ${q(productId)}, 'Cart', 'on', ${draft}, 'ver_${flow}', ${now}, ${now})`,
   )
   /** People `r_<number>`; the wait of a higher number ends later. */
   const add = (from: number, to: number) =>
-    d1(
+    write(
+      page,
       `INSERT INTO flow_runs (id, product_id, flow_id, version_id, event_id, user_id, entry, step_id, due_at, status, created_at, updated_at)
        WITH RECURSIVE n(i) AS (SELECT ${from} UNION ALL SELECT i + 1 FROM n WHERE i < ${to})
        SELECT 'run_${flow}_' || i, ${q(productId)}, ${q(flow)}, 'ver_${flow}', 'e_' || i, 'r_' || i, 'every_time', 'w1', ${now + 86_400 * second} + i * 1000, 'active', ${now}, ${now} FROM n`,
     )
   const leave = (from: number, to: number) =>
-    d1(
+    write(
+      page,
       `UPDATE flow_runs SET status = 'finished', step_id = NULL, due_at = NULL WHERE flow_id = ${q(flow)} AND CAST(substr(user_id, 3) AS INTEGER) BETWEEN ${from} AND ${to}`,
     )
-  add(1, 120)
+  await add(1, 120)
   await page.goto(`/products/${productId}/flows/${flow}`)
   await page.getByRole('tab', { name: 'People' }).click()
   await expect(rows(page)).toHaveCount(50)
   await older(page, 100, 'More')
   await older(page, 120, 'More')
 
-  leave(1, 10)
-  leave(80, 80)
-  add(121, 122)
+  await leave(1, 10)
+  await leave(80, 80)
+  await add(121, 122)
   const seen = reads(page)
   for (let i = 0; i < 6; i++) await update(page)
   const up = (from: number, to: number) => down(to, from).reverse()
