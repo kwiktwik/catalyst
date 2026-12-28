@@ -66,6 +66,8 @@ it('T3: POST with List-Unsubscribe=One-Click answers 200 and stores the row', as
       source: 'link',
       created_at: expect.any(Number),
       reach: 'marketing',
+      // Only a person's page chooses.
+      chosen_at: null,
     },
   ])
   expect(rows[0]?.created_at).toBeGreaterThanOrEqual(before)
