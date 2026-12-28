@@ -1,5 +1,6 @@
 import { type ReactNode, useState } from 'react'
 import type { DraftStep, FlowDraft } from '../../worker/flows/definition'
+import { keyLabel } from '../../worker/flows/key'
 import type { PathStep } from '../../worker/flows/try'
 import { conditionText, durationLabel } from '../../worker/flows/words'
 import { limits } from '../../worker/limits'
@@ -40,7 +41,7 @@ type Shared = {
   /** `null` while no test is shown. */
   way: Way | null
   problemsOf: (part: string) => string[]
-  warningsOf: (stepId: string) => string[]
+  warningsOf: (part: string) => string[]
   onOpen: (part: string) => void
   onInsert: (place: Place, type: DraftStep['type']) => void
   onMove: (stepId: string, by: -1 | 1) => void
@@ -306,7 +307,12 @@ function Side({
 /** A step with its settings behind it, and its moves behind `⋯`. */
 function StepCard({ step, ...list }: ListProps & { step: DraftStep }) {
   const { draft, way } = list
-  const { title, detail } = stepWords(step, list.channels, list.kinds)
+  const { title, detail } = stepWords(
+    step,
+    list.channels,
+    list.kinds,
+    draft.steps,
+  )
   return (
     <Card
       part={step.id}
@@ -407,6 +413,7 @@ export function Steps({ look, ...props }: Shared & { look: Look }) {
           trigger.conditions.length > 0
             ? `and ${trigger.conditions.map(conditionText).join(' and ')}`
             : '',
+          draft.key ? `One run per ${keyLabel(draft.key)}` : '',
           draft.no_reentry_seconds
             ? `Not again for ${durationLabel(draft.no_reentry_seconds)}`
             : '',
@@ -416,6 +423,7 @@ export function Steps({ look, ...props }: Shared & { look: Look }) {
       }
       open={open === startPart}
       problems={problemsOf(startPart)}
+      warnings={props.warningsOf(startPart)}
       mark={
         way ? (
           way.stops.length === 0 ? (
@@ -447,6 +455,7 @@ export function Steps({ look, ...props }: Shared & { look: Look }) {
       detail={exits.length > 0 ? null : 'Add an event that ends the flow'}
       open={open === exitPart}
       problems={problemsOf(exitPart)}
+      warnings={props.warningsOf(exitPart)}
       mark={null}
       onOpen={onOpen}
     />

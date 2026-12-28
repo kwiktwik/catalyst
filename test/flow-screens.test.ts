@@ -259,8 +259,9 @@ it('11.2: the event lists what each flow made of it, and the person’s timeline
     's2',
     {
       what: 'checked',
-      conditions: [{ path: 'traits.plan', op: 'eq', value: 'pro' }],
+      asked: 'traits.plan is "pro"',
       held: false,
+      found: [],
     },
     { what: 'waited', seconds: 60 },
     { what: 'entered' },

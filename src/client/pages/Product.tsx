@@ -52,6 +52,18 @@ export function useTransactionalOn(): boolean {
   return product.data?.preview.includes('transactional') ?? false
 }
 
+/** Whether conditions about a message of the flow and about reaching a person can be set here. */
+export function useMessageConditionsOn(): boolean {
+  const product = useQuery(productQuery(useProductId()))
+  return product.data?.preview.includes('message_conditions') ?? false
+}
+
+/** Whether a flow can get a key here: one run per order. */
+export function useFlowKeyOn(): boolean {
+  const product = useQuery(productQuery(useProductId()))
+  return product.data?.preview.includes('flow_key') ?? false
+}
+
 /** Where the rules are listed: among the flows, or alone with those switched off. */
 export function useRuleList(): { name: string; path: string } {
   const productId = useProductId()

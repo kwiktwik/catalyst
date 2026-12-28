@@ -198,12 +198,18 @@ function metaSentence(status: number, error: MetaError | null): string {
 /** The table in docs/CHANNELS.md, kind `whatsapp_cloud`. */
 export function resultOf(answer: Answer, phone: string): SendResult {
   if (answer.kind === 'timeout') {
-    return { ok: false, retryable: true, reason: timeoutSentence }
+    return {
+      ok: false,
+      retryable: true,
+      noAnswer: true,
+      reason: timeoutSentence,
+    }
   }
   if (answer.kind === 'network') {
     return {
       ok: false,
       retryable: true,
+      noAnswer: true,
       reason: networkSentence(answer.message),
     }
   }
@@ -239,7 +245,15 @@ export function resultOf(answer: Answer, phone: string): SendResult {
     status === 429 ||
     status >= 500
   ) {
-    return { ok: false, retryable: true, reason, detail, ...notNow }
+    return {
+      ok: false,
+      retryable: true,
+      reason,
+      detail,
+      ...notNow,
+      // A gateway in front of Meta got no answer either.
+      ...(status === 502 || status === 504 ? { noAnswer: true as const } : {}),
+    }
   }
   if (status === 401) {
     return { ok: false, retryable: false, reason, detail, channelBroken: true }

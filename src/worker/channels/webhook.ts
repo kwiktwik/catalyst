@@ -37,6 +37,7 @@ export function resultOf(answer: Answer): SendResult {
     return {
       ok: false,
       retryable: true,
+      noAnswer: true,
       reason: noAnswerSentence(answer, poster),
     }
   }
@@ -51,6 +52,8 @@ export function resultOf(answer: Answer): SendResult {
       retryable: true,
       reason: `The webhook answered ${status}; Catalyst will try again.`,
       detail,
+      // A gateway in front of it got no answer either.
+      ...(status === 502 || status === 504 ? { noAnswer: true as const } : {}),
     }
   }
   if (status >= 300 && status < 400) {

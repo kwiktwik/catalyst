@@ -12,6 +12,7 @@ import {
   useReadAgain,
 } from '../changes'
 import { messageProblem, templatesQuery } from '../message-editor'
+import { useFlowKeyOn, useMessageConditionsOn } from '../pages/Product'
 import type { Channel, Kind, SeenEventName } from '../rules/model'
 import { usePreview } from '../rules/preview'
 import {
@@ -67,7 +68,10 @@ import { TestPanel, type Tried } from './try'
 import { LookSwitch, sideBySide, useLook } from './visual'
 
 /** Where a problem is shown: on its step, at the start, or at what ends the flow early. */
-function partOf({ step_id, field }: Problem): string {
+function partOf({
+  step_id,
+  field = '',
+}: Pick<Problem, 'step_id'> & { field?: string }): string {
   if (step_id !== null) return step_id
   return field.startsWith('exit_events') ? exitPart : startPart
 }
@@ -188,6 +192,8 @@ export function FlowBuilder({
   const navigate = useNavigate()
   const wide = useWide()
   const copyBlock = useCopyBlock(productId)
+  const asksMessages = useMessageConditionsOn()
+  const keysOn = useFlowKeyOn()
   const { look, choose } = useLook()
   const auto = useAutosave(productId, flow)
   const { name, draft } = auto
@@ -442,6 +448,7 @@ export function FlowBuilder({
             name={name}
             nameError={errorFor(auto.error, 'name')}
             draft={draft}
+            keysOn={keysOn}
             onName={(next) => auto.change((form) => ({ ...form, name: next }))}
             onDraft={setDraft}
             fieldError={errorsOf(null)}
@@ -475,7 +482,17 @@ export function FlowBuilder({
       case 'condition':
         return {
           title: `Step ${number}: Condition`,
-          body: <ConditionPanel {...common} {...inputs} step={step} />,
+          body: (
+            <ConditionPanel
+              {...common}
+              {...inputs}
+              step={step}
+              draft={draft}
+              channels={channels}
+              kinds={kinds}
+              asksMessages={asksMessages}
+            />
+          ),
         }
       case 'message':
         return {
@@ -575,9 +592,9 @@ export function FlowBuilder({
             open={settings ? open : null}
             way={way}
             problemsOf={problemsOf}
-            warningsOf={(stepId) =>
+            warningsOf={(part) =>
               (check.data?.warnings ?? [])
-                .filter((warning) => warning.step_id === stepId)
+                .filter((warning) => partOf(warning) === part)
                 .map((warning) => warning.message)
             }
             {...actions}
@@ -609,11 +626,20 @@ export function FlowBuilder({
       {live.dialog}
       {copying.dialog}
       {paths.length > 0 ? (
-        <datalist id="rule-condition-paths">
-          {paths.map((path) => (
-            <option key={path} value={path} />
-          ))}
-        </datalist>
+        <>
+          <datalist id="rule-condition-paths">
+            {paths.map((path) => (
+              <option key={path} value={path} />
+            ))}
+          </datalist>
+          <datalist id="flow-key-paths">
+            {paths
+              .filter((path) => path.startsWith('properties.'))
+              .map((path) => (
+                <option key={path} value={path} />
+              ))}
+          </datalist>
+        </>
       ) : null}
       <PageHeader
         title={name.trim() || 'Flow without a name'}

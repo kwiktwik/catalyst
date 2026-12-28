@@ -82,7 +82,7 @@ The endpoint has to sort by a time and an id that do not change for a row, and i
 
 ## Checks
 
-`test/e2e/screens.spec.ts` opens every screen empty and filled, at 1280 and 390 pixels wide, with names and ids as long as a customer may make them. On each one: axe finds nothing serious or critical, the page does not scroll sideways, and every link, button and input is inside the screen. It also follows every old address and uses a drawer, a menu and a question by keyboard alone. Add a new screen, drawer or dialog there; those of flows are in `flows.spec.ts` and `flow-why.spec.ts`, the ones with flows switched off in `flows-off.spec.ts`, and those of transactional messages in `transactional.spec.ts`. It leaves a picture of each in `test-results/screens/`.
+`test/e2e/screens.spec.ts` opens every screen empty and filled, at 1280 and 390 pixels wide, with names and ids as long as a customer may make them. On each one: axe finds nothing serious or critical, the page does not scroll sideways, and every link, button and input is inside the screen. It also follows every old address and uses a drawer, a menu and a question by keyboard alone. Add a new screen, drawer or dialog there; those of flows are in `flows.spec.ts` and `flow-why.spec.ts`, the ones with flows switched off in `flows-off.spec.ts`, those of transactional messages in `transactional.spec.ts`, and those of the parts that wait for their switch in `flow-choices.spec.ts`. It leaves a picture of each in `test-results/screens/`.
 
 ```sh
 pnpm exec playwright test screens.spec.ts

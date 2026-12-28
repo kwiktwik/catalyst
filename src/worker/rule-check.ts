@@ -1,3 +1,4 @@
+import { addressOf } from './addresses'
 import { type ChannelAdapter, getChannel } from './channels'
 import type { Bindings } from './env'
 import {
@@ -10,7 +11,7 @@ import {
 } from './explain'
 import { limits } from './limits'
 import { type CapStanding, readCap } from './message-cap'
-import { addressOf, laterUnlessEvent } from './pipeline/dispatch'
+import { laterUnlessEvent } from './pipeline/dispatch'
 import {
   type Condition,
   conditionHolds,

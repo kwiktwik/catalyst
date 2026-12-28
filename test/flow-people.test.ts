@@ -222,6 +222,7 @@ it('12.2: a person’s flows with the step, and "Remove from flow" ends it, logs
         step_id: 'w1',
         wait_seconds: 3600,
         times: 2,
+        key: null,
         entered_at: expect.any(String),
         wait_ends_at: expect.any(String),
       },

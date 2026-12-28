@@ -64,6 +64,12 @@ export const limits = {
   exitEventsPerFlow: 5,
   /** How long someone who entered a flow may be kept from entering again. A run is kept for `minRetentionDays`, a day longer. */
   noReentrySeconds: { min: 60, max: 30 * 24 * 60 * 60 },
+  /** The path of a flow's key, and a value of it. A longer value counts as none. */
+  flowKeyChars: 200,
+  flowKeyValueChars: 200,
+  /** How many of the latest events of a name the check looks at for the key, and how far back. */
+  flowKeyEvents: 100,
+  flowKeyDays: 7,
   /** What the People view of a flow counts back. An event, and its run, is kept at least this long. */
   flowPeopleDays: 30,
   /** All waits on one path through a flow. An event is kept for `minRetentionDays`, a day longer. */

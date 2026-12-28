@@ -1,7 +1,7 @@
 import { flowEntries } from '../db/schema'
 import { limits } from '../limits'
 import type { FlowProblem } from './check'
-import { stepTypes } from './definition'
+import { messageOps, stepTypes } from './definition'
 
 /** How to correct a problem of a flow's definition, for an agent that wrote it (docs/MCP.md, "Flows"). */
 
@@ -28,6 +28,8 @@ function fixOf({ step_id, field }: FlowProblem): string {
       return `Set entry to ${flowEntries.map((one) => `"${one}"`).join(' or ')}.`
     case 'exit_events':
       return `Send exit_events as a list of at most ${limits.exitEventsPerFlow} event names, each once, as list_event_names has them. Leave it empty when nothing ends the flow early.`
+    case 'key':
+      return 'Set key to one property that the trigger, the exit events and the events the conditions ask for all carry, like "properties.order_id". Leave it out for one run per person.'
     case 'no_reentry_seconds':
       return `Set no_reentry_seconds to a whole number from ${limits.noReentrySeconds.min} to ${limits.noReentrySeconds.max}, or leave it out to let people in again at once.`
     case 'not_counted':
@@ -51,7 +53,7 @@ function fixOf({ step_id, field }: FlowProblem): string {
     case 'transactional':
       return 'Set transactional to true or false, or leave it out for a marketing message.'
     case 'all':
-      return `Send all as a list of 1 to ${limits.conditionsPerRule}, each ${valueCondition}, or { "event": "<name>", "op": "happened" or "not_happened" }.`
+      return `Send all as a list of 1 to ${limits.conditionsPerRule}, each ${valueCondition}, or { "event": "<name>", "op": "happened" or "not_happened" }, or { "message": "<id of an earlier message step>", "op": ${messageOps.map((op) => `"${op}"`).join(', ')} }, or { "medium": "<medium of a channel kind>", "op": "reachable", "transactional": true or left out }.`
     case 'size':
       return `Shorten the messages: the whole definition is at most ${limits.flowDraftBytes / 1024} KB.`
     default:

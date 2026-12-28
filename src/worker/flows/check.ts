@@ -1,4 +1,5 @@
-import { type ChannelAdapter, getChannel } from '../channels'
+import { addressKind } from '../addresses'
+import { type ChannelAdapter, getChannel, listMediums } from '../channels'
 import { limits } from '../limits'
 import type { Condition } from '../pipeline/match'
 import {
@@ -19,8 +20,14 @@ import {
   type Flow,
   type FlowDraft,
   type FlowStep,
+  type MessageCondition,
+  messageOps,
+  type ReachCondition,
   type StepCondition,
 } from './definition'
+import { keyProblem } from './key'
+import { messagesBefore } from './walk'
+import { messageName, stepsInOrder } from './words'
 
 /**
  * The full check of a draft: everything that keeps it from being a flow, all at
@@ -35,7 +42,12 @@ export type FlowProblem = {
   message: string
 }
 
-export type FlowWarning = { step_id: string; message: string }
+export type FlowWarning = {
+  /** `null` for the trigger, the exit events and the key; `field` says which. */
+  step_id: string | null
+  field?: string
+  message: string
+}
 
 /** A message step whose channel and fields are right, to be held against the provider's template. */
 export type CheckedMessage = {
@@ -102,6 +114,30 @@ function checkEventCondition(
   return known && problems.length === 0 ? { event, op: known } : problems
 }
 
+/** The mediums a person can be reached on, as a condition names them. */
+export const reachMediums = (): string[] =>
+  listMediums().filter((medium) => addressKind(medium) !== null)
+
+function checkReachCondition(
+  { medium = '', op, transactional }: DraftCondition,
+  index: number,
+): ReachCondition | string[] {
+  const problems: string[] = []
+  if (!reachMediums().includes(medium)) {
+    problems.push(
+      medium === ''
+        ? `Condition ${index + 1}: Choose where to reach the person.`
+        : `Condition ${index + 1}: ${medium} is not one of ${reachMediums().join(', ')}.`,
+    )
+  }
+  if (op !== 'reachable') {
+    problems.push(`Condition ${index + 1}: the op of a medium is reachable.`)
+  }
+  return problems.length > 0
+    ? problems
+    : { medium, op: 'reachable', ...(transactional ? { transactional } : {}) }
+}
+
 /** Every step, the ones inside conditions included, in reading order. */
 export function* allSteps(steps: DraftStep[]): Generator<DraftStep> {
   for (const step of steps) {
@@ -151,7 +187,9 @@ export function checkFlow(
   channels: ReadonlyMap<string, ChannelRow>,
 ): CheckedFlow {
   const problems: FlowProblem[] = []
+  const warnings: FlowWarning[] = []
   const messages: CheckedMessage[] = []
+  const passedBefore = messagesBefore(draft.steps)
   const add = (step_id: string | null, field: string, message: string) => {
     problems.push({ step_id, field, message })
   }
@@ -175,6 +213,44 @@ export function checkFlow(
       for (const message of checked) add(stepId, `${field}.${index}`, message)
       return []
     })
+  }
+
+  /** An entry of the condition `stepId` about a message the person has passed. */
+  function checkMessageCondition(
+    stepId: string,
+    { message = '', op }: DraftCondition,
+    index: number,
+  ): MessageCondition | string[] {
+    const found: string[] = []
+    const say = (text: string) => found.push(`Condition ${index + 1}: ${text}`)
+    const known = messageOps.find((one) => one === op)
+    if (!known) say(`choose one of ${messageOps.join(', ')}.`)
+    const before = passedBefore.get(stepId)
+    const asked = stepsInOrder(draft.steps).find((one) => one.id === message)
+    const name = messageName(draft.steps, message)
+    if (message === '') say('Choose the message to look at.')
+    else if (asked?.type !== 'message') {
+      say('The message it looks at is no longer in the flow. Choose another.')
+    } else if (!before?.passed.has(message)) {
+      say(
+        `Not everyone who comes here has passed ${name}. Choose one that comes earlier on every way to this step.`,
+      )
+    } else {
+      const channel = channels.get(asked.channel_id ?? '')
+      const adapter = channel && getChannel(channel.kind)
+      if (known && !known.endsWith('sent') && adapter && !adapter.callback) {
+        say(
+          `${adapter.label} does not report whether a message was delivered or read. Ask whether it was sent.`,
+        )
+      }
+      if (before.justNow.has(message)) {
+        warnings.push({
+          step_id: stepId,
+          message: `There is no wait between ${name} and this condition, so Catalyst may not know yet what became of it. One that has not gone out by then counts as not sent, and is stopped when the person goes the way for that. Add a wait before the condition.`,
+        })
+      }
+    }
+    return known && found.length === 0 ? { message, op: known } : found
   }
 
   function checkMessage(step: DraftStep & { type: 'message' }) {
@@ -292,10 +368,15 @@ export function checkFlow(
           step.id,
           'all',
           step.all,
-          (raw, index) =>
-            raw.event === undefined
+          (raw, index) => {
+            if (raw.event !== undefined) return checkEventCondition(raw, index)
+            if (raw.message !== undefined) {
+              return checkMessageCondition(step.id, raw, index)
+            }
+            return raw.medium === undefined
               ? checkValueCondition(raw, index)
-              : checkEventCondition(raw, index),
+              : checkReachCondition(raw, index)
+          },
         )
         const yesWay = { ...way }
         const noWay = { ...way }
@@ -312,7 +393,8 @@ export function checkFlow(
     }
   }
 
-  const { trigger, entry, exit_events, no_reentry_seconds, not_counted } = draft
+  const { trigger, entry, exit_events, key, no_reentry_seconds, not_counted } =
+    draft
   const triggerProblem = eventNameProblem(
     trigger.event,
     'Choose the event that starts the flow.',
@@ -351,6 +433,9 @@ export function checkFlow(
     if (problem) add(null, `exit_events.${index}`, problem)
   })
 
+  const wrongKey = key === undefined ? null : keyProblem(key)
+  if (wrongKey) add(null, 'key', wrongKey)
+
   const { min, max } = limits.noReentrySeconds
   if (
     no_reentry_seconds !== undefined &&
@@ -369,11 +454,14 @@ export function checkFlow(
 
   return {
     problems,
-    warnings: unorderedMessages(draft.steps).map((step_id) => ({
-      step_id,
-      message:
-        'There is no wait between this message and the one before it, so they may arrive in either order. Add a wait between them if the order matters.',
-    })),
+    warnings: [
+      ...unorderedMessages(draft.steps).map((step_id) => ({
+        step_id,
+        message:
+          'There is no wait between this message and the one before it, so they may arrive in either order. Add a wait between them if the order matters.',
+      })),
+      ...warnings,
+    ],
     flow:
       problems.length > 0
         ? null
@@ -381,6 +469,7 @@ export function checkFlow(
             trigger: { event: trigger.event, conditions: triggerConditions },
             entry,
             exit_events,
+            ...(key === undefined ? {} : { key }),
             ...(no_reentry_seconds === undefined ? {} : { no_reentry_seconds }),
             ...(not_counted ? { not_counted } : {}),
             steps,

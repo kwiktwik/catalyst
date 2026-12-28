@@ -52,7 +52,7 @@ With flows switched off (docs/DEPLOY.md) only rules count here and below.
 | `event_silent`         | The event of a live rule or flow has not arrived for 7 days. One that never arrived counts from the rule's last change, or the flow's last publish. | the rule or flow |
 | `messages_stopped`     | At least 20 messages ended in 24 hours and over 10% were skipped or failed for one reason.                                                          | where the fix is |
 
-`messages_stopped` looks at each rule and flow by itself, so a busy one cannot hide a small one, and then at all messages of the product together, for a reason none alone was told about. Messages count by when they ended, so a rule that waits for days is seen too. Some reasons are never told, because a person asked for them: `unless_event_happened`, `rule_off`, `exit_event_happened`, `flow_off`, `removed_from_flow`, `version_stopped` and `frequency_cap`. The words are the ones in `src/worker/explain.ts`.
+`messages_stopped` looks at each rule and flow by itself, so a busy one cannot hide a small one, and then at all messages of the product together, for a reason none alone was told about. Messages count by when they ended, so a rule that waits for days is seen too. Some reasons are never told, because a person asked for them: `unless_event_happened`, `rule_off`, `exit_event_happened`, `replaced`, `flow_off`, `removed_from_flow`, `version_stopped` and `frequency_cap`. The words are the ones in `src/worker/explain.ts`.
 
 ## Step 1 and the agent
 

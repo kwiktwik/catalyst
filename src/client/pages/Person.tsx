@@ -8,6 +8,7 @@ import {
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { type FlowMoment, flowMomentSentence } from '../../worker/explain'
+import { type RunKey, runKeyWords } from '../../worker/flows/key'
 import { durationLabel } from '../../worker/flows/words'
 import { personTask } from '../agent-block'
 import { AskAgent } from '../agent-key'
@@ -184,6 +185,7 @@ type FlowOf = {
     step_id: string | null
     wait_seconds: number | null
     times: number
+    key: RunKey | null
     wait_ends_at: string
   }[]
 }
@@ -255,9 +257,10 @@ function InFlows({ productId, userId }: { productId: string; userId: string }) {
                   </Link>
                   {flow.at.map((at) => (
                     <p
-                      key={`${at.step_id} ${at.wait_ends_at}`}
+                      key={`${at.step_id} ${at.wait_ends_at} ${at.key?.value}`}
                       className="text-muted"
                     >
+                      {at.key ? `${runKeyWords(at.key)}: ` : null}
                       {at.step_id === null
                         ? 'Just came in'
                         : `Wait${at.wait_seconds === null ? '' : ` ${durationLabel(at.wait_seconds)}`}, until ${formatTime(at.wait_ends_at)}`}
@@ -335,6 +338,7 @@ type TimelineItem = { at: string } & (
       flow_id: string
       flow_name: string | null
       flow_deleted: boolean
+      key: RunKey | null
       moment: FlowMoment
     }
   | {
@@ -369,7 +373,7 @@ const timelineColumns: Column<TimelineItem>[] = [
         case 'message':
           return `Message: ${item.delivery.rule_name ?? item.delivery.rule_id}`
         case 'flow':
-          return `Flow: ${item.flow_name ?? item.flow_id}`
+          return `Flow: ${item.flow_name ?? item.flow_id}${item.key ? `, ${runKeyWords(item.key)}` : ''}`
         case 'unsubscribe':
           return <span className="font-medium">Unsubscribed</span>
       }

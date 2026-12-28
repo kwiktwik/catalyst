@@ -21,7 +21,13 @@ import { Callout, Detail, Details } from '../ui'
 import { flowDifferences } from './diff'
 import { StepIcon } from './icons'
 import { people } from './model'
-import { capWords, entryLabels, reentryWords, stepWords } from './step-words'
+import {
+  capWords,
+  entryLabels,
+  keyWords,
+  reentryWords,
+  stepWords,
+} from './step-words'
 import { allSteps } from './tree'
 
 /** On the approval page: what a person has to see before a flow is published or deleted. */
@@ -31,10 +37,13 @@ type FlowView = NonNullable<ApprovalView['flow']>
 /** The steps to read, numbered as the messages beside them. */
 function StepOutline({
   steps,
+  all,
   numbers,
   ...names
 }: {
   steps: DraftStep[]
+  /** The steps of the whole flow. */
+  all: DraftStep[]
   numbers: ReadonlyMap<string, number>
   channels: Channel[]
   kinds: Kind[]
@@ -47,7 +56,7 @@ function StepOutline({
             <StepIcon icon={step.type} />
             <span className="min-w-0 [overflow-wrap:anywhere]">
               {numbers.get(step.id)}.{' '}
-              {stepWords(step, names.channels, names.kinds).title}
+              {stepWords(step, names.channels, names.kinds, all).title}
             </span>
           </p>
           {step.type === 'condition'
@@ -63,6 +72,7 @@ function StepOutline({
                   <StepOutline
                     {...names}
                     steps={step[side]}
+                    all={all}
                     numbers={numbers}
                   />
                 </div>
@@ -171,7 +181,10 @@ export function FlowDetails({
       ) : null}
       {details.warnings.map((warning) => (
         <Callout key={`${warning.step_id} ${warning.message}`} tone="warn">
-          Step {numbers.get(warning.step_id)}: {warning.message}
+          {warning.step_id === null
+            ? null
+            : `Step ${numbers.get(warning.step_id)}: `}
+          {warning.message}
         </Callout>
       ))}
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-2 xl:items-start">
@@ -198,6 +211,9 @@ export function FlowDetails({
             <Detail label="One person starts it">
               {entryLabels[next.entry]}
             </Detail>
+            {next.key ? (
+              <Detail label="One run per">{keyWords(next.key)}</Detail>
+            ) : null}
             <Detail label="Can enter again">
               {reentryWords(next.no_reentry_seconds)}
             </Detail>
@@ -209,6 +225,7 @@ export function FlowDetails({
           <h3 className="font-medium">Steps</h3>
           <StepOutline
             steps={next.steps}
+            all={next.steps}
             numbers={numbers}
             channels={channels}
             kinds={kinds}
@@ -247,7 +264,7 @@ export function FlowDetails({
               >
                 <h3 className="font-medium [overflow-wrap:anywhere]">
                   Step {numbers.get(step.id)}:{' '}
-                  {stepWords(step, channels, kinds).title}
+                  {stepWords(step, channels, kinds, next.steps).title}
                 </h3>
                 {step.send_hours ? (
                   <p>Goes out {sendHoursWords(step.send_hours)}.</p>

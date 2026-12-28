@@ -41,7 +41,8 @@ const cutOffDetail =
  * reached the provider: for a kind that is `idempotent` (the provider dedupes
  * on the delivery id) it goes back to `scheduled`, due now, unless it has used
  * every attempt; for any other kind it ends `failed: outcome_unknown`.
- * Catalyst prefers one missed message to a duplicate.
+ * Catalyst prefers one missed message to a duplicate. Either way it may have
+ * been sent, and `may_be_sent` keeps that for a flow that asks.
  *
  * One batch, so it runs as one transaction. Every statement re-checks the
  * status and the lease, so two ticks at once change each row once.
@@ -63,17 +64,17 @@ export async function repairStuck(
        WHERE status = 'queued' AND lease_until < ?1`,
     ).bind(now),
     env.DB.prepare(
-      `UPDATE deliveries SET status = 'scheduled', ${due}, lease_until = NULL, last_error = ?4, updated_at = ?1
+      `UPDATE deliveries SET status = 'scheduled', may_be_sent = 1, ${due}, lease_until = NULL, last_error = ?4, updated_at = ?1
        WHERE status = 'sending' AND lease_until < ?1 AND attempts < ?2 AND ${idempotent}`,
     ).bind(now, limits.sendAttempts, idempotentKinds, cutOffDetail),
     env.DB.prepare(
-      `UPDATE deliveries SET status = 'failed', reason = 'retries_exhausted', last_error = ?4, lease_until = NULL, updated_at = ?1
+      `UPDATE deliveries SET status = 'failed', may_be_sent = 1, reason = 'retries_exhausted', last_error = ?4, lease_until = NULL, updated_at = ?1
        WHERE status = 'sending' AND lease_until < ?1 AND attempts >= ?2 AND ${idempotent}
        RETURNING id`,
     ).bind(now, limits.sendAttempts, idempotentKinds, retriesExhaustedDetail),
     // What is left: a kind that is not idempotent, or one no file registers any more.
     env.DB.prepare(
-      `UPDATE deliveries SET status = 'failed', reason = 'outcome_unknown', last_error = ?2, lease_until = NULL, updated_at = ?1
+      `UPDATE deliveries SET status = 'failed', may_be_sent = 1, reason = 'outcome_unknown', last_error = ?2, lease_until = NULL, updated_at = ?1
        WHERE status = 'sending' AND lease_until < ?1
        RETURNING id`,
     ).bind(now, outcomeUnknownDetail),

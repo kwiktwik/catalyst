@@ -742,6 +742,7 @@ const peopleTools: Tool[] = [
                       flow_id: item.flow_id,
                       flow_name: item.flow_name,
                       flow_deleted: item.flow_deleted,
+                      ...(item.key ? { key: item.key } : {}),
                       sentence: flowMomentSentence(item.moment),
                     }
                   : item,

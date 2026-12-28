@@ -48,6 +48,24 @@ function kindHelp({ env }: ToolContext, where: string): string[] {
   ]
 }
 
+/** What else a condition step may ask. Nothing while that part is switched off. */
+function askHelp({ env }: ToolContext): string[] {
+  if (!previewOn(env, 'message_conditions')) return []
+  return [
+    'It may also ask what became of a message before it in the same flow: { "message": "<id of its step>", "op": sent, not_sent, delivered, not_delivered, read or not_read }. Everyone who comes to the condition must have passed that message. "not_sent" holds when it was skipped, failed, or has not gone out yet; one that has not gone out yet is then stopped, so nobody gets both. Put a wait between the message and the condition. "delivered" and "read" need a channel whose provider reports them.',
+    'And whether the person can be reached: { "medium": "<medium of a channel kind>", "op": "reachable" } for a marketing message, with "transactional": true for a transactional one. It holds when they have an address there and nothing stops that kind of message.',
+    'So a message on a second channel goes to those the first did not reach: message, wait, condition with not_sent, and the second message in "yes".',
+  ]
+}
+
+/** One run per order. Nothing while that part is switched off. */
+function keyHelp({ env }: ToolContext): string[] {
+  if (!previewOn(env, 'flow_key')) return []
+  return [
+    '- "key": one property, like "properties.order_id", when a person can have two orders, bookings or carts at once. They are then inside once for each value, and an exit event or an event a condition asks for counts only with the same value. Every event the flow uses has to carry it: a trigger event without it starts nothing, an exit event without it ends nothing, and "warnings" says so when recent ones lack it. "no_reentry_seconds" then counts for each value by itself. Leave it out for one run per person.',
+  ]
+}
+
 /** The text for a step, and how to see that it is done. */
 export async function guideFor(
   context: ToolContext,
@@ -241,6 +259,7 @@ export async function flowGuide(
       '- "entry": "once_at_a_time" takes nobody in who is inside already. "every_time" starts again for each event.',
       `- "exit_events": up to ${limits.exitEventsPerFlow} event names. When the person sends one, they leave at once and get nothing more. Use it for what the messages want them to do.`,
       `- "no_reentry_seconds": ${limits.noReentrySeconds.min} to ${limits.noReentrySeconds.max}. Someone who entered cannot enter again for so long, counted from when they came in, however that ended. Use it so one person does not get the same messages twice in a day. Leave it out to take them again at once.`,
+      ...keyHelp(context),
       '- "not_counted": true for a flow whose messages neither count for the message cap of the product nor are stopped by it, like an order update. Leave it out otherwise. check_setup has the caps.',
       `- "steps": up to ${limits.stepsPerFlow} in all, done in order. Each has an "id" of your own, different from all others in the flow, and a "type":`,
       `  - "wait": "seconds", 1 or more. All waits on one way through add up to at most ${days} days.`,
@@ -249,6 +268,7 @@ export async function flowGuide(
       '  - "end": the person leaves here.',
       '',
       'A condition looks at a value: { "path": "properties.total" or "traits.plan", "op": eq, neq, gt, gte, lt, lte, contains, exists or not_exists, "value" }. Inside a condition step it may also ask what the person did since they came in: { "event", "op": "happened" or "not_happened" }.',
+      ...askHelp(context),
       '',
       ...templateHelp.map((line) => line.replace('the rule', 'the flow')),
       ...kindHelp(context, 'on its step'),

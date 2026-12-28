@@ -126,6 +126,22 @@ export function flowOutcome(
   return outcomeOf({ flow_id: flowId }, conditions, input)
 }
 
+/** A flow with a key takes in nobody for an event that has no value there (`flows/key.ts`). */
+export function keyMissing(
+  flowId: string,
+  key: string,
+  input: MatchInput,
+): FlowOutcome {
+  const found = valueAt(input, key)
+  return {
+    result: 'condition_failed',
+    flow_id: flowId,
+    path: shortened(key, limits.outcomeValueChars),
+    op: 'exists',
+    ...(found === undefined ? {} : { found: valueText(found) }),
+  }
+}
+
 /**
  * The outcomes after this run of the consumer. A run may be a redelivery or a
  * replay of the same `event_id`, so it only adds a listener or turns a result

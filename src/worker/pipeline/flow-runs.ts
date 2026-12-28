@@ -2,9 +2,17 @@ import { z } from 'zod'
 import type { Bindings } from '../env'
 import type { ReasonCode } from '../explain'
 import type { Flow } from '../flows/definition'
-import { askedEvents, stepsAfter, transactionalNext, walk } from '../flows/walk'
+import { keyValueSql } from '../flows/key'
+import {
+  askedIn,
+  type MessageState,
+  stepsAfter,
+  transactionalNext,
+  walk,
+} from '../flows/walk'
 import { limits } from '../limits'
 import { previewOn } from '../preview'
+import { reachOn } from '../reach'
 import { ruleWaiting } from './converted'
 import { type DeliveryMessage, deliveryId } from './deliveries'
 
@@ -62,23 +70,69 @@ export async function publishDeliveries(
   )
 }
 
-/** Which of `names` the person did after `occurredAt`, when they entered. An older event that arrives late is not one. */
+/**
+ * Which of `names` the person did after `occurredAt`, when they entered. An
+ * older event that arrives late is not one. In a flow with a key only events
+ * with the value of the event that started the run are.
+ */
 export async function eventsSince(
   env: Bindings,
   productId: string,
   userId: string,
   names: string[],
   occurredAt: number,
+  same: { key: string | undefined; eventId: string },
 ): Promise<Set<string>> {
   if (names.length === 0) return new Set()
   const { results } = await env.DB.prepare(
     `SELECT DISTINCT name FROM events
      WHERE product_id = ?1 AND user_id = ?2
-       AND name IN (SELECT value FROM json_each(?3)) AND occurred_at > ?4`,
+       AND name IN (SELECT value FROM json_each(?3)) AND occurred_at > ?4
+       ${
+         same.key === undefined
+           ? ''
+           : `AND ${keyValueSql('events.properties', '?5')} = (
+         SELECT ${keyValueSql('t.properties', '?5')} FROM events t
+         WHERE t.product_id = ?1 AND t.event_id = ?6)`
+       }`,
   )
-    .bind(productId, userId, JSON.stringify(names), occurredAt)
+    .bind(
+      productId,
+      userId,
+      JSON.stringify(names),
+      occurredAt,
+      ...(same.key === undefined ? [] : [same.key, same.eventId]),
+    )
     .all<{ name: string }>()
   return new Set(results.map((row) => row.name))
+}
+
+/** The message `d` has gone out, or may have: it is being sent, or a try got no answer. */
+const mayHaveGone = `(d.status IN ('sent', 'sending') OR d.may_be_sent = 1)`
+
+/** How far the messages of these steps have got in one run. A step without a message is left out. */
+async function messageStates(
+  env: Bindings,
+  runId: string,
+  stepIds: string[],
+): Promise<Map<string, MessageState>> {
+  if (stepIds.length === 0) return new Map()
+  const stepOf = new Map(
+    await Promise.all(
+      stepIds.map(async (id) => [await deliveryId(runId, id), id] as const),
+    ),
+  )
+  const { results } = await env.DB.prepare(
+    `SELECT d.id, CASE WHEN d.read_at IS NOT NULL THEN 'read'
+       WHEN d.delivered_at IS NOT NULL THEN 'delivered'
+       WHEN ${mayHaveGone} THEN 'sent' ELSE 'not_sent' END AS state
+     FROM deliveries d WHERE d.id IN (SELECT value FROM json_each(?1))`,
+  )
+    .bind(JSON.stringify([...stepOf.keys()]))
+    .all<{ id: string; state: MessageState }>()
+  return new Map(
+    results.map((row) => [stepOf.get(row.id) as string, row.state]),
+  )
 }
 
 export function isLate(dueAt: number, now: number): boolean {
@@ -143,6 +197,7 @@ export async function advanceRun(
   env: Bindings,
   id: string,
   now: number,
+  tries = 1,
 ): Promise<void> {
   // Not exclusive: a redelivery must get through right after a crash, and of
   // two copies at once only one can store its result.
@@ -179,26 +234,47 @@ export async function advanceRun(
       : // Only the `run` message of the wait's end gets here: that step is over.
         (stepsAfter(flow.steps, run.step_id) ?? [])
 
+  const asked = askedIn(steps)
   const happened = await eventsSince(
     env,
     run.product_id,
     run.user_id,
-    [...flow.exit_events, ...askedEvents(steps)],
+    [...flow.exit_events, ...asked.events],
     source.occurred_at,
+    { key: flow.key, eventId: run.event_id },
   )
   if (flow.exit_events.some((name) => happened.has(name))) {
     return endRun(env, run, 'exit_event_happened', now)
   }
 
+  const traits = JSON.parse(source.traits ?? '{}') as Record<string, unknown>
+  const [states, ...reached] = await Promise.all([
+    messageStates(env, run.id, asked.messages),
+    ...asked.mediums.map((medium) =>
+      reachOn(
+        env,
+        { productId: run.product_id, userId: run.user_id },
+        traits,
+        medium,
+      ),
+    ),
+  ])
   const walked = walk(steps, {
     // Like a rule's wait, the first one counts from when the event was received.
     from: run.step_id === null ? source.received_at : run.due_at,
     now,
     input: {
       properties: JSON.parse(source.properties) as Record<string, unknown>,
-      traits: JSON.parse(source.traits ?? '{}') as Record<string, unknown>,
+      traits,
     },
     happened,
+    messages: states,
+    reach: new Map(
+      asked.mediums.flatMap((medium, index) => {
+        const one = reached[index]
+        return one ? [[medium, one] as const] : []
+      }),
+    ),
   })
   const passed =
     run.step_id === null
@@ -212,22 +288,30 @@ export async function advanceRun(
       transactional: step.transactional ? 1 : 0,
     })),
   )
+  const replaced = await Promise.all(
+    [...new Set(walked.replaced)].map((stepId) => deliveryId(run.id, stepId)),
+  )
+  // A message that was found not sent may be on its way by now. Then nothing of
+  // this applies, and the run looks again: at most one of the two goes out.
+  const stillUnsent = (ids: string) => `NOT EXISTS (
+    SELECT 1 FROM json_each(${ids}) q JOIN deliveries d ON d.id = q.value WHERE ${mayHaveGone})`
+  const unsent = JSON.stringify(replaced)
 
   const results = await env.DB.batch([
     env.DB.prepare(
-      `INSERT INTO flow_run_steps (run_id, step_id, product_id, user_id, result, created_at)
-       SELECT r.id, s.value->>'step_id', r.product_id, r.user_id, s.value->>'result', ?4
+      `INSERT INTO flow_run_steps (run_id, step_id, product_id, user_id, result, created_at, found)
+       SELECT r.id, s.value->>'step_id', r.product_id, r.user_id, s.value->>'result', ?4, s.value->'found'
        FROM flow_runs r, json_each(?3) s
-       WHERE ${stillThere}
+       WHERE ${stillThere} AND ${stillUnsent('?5')}
        ON CONFLICT (run_id, step_id) DO NOTHING`,
-    ).bind(run.id, run.step_id, JSON.stringify(passed), now),
+    ).bind(run.id, run.step_id, JSON.stringify(passed), now, unsent),
     env.DB.prepare(
       `INSERT INTO deliveries (id, product_id, rule_id, event_id, user_id, channel_id, status, due_at,
          attempts, lease_until, created_at, updated_at, flow_run_id, flow_step_id, transactional)
        SELECT m.value->>'id', r.product_id, r.flow_id, r.event_id, r.user_id, m.value->>'channel_id',
          'queued', ?4, 0, ?5, ?4, ?4, r.id, m.value->>'step_id', m.value->>'transactional'
        FROM flow_runs r, json_each(?3) m
-       WHERE ${stillThere}
+       WHERE ${stillThere} AND ${stillUnsent('?6')}
        ON CONFLICT (id) DO NOTHING`,
     ).bind(
       run.id,
@@ -235,12 +319,25 @@ export async function advanceRun(
       JSON.stringify(messages),
       now,
       now + limits.leaseQueuedMs,
+      unsent,
     ),
+    // Also one of this very move: with no wait in between it has not gone out.
+    ...(replaced.length === 0
+      ? []
+      : [
+          env.DB.prepare(
+            `UPDATE deliveries SET status = 'skipped', reason = 'replaced', last_error = NULL,
+               lease_until = NULL, updated_at = ?3
+             WHERE id IN (SELECT value FROM json_each(?4)) AND status IN ('scheduled', 'queued')
+               AND ${stillUnsent('?4')}
+               AND EXISTS (SELECT 1 FROM flow_runs r WHERE ${stillThere})`,
+          ).bind(run.id, run.step_id, now, unsent),
+        ]),
     // Last: from here on the run no longer stands where it was.
     env.DB.prepare(
       `UPDATE flow_runs AS r SET status = ?3, step_id = ?4, due_at = ?5, lease_until = NULL, updated_at = ?6,
          transactional = ?7
-       WHERE ${stillThere}`,
+       WHERE ${stillThere} AND ${stillUnsent('?8')}`,
     ).bind(
       run.id,
       run.step_id,
@@ -253,13 +350,21 @@ export async function advanceRun(
       )
         ? 1
         : 0,
+      unsent,
     ),
   ])
-  // Another copy was faster, or the run ended meanwhile.
-  if (results.at(-1)?.meta.changes === 0) return
+  if (results.at(-1)?.meta.changes === 0) {
+    // Another copy was faster, or the run ended meanwhile.
+    if (replaced.length === 0) return
+    // Or a message went out meanwhile. A run that has moved on is not claimed again.
+    if (tries < 3) return advanceRun(env, id, now, tries + 1)
+    throw new Error('A message the flow asks about kept changing.')
+  }
   await publishDeliveries(
     env,
-    messages.map((message) => message.id),
+    messages
+      .filter((message) => !replaced.includes(message.id))
+      .map((message) => message.id),
   )
 }
 

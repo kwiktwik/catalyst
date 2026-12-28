@@ -388,6 +388,7 @@ const chosen: ReadonlySet<string> = new Set<ReasonCode>([
   'unless_event_happened',
   'rule_off',
   'exit_event_happened',
+  'replaced',
   'flow_off',
   'removed_from_flow',
   'version_stopped',

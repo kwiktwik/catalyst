@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { type ReactNode, useState } from 'react'
 import { Link } from 'react-router'
 import type { DraftStep, FlowDraft } from '../../worker/flows/definition'
+import { keyLabel, type RunKey, runKeyWords } from '../../worker/flows/key'
 import { conditionText, durationLabel } from '../../worker/flows/words'
 import { api, live, unwrap } from '../api'
 import { HeldList, useLiveList } from '../live-list'
@@ -35,6 +36,7 @@ type At = {
   entered_at: string
   wait_ends_at: string
   version: number | null
+  key: RunKey | null
 }
 
 const count = (number: number) => number.toLocaleString()
@@ -80,6 +82,9 @@ function StepPeople({
           >
             {at.user_id}
           </Link>
+          {at.key ? (
+            <p className="[overflow-wrap:anywhere]">{runKeyWords(at.key)}</p>
+          ) : null}
           <p className="text-xs text-muted">
             Came in {formatTime(at.entered_at)}
             {at.version === null || at.version === liveVersion
@@ -139,6 +144,7 @@ type Counted = { waiting: number; passed: number }
 function PlainStep({
   step,
   counted,
+  all,
   channels,
   kinds,
   open,
@@ -146,12 +152,13 @@ function PlainStep({
 }: {
   step: DraftStep
   counted: Counted | undefined
+  all: DraftStep[]
   channels: Channel[]
   kinds: Kind[]
   open: string | null
   onOpen: (stepId: string) => void
 }) {
-  const { title, detail } = stepWords(step, channels, kinds)
+  const { title, detail } = stepWords(step, channels, kinds, all)
   const { waiting, passed } = counted ?? { waiting: 0, passed: 0 }
   return (
     <Card
@@ -267,7 +274,7 @@ export function FlowPeople({
   const waitWords = (seconds: number | null) =>
     seconds === null ? 'Wait' : `Wait ${durationLabel(seconds)}`
   const title = step
-    ? stepWords(step, channels, kinds).title
+    ? stepWords(step, channels, kinds, definition.steps).title
     : waitWords(before?.wait_seconds ?? null)
   const { trigger } = definition
 
@@ -284,6 +291,11 @@ export function FlowPeople({
           and {trigger.conditions.map(conditionText).join(' and ')}
         </p>
       ) : null}
+      {definition.key ? (
+        <p className="text-muted [overflow-wrap:anywhere]">
+          One run per {keyLabel(definition.key)}
+        </p>
+      ) : null}
       <p className="mt-1 text-muted">came in {count(entered)}</p>
     </div>
   )
@@ -291,6 +303,7 @@ export function FlowPeople({
     <PlainStep
       step={one}
       counted={counts.get(one.id)}
+      all={definition.steps}
       channels={channels}
       kinds={kinds}
       open={open}

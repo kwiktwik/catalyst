@@ -295,6 +295,11 @@ export function TestPanel({
     )
   }
   const messages = tried?.path.filter((at) => at.type === 'message') ?? []
+  const assumed = new Set(
+    tried?.path.flatMap((at) =>
+      at.type === 'condition' && at.note ? [at.note] : [],
+    ),
+  )
   return (
     <div className="space-y-6">
       <form
@@ -360,6 +365,11 @@ export function TestPanel({
             )}
           </Callout>
           <section className="space-y-3">
+            {[...assumed].map((note) => (
+              <p key={note} className="text-muted">
+                {note}
+              </p>
+            ))}
             <h3 className="font-semibold">Messages on this path</h3>
             {messages.length === 0 ? (
               <p className="text-muted">None.</p>

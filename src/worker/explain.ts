@@ -1,5 +1,5 @@
-import type { DraftCondition } from './flows/definition'
-import { conditionText, durationLabel } from './flows/words'
+import type { MessageState, ReachState } from './flows/walk'
+import { durationLabel } from './flows/words'
 import { limits } from './limits'
 import type { RunEnd } from './pipeline/flow-runs'
 import type { Outcome } from './pipeline/outcomes'
@@ -221,6 +221,16 @@ export const reasons = {
         'person',
         'Open person',
         'If the message still matters, reach this person another way.',
+      ),
+  },
+  replaced: {
+    sentence: () =>
+      'A condition of the flow asked for this message before it had gone out, and the person went the way for that. So it was stopped, and they do not get both.',
+    fix: () =>
+      at(
+        'flow',
+        'Open flow',
+        'Nothing is wrong. To give the message more time, make the wait before the condition longer.',
       ),
   },
   removed_from_flow: {
@@ -555,6 +565,10 @@ export function exitEventSentence(eventName: string): string {
 export const enteredRecentlySentence =
   'The person entered this flow a short while ago, and it does not take them in again that soon.'
 
+/** A flow with a key needs its value in the event. */
+export const keyMissingSentence = (key: string): string =>
+  `This event has no usable ${key}, and the flow needs one to know which run it is about.`
+
 /** Why a flow's "has done X since entering" does not hold. */
 export function eventConditionSentence(condition: {
   event: string
@@ -563,6 +577,37 @@ export function eventConditionSentence(condition: {
   return condition.op === 'happened'
     ? `${condition.event} has not happened since this event.`
     : `${condition.event} happened since this event.`
+}
+
+const foundWords: Record<MessageState, string> = {
+  not_sent: 'was not sent',
+  sent: 'was sent, or may have been',
+  delivered: 'was delivered, not read',
+  read: 'was read',
+}
+
+/** What a condition found when it asked for a message. `name` is "the message in step 2". */
+export function messageFoundSentence(name: string, state: MessageState) {
+  return `${name.charAt(0).toUpperCase()}${name.slice(1)} ${foundWords[state]}.`
+}
+
+/** What a condition found when it asked whether the person can be reached. */
+export function reachFoundSentence(medium: string, state: ReachState): string {
+  switch (state) {
+    case 'reachable':
+      return `The person could be reached on ${medium}.`
+    case 'no_address':
+      return `The person has no address for ${medium}.`
+    case 'unsubscribed':
+      return reasons.unsubscribed.sentence(medium)
+  }
+}
+
+/** For Test, which sends nothing: what it takes a message for that a condition asks about. */
+export function assumedSentence(name: string, sends: boolean): string {
+  return sends
+    ? `Test counts ${name} as sent, delivered and not read.`
+    : `Test counts ${name} as not sent, because it would be skipped.`
 }
 
 export const sampleSentence =
@@ -594,7 +639,14 @@ export function noListenerSentence(eventName: string): string {
 export type FlowMoment =
   | { what: 'entered' }
   | { what: 'waited'; seconds: number }
-  | { what: 'checked'; conditions: DraftCondition[]; held: boolean }
+  | {
+      what: 'checked'
+      /** The condition in words. */
+      asked: string
+      held: boolean
+      /** What it found of messages and mediums, a sentence for each. */
+      found: string[]
+    }
   /** `reason` is `null` for who came to the end. */
   | { what: 'left'; reason: string | null }
 
@@ -616,7 +668,10 @@ export function flowMomentSentence(moment: FlowMoment): string {
     case 'waited':
       return `Waited ${durationLabel(moment.seconds)}.`
     case 'checked':
-      return `Checked "${moment.conditions.map(conditionText).join(' and ')}": ${moment.held ? 'yes' : 'no'}.`
+      return [
+        `Checked "${moment.asked}": ${moment.held ? 'yes' : 'no'}.`,
+        ...moment.found,
+      ].join(' ')
     case 'left':
       if (moment.reason === null) return 'Came to the end of the flow.'
       return Object.hasOwn(leftSentences, moment.reason)

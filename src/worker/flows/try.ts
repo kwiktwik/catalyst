@@ -1,19 +1,24 @@
 import { type ChannelAdapter, getChannel } from '../channels'
 import type { Bindings } from '../env'
 import {
+  assumedSentence,
   conditionSentence,
   enteredRecentlySentence,
   eventConditionSentence,
   exitEventSentence,
   type Fix,
+  keyMissingSentence,
+  messageFoundSentence,
+  reachFoundSentence,
   tooOldForFlowSentence,
 } from '../explain'
 import { isoTime } from '../http'
 import { type CapStanding, readCap } from '../message-cap'
-import { laterUnlessEvent } from '../pipeline/dispatch'
+import { eventsSince } from '../pipeline/flow-runs'
 import { type Condition, type MatchInput, tooOld } from '../pipeline/match'
 import type { PreviewField } from '../pipeline/message'
 import { ruleOutcome } from '../pipeline/outcomes'
+import { reachOn } from '../reach'
 import {
   fillMessage,
   messageStops,
@@ -24,7 +29,10 @@ import {
 } from '../rule-check'
 import { opensAt, type SendHours } from '../send-hours'
 import type { ChannelRow } from '../services/channels'
-import type { Flow, FlowStep, StepCondition } from './definition'
+import type { DraftStep, Flow, FlowStep, StepCondition } from './definition'
+import { keyValueSql, startValueSql } from './key'
+import { type MessageState, messageHolds } from './walk'
+import { messageName } from './words'
 
 /**
  * Test: the way one stored event would take its person through a flow, if
@@ -64,6 +72,8 @@ export type PathStep =
       type: 'condition'
       took: 'yes' | 'no'
       checks: Checked[]
+      /** What Test takes the messages for that it asks about, `null` when it asks for none. */
+      note: string | null
     }
   | { step_id: string; type: 'end' }
 
@@ -112,8 +122,20 @@ export async function tryFlow(
     properties: parseObject(event.properties),
     traits: parseObject(profile?.traits),
   }
-  const happened = (name: string) =>
-    laterUnlessEvent(env, productId, event.userId, name, event.occurredAt)
+  const who = { productId, userId: event.userId }
+  const same = { key: flow.key, eventId: event.eventId }
+  const happened = async (name: string) => {
+    const { occurredAt } = event
+    const did = await eventsSince(
+      env,
+      productId,
+      event.userId,
+      [name],
+      occurredAt,
+      same,
+    )
+    return did.has(name)
+  }
 
   const stops: FlowStop[] = []
   if (tooOld(event.occurredAt, event.receivedAt)) {
@@ -131,12 +153,33 @@ export async function tryFlow(
       },
     })
   }
+  // The run needs a value of its own.
+  const value =
+    flow.key === undefined
+      ? null
+      : await env.DB.prepare(
+          `SELECT ${keyValueSql('e.properties', '?3')} AS value FROM events e
+           WHERE e.product_id = ?1 AND e.event_id = ?2`,
+        )
+          .bind(productId, event.eventId, flow.key)
+          .first<string | null>('value')
+  if (flow.key !== undefined && value === null) {
+    stops.push({
+      code: 'condition_failed',
+      sentence: keyMissingSentence(flow.key),
+      fix: {
+        text: 'Send the property with this event, or leave the key out of the flow.',
+        link: null,
+      },
+    })
+  }
   if (flow.no_reentry_seconds !== undefined) {
     // Not the run this event started itself: Test asks about the event as if it came in now.
     const entered = await env.DB.prepare(
-      `SELECT 1 FROM flow_runs
+      `SELECT 1 FROM flow_runs r
        WHERE product_id = ?1 AND user_id = ?2 AND flow_id = ?3 AND event_id <> ?4
-         AND created_at > ?5 LIMIT 1`,
+         AND created_at > ?5
+         AND (?6 IS NULL OR ${startValueSql('r', '?6')} = ?7) LIMIT 1`,
     )
       .bind(
         productId,
@@ -144,6 +187,8 @@ export async function tryFlow(
         flowId,
         event.eventId,
         now - flow.no_reentry_seconds * 1000,
+        flow.key ?? null,
+        value,
       )
       .first()
     if (entered) {
@@ -166,7 +211,30 @@ export async function tryFlow(
     })
   }
 
+  /** The messages on the path so far: whether they would send. */
+  const sends = new Map<string, boolean>()
+  const nameOf = (stepId: string) =>
+    messageName(flow.steps as DraftStep[], stepId)
+
   async function check(condition: StepCondition): Promise<Checked> {
+    if ('message' in condition) {
+      const { message: asked, op } = condition
+      const state: MessageState = sends.get(asked) ? 'delivered' : 'not_sent'
+      return messageHolds(op, state)
+        ? { holds: true, sentence: null }
+        : {
+            holds: false,
+            sentence: messageFoundSentence(nameOf(asked), state),
+          }
+    }
+    if ('medium' in condition) {
+      const { medium, transactional } = condition
+      const found = await reachOn(env, who, input.traits, medium)
+      const state = transactional ? found.transactional : found.marketing
+      return state === 'reachable'
+        ? { holds: true, sentence: null }
+        : { holds: false, sentence: reachFoundSentence(medium, state) }
+    }
     const sentence = !('event' in condition)
       ? failedValue(condition, input)
       : (await happened(condition.event)) === (condition.op === 'happened')
@@ -232,13 +300,28 @@ export async function tryFlow(
         case 'wait':
           path.push({ step_id: step.id, type: 'wait', seconds: step.seconds })
           break
-        case 'message':
-          path.push(await message(step))
+        case 'message': {
+          const at = await message(step)
+          sends.set(step.id, at.type === 'message' && at.stops.length === 0)
+          path.push(at)
           break
+        }
         case 'condition': {
           const checks = await Promise.all(step.all.map(check))
           const took = checks.every(({ holds }) => holds) ? 'yes' : 'no'
-          path.push({ step_id: step.id, type: 'condition', took, checks })
+          const asked = step.all.flatMap((one) =>
+            'message' in one ? [one.message] : [],
+          )
+          const notes = [...new Set(asked)].map((id) =>
+            assumedSentence(nameOf(id), sends.get(id) === true),
+          )
+          path.push({
+            step_id: step.id,
+            type: 'condition',
+            took,
+            checks,
+            note: notes.join(' ') || null,
+          })
           if (!(await walk(step[took]))) return false
           break
         }
