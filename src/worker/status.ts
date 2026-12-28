@@ -450,6 +450,8 @@ function stoppedMessages(
         held_until: null,
         delivered_at: null,
         read_at: null,
+        bounced_at: null,
+        complained_at: null,
         flow_id: top.step_id === null ? null : top.rule_id,
         rule_deleted: !sourceOf.has(top.rule_id),
         channel_removed: !channelIds.has(top.channel_id),
@@ -549,6 +551,7 @@ function findProblems(
 const detailCodes: ReasonCode[] = [
   'missing_variable',
   'no_address',
+  'address_bounced',
   'unsubscribed',
 ]
 

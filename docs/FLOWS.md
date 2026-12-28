@@ -112,12 +112,13 @@ So a second channel can take over from the first: message, wait, condition with 
 **What is not known counts as sent.** A message that is being sent at that moment, and one with a try that ended without an answer (a timeout, a lost connection, a crash in the middle: `deliveries.may_be_sent`), may have reached the person. So `not_sent` does not hold for it, also when a later try was refused. The person may then get neither message, and never gets two.
 
 - The message must come before the condition on every way there. Another one is a problem of the check.
-- `delivered` and `read` about a channel whose kind reports neither (it has no `callback`, docs/CHANNELS.md) are a problem.
-- A channel whose delivery updates are not set up yet (docs/CHANNELS.md) reports nothing either, so `delivered` and `read` never hold for it. The check does not see that.
+- `delivered` and `read` about a channel whose kind reports neither (it has no `callback`, docs/CHANNELS.md) are a problem. So is `read` about a kind that reports only deliveries, like email, and `delivered` about an email channel that never had a report.
+- A message that bounced for good counts as not sent, so another channel can take over.
+- Any other channel whose delivery updates are not set up yet (docs/CHANNELS.md) reports nothing either, so `delivered` and `read` never hold for it. The check does not see that.
 - `not_delivered` and `not_read` also hold for a message that went out and was not reported yet. Whoever is sent another message then can get both. Only `not_sent` rules that out.
 - No wait between the message and the condition is a warning: Catalyst may not know yet. Nothing has gone out by then, so on the side for `not_sent` the message is always stopped.
 - The answer is given once. A report that comes later does not take the person to the other side.
-- `reachable` knows the address and the unsubscribes at that moment. It does not look at the message cap, a missing value or whether a channel for that medium is connected.
+- `reachable` knows the address, whether it bounced, and the unsubscribes at that moment. It does not look at the message cap, a missing value or whether a channel for that medium is connected.
 - While `transactional` is switched off every unsubscribe stops every message, and `reachable` with `transactional` says the same.
 - Test takes each message that would go out as sent, delivered and not read, and one that would be skipped as not sent. Its `note` on the condition says so.
 - `flow_run_steps.found` keeps what the condition found, and the person's timeline says it.
@@ -204,7 +205,7 @@ Test takes one stored event of the trigger's name and walks the draft as if ever
 
 - Only channels that send to `trait`, like `email`, take part. A kind with no address, like a webhook, never does.
 - It ignores allowed hours and the message cap, and counts for nothing.
-- Everything that can be refused is refused before the first message: a draft with problems, a wrong address, an address that unsubscribed.
+- Everything that can be refused is refused before the first message: a draft with problems, a wrong address, an address that unsubscribed or bounced.
 - The answer is `{ messages: [{ step_id, sent, reason }] }`. These messages are not rows in `deliveries`, and their unsubscribe link is the test user's.
 
 ## Publishing and turning off
@@ -330,7 +331,7 @@ Before every send, retries included, `dispatch` looks at the run, not at the flo
 
 A message that a condition [found not sent](#asking-about-a-message-and-about-reaching-someone) is skipped as `replaced` at that moment, before it falls due.
 
-Then come its allowed hours, and the checks of a rule's message: channel, address, unsubscribed, missing value, message cap. A transactional one goes by its kind in two of them (docs/UNSUBSCRIBE.md, "Kind of message"). A skipped message does not end the flow.
+Then come its allowed hours, and the checks of a rule's message: channel, address, bounced, unsubscribed, missing value, message cap. A transactional one goes by its kind in two of them (docs/UNSUBSCRIBE.md, "Kind of message"). A skipped message does not end the flow.
 
 Exit events are looked for when they arrive, when a run goes on, and before a send, so the order in which events arrive does not matter.
 

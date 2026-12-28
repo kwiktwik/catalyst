@@ -6,8 +6,8 @@ import { noAnswerSentence, type SignedTarget, signedPost } from '../signed-post'
 
 /**
  * Message events (docs/MESSAGE_EVENTS.md): what became of a message, and who
- * unsubscribed or subscribed again, posted to the customer's own server. A
- * trigger on `deliveries` and `suppressions.ts` store each one with the change
+ * unsubscribed, subscribed again or has an address that bounced, posted to the customer's own server. A
+ * trigger on `deliveries` and `suppressions.ts` or `bounces.ts` store each one with the change
  * itself. The cron finds the products that have some due, and the
  * `catalyst-sends` consumer posts them, a page at a time.
  */

@@ -100,6 +100,8 @@ function messageJson(
     sent_at: delivery.sent_at,
     delivered_at: delivery.delivered_at,
     read_at: delivery.read_at,
+    bounced_at: delivery.bounced_at,
+    marked_as_spam_at: delivery.complained_at,
     created_at: delivery.created_at,
     url: screen(context, `messages/${encodeURIComponent(delivery.id)}`),
     [dataKey]: {
@@ -387,11 +389,11 @@ const channelTools: Tool[] = [
     name: 'get_channel_setup',
     title: 'Get a channel’s callback setup',
     description:
-      'What to paste at the provider so it reports deliveries, replies and the stops people set there: the callback address, the steps and what is missing. The verify token is not in it; the person copies that from the channel’s page. Only for kinds with "callback": true.',
+      'What to paste at the provider so it reports what became of messages, like deliveries, bounces, replies and stops: the callback address, the steps and what is missing. Secrets are not in it: a person copies the verify token from the channel’s page, and enters a signing secret there. Only for kinds with "callback": true.',
     input: z.strictObject({ channel_id: id('the id of a channel') }),
     ifNotFound: `${channelIds} Only kinds with "callback": true in list_channel_kinds take updates.`,
     async run(context, input) {
-      const { url, ...setup } = await channelCallback(
+      const { url, uses_token, ...setup } = await channelCallback(
         context.env,
         context.productId,
         input.channel_id,
@@ -401,8 +403,12 @@ const channelTools: Tool[] = [
           channel_id: input.channel_id,
           callback_url: url,
           ...setup,
-          verify_token:
-            'Not given to agents. The person copies it from the channel’s page.',
+          ...(uses_token
+            ? {
+                verify_token:
+                  'Not given to agents. The person copies it from the channel’s page.',
+              }
+            : {}),
           url: screen(
             context,
             `channels/${encodeURIComponent(input.channel_id)}/edit`,
@@ -686,7 +692,7 @@ const peopleTools: Tool[] = [
     name: 'get_person',
     title: 'Get a person',
     description:
-      'One person by the user id the app sends: traits, what they unsubscribed from, and their events, messages, steps in flows and unsubscribes together, newest first, 50 a page.',
+      'One person by the user id the app sends: traits, what they unsubscribed from, whether their address bounced, and their events, messages, steps in flows and unsubscribes together, newest first, 50 a page.',
     input: z.strictObject({
       user_id: userId,
       before,
@@ -711,6 +717,8 @@ const peopleTools: Tool[] = [
           updated_at: person.profile?.updated_at ?? null,
           can_unsubscribe_from: person.mediums,
           unsubscribed: person.unsubscribed,
+          /** Nothing goes to these until a person allows it. The address is in the traits. */
+          bounced: person.bounced.map(({ address: _, ...row }) => row),
           /** Those they are in now, each with the steps they wait at. */
           ...(inside
             ? {

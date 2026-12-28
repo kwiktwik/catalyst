@@ -597,11 +597,7 @@ function CallbackPanel({
   const data = info.data
   return (
     <div className="space-y-4">
-      <p>
-        Shows on Messages whether each one was delivered and read, and stops
-        messages to a person who replies STOP or stops them in the messaging
-        app.
-      </p>
+      {data ? <p>{data.does}</p> : null}
       {info.isError ? <ErrorLine message={info.error.message} /> : null}
       {data ? (
         <>
@@ -618,7 +614,9 @@ function CallbackPanel({
             ))}
           </ol>
           <CopyRow label="Callback URL" value={data.url} />
-          <CopyRow label="Verify token" value={data.token} />
+          {data.token === null ? null : (
+            <CopyRow label="Verify token" value={data.token} />
+          )}
           <p className="text-muted">
             {data.last_received_at
               ? `Last update received ${formatTime(data.last_received_at)}.`

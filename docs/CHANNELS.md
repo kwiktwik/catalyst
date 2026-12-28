@@ -13,7 +13,7 @@ Every kind implements one interface. The routes, the screens and the pipeline (d
 | The list of kinds (one import line each)                              | `src/worker/channels/index.ts`                                                                       |
 | The `webhook` kind                                                    | `src/worker/channels/webhook.ts`                                                                     |
 | The `whatsapp_cloud` kind                                             | `src/worker/channels/whatsapp-cloud.ts`, `whatsapp-cloud-templates.ts`, `whatsapp-cloud-callback.ts` |
-| The `email_resend` kind                                               | `src/worker/channels/email-resend.ts`                                                                |
+| The `email_resend` kind                                               | `src/worker/channels/email-resend.ts`, `email-resend-callback.ts`                                    |
 | What templates have in common: match, check, preview                  | `src/worker/channels/templates.ts`                                                                   |
 | AES-256-GCM, HKDF, HMAC                                               | `src/worker/crypto.ts`                                                                               |
 | Table `channels`                                                      | `src/worker/db/schema.ts`, `migrations/0004_channels.sql`                                            |
@@ -107,7 +107,7 @@ Each channel has a card with its name, kind, Working or the error, when it last 
 | `send(input)`                     | One attempt to send one message. It must not retry by itself (retries are rows, PRD section 6) and must finish within `limits.sendTimeoutMs`: pass `AbortSignal.timeout(limits.sendTimeoutMs)` to `fetch`. It returns a `SendResult` and should not throw; a throw is treated as a retryable failure.                                                                            |
 | `normaliseAddress(raw)`           | Optional. One spelling per address, so a reply, a test send and the People search find the person however the trait is written. `null` when it is not an address.                                                                                                                                                                                                                |
 | `listTemplates(config, message?)` | Optional. For a provider that holds approved templates. See "Templates" below.                                                                                                                                                                                                                                                                                                   |
-| `callback`                        | Optional. For a provider that reports deliveries and replies. See "Provider callbacks" below.                                                                                                                                                                                                                                                                                    |
+| `callback`                        | Optional. For a provider that reports deliveries, bounces or replies. See "Provider callbacks" below.                                                                                                                                                                                                                                                                            |
 
 `send` gets:
 
@@ -150,11 +150,13 @@ A kind whose provider holds approved templates implements `listTemplates`. The s
 
 ## Provider callbacks
 
-A kind with `callback` gets a public URL per channel, `<PUBLIC_URL>/v1/callbacks/<channel id>`, and a verify token derived from `ENCRYPTION_KEY` and the channel id. Channels → **Delivery updates** shows both, the adapter's `steps`, and when the last update came.
+A kind with `callback` gets a public URL per channel, `<PUBLIC_URL>/v1/callbacks/<channel id>`, and a verify token derived from `ENCRYPTION_KEY` and the channel id. Channels → **Delivery updates** shows what they are for (`does`), the URL, the token when the provider wants one (`usesToken`), the adapter's `steps`, and when the last update came.
 
-`receive` must prove that the request is the provider's (a signature over the raw body) before it reads it. It returns `ChannelUpdate`s:
+`receive` must prove that the request is the provider's (a signature over the raw body) before it reads it, and refuse one whose signed time is more than 5 minutes from `now` when the provider signs a time. A body is at most 3 MB. `reportsRead: false` says that the provider never reports a message as read, so a flow cannot ask. It returns `ChannelUpdate`s:
 
 - `receipt` (`delivered`, `read`, `failed`) is put on `catalyst-sends` with a 10 second delay, because it can arrive before the send has stored its message id. It is matched by `provider_message_id` inside the channel's product. `failed` turns a `sent` delivery that never arrived to `failed` with the provider's reason. It is not sent again, unless the receipt has `notNow` and the message a slow ladder.
+- `receipt` with `bounced`: the address did not take the message. The message turns to `failed` with the reason `bounced`, also when it was reported as delivered, and nothing more goes to the address (docs/UNSUBSCRIBE.md, "Bounced addresses"). With `temporary` it is only shown on the message.
+- `receipt` with `complained`: the person marked the message as spam. That stops everything on the medium for the address (docs/UNSUBSCRIBE.md, "Complaints").
 - `opt_out` and `opt_in` are a person's `STOP` and `START`, or with `source: 'provider'` the same set in the provider's own app. They write the same `suppressions` rows as an unsubscribe link, for the kind's medium, in the request (docs/UNSUBSCRIBE.md, "STOP and START replies").
 
 ## Credentials
@@ -178,7 +180,7 @@ All under the session cookie (docs/ACCOUNTS.md). Another account's product or ch
 | `DELETE /api/products/:id/channels/:channelId`        | Sets `deleted_at`. `{ ok: true }`. Takes `?revision=`.                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `POST /api/products/:id/channels/:channelId/test`     | `{ to?, message }`. Calls `send` once with a sample event (`catalyst_test`) and user (`catalyst_test_user`), records no delivery (`409 unsubscribed` first, without a send, when `to` belongs to a person of this product who unsubscribed: docs/UNSUBSCRIBE.md), and returns `{ result, channel }`, where `result` is the `SendResult`. `channelBroken` sets status `error` with the reason; a success sets `ok`. `message` is sent as typed: Send test does not render templates (rules do, docs/RULES.md). |
 | `GET /api/products/:id/channels/:channelId/templates` | `{ templates, truncated, manage_url, problem }`, read from the provider now. When the list cannot be read, `templates` is empty and `problem` says why and what to do.                                                                                                                                                                                                                                                                                                                                        |
-| `GET /api/products/:id/channels/:channelId/callback`  | `{ url, token, steps, if_silent, missing, last_received_at }`: what to paste at the provider. `404` for a kind without `callback`.                                                                                                                                                                                                                                                                                                                                                                            |
+| `GET /api/products/:id/channels/:channelId/callback`  | `{ url, does, uses_token, token, steps, if_silent, missing, last_received_at }`: what to paste at the provider. `token` is `null` when the provider wants none. `404` for a kind without `callback`.                                                                                                                                                                                                                                                                                                          |
 
 Errors (`{ error: { code, message } }`):
 
@@ -191,6 +193,7 @@ Errors (`{ error: { code, message } }`):
 | `409`  | `kind_unavailable`                                            | The channel's kind is no longer registered (its file was removed).                                                                                 |
 | `409`  | `config_unreadable`                                           | Send test on a channel whose stored config no longer opens (`ENCRYPTION_KEY` changed). Nothing was sent; the channel is now `error`. Reconnect it. |
 | `409`  | `unsubscribed`                                                | Send test to an address of a person of this product who unsubscribed from the kind's medium. Nothing was sent.                                     |
+| `409`  | `address_bounced`                                             | Send test to an address that bounced for good (docs/UNSUBSCRIBE.md, "Bounced addresses"). Nothing was sent.                                        |
 | `422`  | `verify_failed`                                               | The adapter's `verify` refused; `message` is its reason. Nothing was saved.                                                                        |
 
 ## Kind `webhook`
@@ -359,6 +362,7 @@ Code `131050` ("this recipient has chosen to stop receiving marketing messages")
 | **API key**       | resend.com → API Keys → Create API key. "Sending access" is enough (and safer than "Full access"); restrict it to the domain if you like. |
 | **From**          | `Name <address@your-domain>` or `address@your-domain`, on the verified domain.                                                            |
 | Reply-to          | Optional. One address replies go to.                                                                                                      |
+| Signing secret    | Optional, for "Delivery updates" below. resend.com → Webhooks → the one with this channel's callback URL. It starts with `whsec_`.        |
 
 **Connect** (verify): From must look like `Name <address@domain>` or `address@domain`, and Reply-to, when given, like one address. Then Catalyst calls `GET https://api.resend.com/domains` with the key. `2xx` is ok. `401 restricted_api_key` (a key with sending access only) is also ok: the key is valid. Anything else is refused with Resend's own message (for example "API key is invalid") and nothing is saved. Connect does not check that From is on a verified domain; a send from an unverified domain fails with Resend's message.
 
@@ -376,7 +380,26 @@ Code `131050` ("this recipient has chosen to stop receiving marketing messages")
 
 - `to` is the user's `email` trait. A value not shaped like one address ends `failed: invalid_address` without a call to Resend. A user with no `email` is `skipped: no_address`.
 - `POST https://api.resend.com/emails` with `Authorization: Bearer <key>`, `Idempotency-Key: <delivery id>` and `{ "from", "to": ["<address>"], "subject", "html", "text"?, "reply_to"?, "headers" }`.
-- `providerMessageId` is Resend's `id`. `sent` means Resend accepted the email; delivery, bounce and complaint events are not tracked.
+- `providerMessageId` is Resend's `id`. `sent` means Resend accepted the email. What became of it comes later, through the callback.
+
+### Delivery updates
+
+Off until the **Signing secret** is saved on the channel: until then every report is refused with `403`, and emails read "Accepted by the provider, no delivery report". Channels → **Delivery updates** has the callback URL and the steps: add the URL at resend.com → Webhooks with the events below, copy the signing secret, save it here.
+
+A report is taken only with a valid signature over the raw body (`svix-id`, `svix-timestamp`, `svix-signature`; HMAC-SHA256) and a time within 5 minutes of ours, else `403`. Resend tries again for about a day.
+
+| Event                                              | What Catalyst does                                                                                                         |
+| -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `email.delivered`                                  | The message reads Delivered.                                                                                               |
+| `email.bounced`, `bounce.type` `Permanent`         | The message reads Bounced, with Resend's words. Nothing more goes to the address.                                          |
+| `email.bounced`, any other type                    | Shown on the message until it is delivered. Stops nothing: a `Transient` one may be a full mailbox or an automatic answer. |
+| `email.suppressed`                                 | As a permanent bounce: Resend did not send it, because the address is on its own list.                                     |
+| `email.complained`                                 | The message says that it was marked as spam. Nothing more goes to the address.                                             |
+| Any other, like `email.opened` and `email.clicked` | Nothing. Opens and clicks are not recorded.                                                                                |
+
+- A report about an email that Catalyst did not send changes nothing, so one Resend account can serve other systems too.
+- Reports come twice and out of order. A bounce for good stays, also when "delivered" comes after it.
+- **Resend keeps its own list** of addresses that bounced or complained (Emails → Suppressions). An address that a person allows again in Catalyst has to come off that list too, or the next email comes back as `email.suppressed`.
 
 ### Result mapping
 

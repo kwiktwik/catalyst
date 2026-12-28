@@ -1,6 +1,7 @@
 import { and, eq, gt, isNotNull, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { approvalAsk, approvalButton, approvalDone } from '../approval-words'
+import { listBounced } from '../bounces'
 import { getDb } from '../db/client'
 import {
   type ApprovalAction,
@@ -20,7 +21,12 @@ import { channelTestBody, removeChannel, testChannel } from './channel-writes'
 import { channelSummary, findChannel } from './channels'
 import { flowDetails } from './flow-details'
 import { deleteFlow, publishFlow } from './flows'
-import { deletePerson, readPerson, setSubscription } from './people'
+import {
+  allowBounced,
+  deletePerson,
+  readPerson,
+  setSubscription,
+} from './people'
 import { notFound, Refusal } from './refusal'
 import {
   deleteRule,
@@ -75,6 +81,8 @@ type Stored = {
   revision_now: number | null
   /** When the person of a waiting resubscribe, or their address, unsubscribed. `null`: they are not. */
   unsubscribed_at: number | null
+  /** When the address of the person of a waiting `allow_address` bounced. `null`: it did not. */
+  bounced_at: number | null
 }
 
 /** The row with what its standing depends on. `withUnsubscribe` adds the rest. */
@@ -87,15 +95,24 @@ const storedSelect = `SELECT a.*, k.name AS agent_name, p.email AS decided_by_em
   LEFT JOIN flows f ON f.id = a.target_id AND f.product_id = a.product_id AND f.deleted_at IS NULL
   LEFT JOIN channels c ON c.id = a.target_id AND c.product_id = a.product_id AND c.deleted_at IS NULL`
 
-type Selected = Omit<Stored, 'unsubscribed_at'>
+type Selected = Omit<Stored, 'unsubscribed_at' | 'bounced_at'>
 
 async function withUnsubscribe(env: Bindings, row: Selected): Promise<Stored> {
   const { medium } = parseObject(row.input)
-  const about = row.action === 'resubscribe_person' && row.status === 'pending'
+  const about = (action: ApprovalAction) =>
+    row.action === action && row.status === 'pending'
   return {
     ...row,
+    bounced_at:
+      about('allow_address') && row.user_id !== null
+        ? ((await listBounced(env, row.product_id, row.user_id)).find(
+            (one) => one.medium === medium,
+          )?.bouncedAt ?? null)
+        : null,
     unsubscribed_at:
-      about && row.user_id !== null && typeof medium === 'string'
+      about('resubscribe_person') &&
+      row.user_id !== null &&
+      typeof medium === 'string'
         ? ((
             await lastUnsubscribed(env, {
               productId: row.product_id,
@@ -160,6 +177,9 @@ function changedSince(row: Stored): string | null {
     row.action === 'resubscribe_person'
   ) {
     return 'This person unsubscribed again after the agent asked.'
+  }
+  if (row.bounced_at !== null && row.bounced_at > row.created_at) {
+    return `The address bounced again after the agent asked. ${askAgain}`
   }
   return null
 }
@@ -407,6 +427,11 @@ async function run(
       )
       return { medium, subscribed: true }
     }
+    case 'allow_address': {
+      const { medium } = storedMedium.parse(parseObject(row.input))
+      await allowBounced(env, productId, actor, { userId, medium })
+      return { medium, allowed: true }
+    }
     case 'delete_person':
       return { deleted: await deletePerson(env, productId, actor, userId) }
   }
@@ -635,6 +660,7 @@ async function personDetails(env: Bindings, productId: string, userId: string) {
   return {
     user_id: userId,
     unsubscribed: person.unsubscribed,
+    bounced: person.bounced,
     events: counted?.events ?? 0,
     messages: counted?.messages ?? 0,
   }
@@ -684,7 +710,8 @@ export async function approvalPage(
     about('send_test_message', 'remove_channel')
       ? channelDetails(env, productId, row)
       : null,
-    about('resubscribe_person', 'delete_person') && row.user_id !== null
+    about('resubscribe_person', 'allow_address', 'delete_person') &&
+    row.user_id !== null
       ? personDetails(env, productId, row.user_id)
       : null,
     about('revoke_write_key')

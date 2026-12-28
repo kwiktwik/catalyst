@@ -1,6 +1,7 @@
 import { and, desc, eq, inArray, lt, lte, or, type SQL, sql } from 'drizzle-orm'
 import { z } from 'zod'
-import { addressSpelling, usersWithAddress } from '../addresses'
+import { addressKind, addressSpelling, usersWithAddress } from '../addresses'
+import { allowAddress, listBounced } from '../bounces'
 import { type ChannelAdapter, listChannels, listMediums } from '../channels'
 import { getDb } from '../db/client'
 import {
@@ -25,6 +26,7 @@ import { isoTime } from '../http'
 import { limits } from '../limits'
 import { isMessage } from '../pipeline/converted'
 import {
+  hasComplaint,
   hasUnsubscribed,
   listSuppressions,
   setReach,
@@ -42,17 +44,17 @@ import {
   receivedAtOfUser,
 } from './events'
 import { type DeliveryJson, deliveryJson, joinedSelect } from './messages'
-import { invalid, invalidBefore, timeCursor } from './refusal'
+import { invalid, invalidBefore, Refusal, timeCursor } from './refusal'
 
 /** People and what happened to them, for `/api` and `/mcp`. */
 
-/** A user's traits, the mediums they can be reached on, and what they unsubscribed from. An unknown user is `profile: null`, not an error. */
+/** A user's traits, the mediums they can be reached on, what they unsubscribed from, and whether their address bounced. An unknown user is `profile: null`, not an error. */
 export async function readPerson(
   env: Bindings,
   productId: string,
   userId: string,
 ) {
-  const [[profile], unsubscribed] = await Promise.all([
+  const [[profile], unsubscribed, bounced] = await Promise.all([
     getDb(env)
       .select()
       .from(profiles)
@@ -61,6 +63,7 @@ export async function readPerson(
       )
       .limit(1),
     listSuppressions(env, productId, userId),
+    listBounced(env, productId, userId),
   ])
   return {
     user_id: userId,
@@ -81,6 +84,13 @@ export async function readPerson(
       /** Their address unsubscribed (`/v1/unsubscribe` with `addresses`), not they themselves. */
       by_address: row.byAddress,
       created_at: isoTime(row.createdAt),
+    })),
+    /** The addresses they have now that bounced for good: nothing goes there. */
+    bounced: bounced.map((row) => ({
+      medium: row.medium,
+      address: row.address,
+      reason: row.reason,
+      bounced_at: isoTime(row.bouncedAt),
     })),
   }
 }
@@ -491,6 +501,8 @@ export const reachQuery = z.object({
  * marketing (`unsubscribed`, with its reach), or everything again. A person at
  * the screen sets exactly that, and without a reach stops everything. An agent
  * stops marketing unless it says more, and never takes back what was stopped.
+ * After a complaint nothing goes out until they get everything again, so "no
+ * marketing" is refused: it would change nothing.
  */
 export async function setSubscription(
   env: Bindings,
@@ -528,6 +540,13 @@ export async function setSubscription(
       ])
       return
     }
+    if (wanted === 'marketing' && (await hasComplaint(env, recipient))) {
+      throw new Refusal(
+        409,
+        'complained',
+        'Somebody at this address marked a message as spam, so nothing goes to it. Only "Gets everything" takes that back.',
+      )
+    }
     const { changed, statements } = await setReach(env, recipient, wanted, now)
     await db.batch([recordChange(env, unsubscribed, changed), ...statements])
     return
@@ -536,6 +555,45 @@ export async function setSubscription(
   await db.batch([
     recordChange(env, change, await hasUnsubscribed(env, recipient)),
     ...(await unsuppress(env, recipient, by, now)),
+  ])
+}
+
+/**
+ * Lets messages go again to the address a person has now, after it bounced.
+ * Its own step: `setSubscription` never does it.
+ */
+export async function allowBounced(
+  env: Bindings,
+  productId: string,
+  actor: Actor,
+  { userId, medium }: { userId: string; medium: string },
+): Promise<void> {
+  checkMedium(medium)
+  const adapter = addressKind(medium)
+  if (!adapter) return
+  const now = Date.now()
+  const recipient = { productId, medium, userId }
+  const { changed, statements } = await allowAddress(
+    env,
+    recipient,
+    adapter,
+    now,
+  )
+  await getDb(env).batch([
+    recordChange(
+      env,
+      {
+        productId,
+        actor,
+        action: 'allowed',
+        target: 'user',
+        userId,
+        details: { medium },
+        now,
+      },
+      changed,
+    ),
+    ...statements,
   ])
 }
 

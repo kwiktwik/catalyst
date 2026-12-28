@@ -52,7 +52,7 @@ function kindHelp({ env }: ToolContext, where: string): string[] {
 function askHelp({ env }: ToolContext): string[] {
   if (!previewOn(env, 'message_conditions')) return []
   return [
-    'It may also ask what became of a message before it in the same flow: { "message": "<id of its step>", "op": sent, not_sent, delivered, not_delivered, read or not_read }. Everyone who comes to the condition must have passed that message. "not_sent" holds when it was skipped, failed, or has not gone out yet; one that has not gone out yet is then stopped, so nobody gets both. Put a wait between the message and the condition. "delivered" and "read" need a channel whose provider reports them.',
+    'It may also ask what became of a message before it in the same flow: { "message": "<id of its step>", "op": sent, not_sent, delivered, not_delivered, read or not_read }. Everyone who comes to the condition must have passed that message. "not_sent" holds when it was skipped, failed, or has not gone out yet; one that has not gone out yet is then stopped, so nobody gets both. Put a wait between the message and the condition. "delivered" and "read" need a channel whose provider reports them; email reports no "read".',
     'And whether the person can be reached: { "medium": "<medium of a channel kind>", "op": "reachable" } for a marketing message, with "transactional": true for a transactional one. It holds when they have an address there and nothing stops that kind of message.',
     'So a message on a second channel goes to those the first did not reach: message, wait, condition with not_sent, and the second message in "yes".',
   ]
@@ -107,7 +107,7 @@ export async function guideFor(
           builds
             ? '3. Call request_channel_connection with the kind and the settings you know, never a secret, and give them the link it returns.'
             : `3. Give them this link: ${url}`,
-          '4. After it is connected, call get_channel_setup with its id. If it takes updates from the provider, it returns the address and the steps.',
+          '4. After it is connected, call get_channel_setup with its id. If it takes updates from the provider, it returns the address and the steps. With them Catalyst knows what was delivered, and stops sending to an address that bounced for good or marked a message as spam.',
         ),
         check: 'list_channels shows the channel with "status": "ok".',
       }),

@@ -99,7 +99,7 @@ All need the session and a product of the session's account (`404` otherwise).
 - `GET /api/products/:id/users/:userId/timeline`: that user's events, messages, steps in flows and unsubscribes together, newest first, 50 a page: `{ type: "event", at, event }`, `{ type: "message", at, delivery }`, `{ type: "flow", at, id, flow_id, flow_name, flow_deleted, key, moment }`, `{ type: "unsubscribe", at, medium, source }`. A `moment` is `{ what: "entered" }`, `{ what: "waited", seconds }`, `{ what: "checked", asked, held, found }` (the condition in words, and a sentence for each message or medium it asked about) or `{ what: "left", reason }`, with `reason` `null` for who came to the end; a step that sends is only the message, so a page can hold fewer than 50. An unsubscribe that was undone is gone.
 - `GET /api/products/:id/users/:userId/flows` and `DELETE …/flows/:flowId`: the flows a person is in, and taking them out of one (docs/FLOWS.md).
 - `DELETE /api/products/:id/users/:userId`: removes the user's profile, events and deliveries (docs/RETENTION.md).
-- `POST` and `DELETE /api/products/:id/users/:userId/suppressions/:medium`: unsubscribe the user from a medium, with `?reach=marketing` or `everything` (default), or subscribe them again (docs/UNSUBSCRIBE.md). `400 invalid_medium` for a medium no registered kind has.
+- `POST` and `DELETE /api/products/:id/users/:userId/suppressions/:medium`: unsubscribe the user from a medium, with `?reach=marketing` or `everything` (default), or subscribe them again (docs/UNSUBSCRIBE.md). `400 invalid_medium` for a medium no registered kind has. `409 complained` for `marketing` when somebody at their address marked a message as spam.
 
 ## Screens
 

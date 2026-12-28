@@ -51,14 +51,14 @@ export function equalBytes(a: Uint8Array, b: Uint8Array): boolean {
   return diff === 0
 }
 
-/** HMAC-SHA256 of a UTF-8 message with a UTF-8 secret, as lower-case hex. */
-export async function hmacSha256Hex(
-  secret: string,
+/** HMAC-SHA256 of a UTF-8 message. */
+export async function hmacSha256(
+  secret: Uint8Array<ArrayBuffer>,
   message: string,
-): Promise<string> {
+): Promise<Uint8Array> {
   const key = await crypto.subtle.importKey(
     'raw',
-    encoder.encode(secret),
+    secret,
     { name: 'HMAC', hash: 'SHA-256' },
     false,
     ['sign'],
@@ -68,7 +68,15 @@ export async function hmacSha256Hex(
     key,
     encoder.encode(message),
   )
-  return toHex(new Uint8Array(signature))
+  return new Uint8Array(signature)
+}
+
+/** HMAC-SHA256 of a UTF-8 message with a UTF-8 secret, as lower-case hex. */
+export async function hmacSha256Hex(
+  secret: string,
+  message: string,
+): Promise<string> {
+  return toHex(await hmacSha256(encoder.encode(secret), message))
 }
 
 /** What each key derived from `ENCRYPTION_KEY` is for. One purpose, one key. */

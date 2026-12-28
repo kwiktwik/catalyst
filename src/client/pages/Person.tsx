@@ -36,7 +36,7 @@ import { useFlowsOn, useProductId, useTransactionalOn } from './Product'
 
 type Suppression = {
   medium: string
-  source: 'link' | 'api' | 'dashboard' | 'reply' | 'provider'
+  source: 'link' | 'api' | 'dashboard' | 'reply' | 'provider' | 'complaint'
   /** `marketing`: transactional messages still go out. */
   reach: 'marketing' | 'everything'
   by_address: boolean
@@ -58,6 +58,64 @@ const sourceWords: Record<Suppression['source'], string> = {
   dashboard: 'on the dashboard',
   reply: 'by replying to a message',
   provider: 'in the settings of the messaging app',
+  complaint: 'by marking a message as spam',
+}
+
+type Bounced = {
+  medium: string
+  address: string
+  reason: string
+  bounced_at: string
+}
+
+/** That nothing goes to their address any more, and the way back. A switch below does not change it. */
+function BouncedAddress({
+  productId,
+  userId,
+  bounced,
+}: {
+  productId: string
+  userId: string
+  bounced: Bounced
+}) {
+  const { medium, address } = bounced
+  const queryClient = useQueryClient()
+  const confirm = useConfirm()
+  const toast = useToast()
+  const allow = useMutation({
+    mutationFn: () =>
+      unwrap(
+        api.products[':id'].users[':userId'].bounces[':medium'].$delete({
+          param: { id: productId, userId: encodeURIComponent(userId), medium },
+        }),
+      ),
+    onSuccess: () => toast('Address allowed'),
+    onSettled: () =>
+      queryClient.invalidateQueries({ queryKey: ['user', productId, userId] }),
+  })
+  const ask = async () => {
+    const yes = await confirm({
+      title: `Send to ${address} again?`,
+      body: 'Only when you know that it works now: more bounces harm how all your messages are delivered. The provider may keep its own list of such addresses, so take it off there too.',
+      confirm: 'Allow address',
+    })
+    if (yes) allow.mutate()
+  }
+  return (
+    <div className="mt-3 border-t border-line pt-3">
+      <p className="font-medium text-bad">This address cannot be delivered</p>
+      <p className="text-muted [overflow-wrap:anywhere]">
+        {address} bounced {formatTime(bounced.bounced_at)}, so nothing goes to
+        it, transactional messages included. {bounced.reason}
+      </p>
+      <div className="mt-2">
+        <Button variant="quiet" disabled={allow.isPending} onClick={ask}>
+          Allow this address again
+        </Button>
+      </div>
+      <ErrorLine message={allow.error?.message} />
+    </div>
+  )
 }
 
 function MediumRow({
@@ -65,12 +123,14 @@ function MediumRow({
   userId,
   medium,
   suppression,
+  bounced,
   hasSwitch,
 }: {
   productId: string
   userId: string
   medium: string
   suppression: Suppression | undefined
+  bounced: Bounced | undefined
   hasSwitch: boolean
 }) {
   const queryClient = useQueryClient()
@@ -100,7 +160,9 @@ function MediumRow({
           <p className="text-muted">
             {suppression
               ? `${suppression.by_address ? 'Address unsubscribed' : 'Unsubscribed'}${suppression.reach === 'marketing' ? ' from marketing' : ''} ${formatTime(suppression.created_at)}, ${sourceWords[suppression.source]}`
-              : 'Gets messages'}
+              : bounced
+                ? 'Subscribed'
+                : 'Gets messages'}
           </p>
         </div>
         {hasSwitch && hasKinds ? (
@@ -134,6 +196,13 @@ function MediumRow({
         ) : null}
       </div>
       <ErrorLine message={change.error?.message} />
+      {bounced ? (
+        <BouncedAddress
+          productId={productId}
+          userId={userId}
+          bounced={bounced}
+        />
+      ) : null}
     </li>
   )
 }
@@ -144,11 +213,13 @@ function Subscriptions({
   userId,
   mediums,
   suppressions,
+  bounced,
 }: {
   productId: string
   userId: string
   mediums: string[]
   suppressions: Suppression[]
+  bounced: Bounced[]
 }) {
   const hasKinds = useTransactionalOn()
   const all = [
@@ -170,6 +241,7 @@ function Subscriptions({
             userId={userId}
             medium={medium}
             suppression={suppressions.find((row) => row.medium === medium)}
+            bounced={bounced.find((row) => row.medium === medium)}
             hasSwitch={mediums.includes(medium)}
           />
         ))}
@@ -531,6 +603,7 @@ export function PersonPage() {
       userId={userId}
       mediums={data.mediums}
       suppressions={data.unsubscribed}
+      bounced={data.bounced}
     />
   ) : null
 

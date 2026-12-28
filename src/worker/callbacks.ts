@@ -75,6 +75,7 @@ async function receive(c: Context<AppEnv, '/:channelId'>) {
     config,
     token: await callbackToken(c.env.ENCRYPTION_KEY, row.id),
     peers: peers.map((peer) => parseObject(peer.config_public)),
+    now,
   })
 
   if (result.status === 200 && method !== 'GET') {
@@ -100,19 +101,27 @@ async function receive(c: Context<AppEnv, '/:channelId'>) {
     await applyReplies(c.env, row.product_id, adapter, replies, now)
     const receipts = timed
       .filter((update) => update.type === 'receipt')
-      .map(
-        (update): Receipt => ({
-          id: update.providerMessageId,
+      .map((update): Receipt => {
+        const { providerMessageId: id, at } = update
+        if (update.status === 'complained') {
+          return { id, at, status: update.status }
+        }
+        if (update.status === 'bounced') {
+          const { status, reason, temporary } = update
+          return { id, at, status, reason, temporary }
+        }
+        return {
+          id,
+          at,
           status: update.status,
-          at: update.at,
           reason: update.reason,
           detail: update.detail,
           not_now: update.notNow,
           route: update.route,
           opted_out: update.optedOut,
           address: update.address,
-        }),
-      )
+        }
+      })
     await queueReceipts(c.env, row.product_id, receipts)
   }
   return c.text(result.body ?? '', result.status, {

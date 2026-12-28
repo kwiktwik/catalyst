@@ -1,17 +1,17 @@
 # Message events
 
-What became of each message, posted to your own server: Catalyst sends one signed event when a message is sent, delivered, read, failed or skipped, and when a person unsubscribes or subscribes again. It is off until a URL is set for the product. Without one nothing is stored and nothing is posted.
+What became of each message, posted to your own server: Catalyst sends one signed event when a message is sent, delivered, read, failed or skipped, when a person unsubscribes or subscribes again, and when an address bounces for good. It is off until a URL is set for the product. Without one nothing is stored and nothing is posted.
 
 ## Where the code is
 
-| Part                                                       | File                                                                               |
-| ---------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| Tables `message_event_urls`, `message_events`; the trigger | `src/worker/db/schema.ts`, `migrations/0023_message_events.sql`                    |
-| The events of a subscription                               | `src/worker/suppressions.ts`, `migrations/0026_subscription_events.sql`            |
-| Read, set and remove the URL                               | `src/worker/services/message-events.ts`, `src/worker/api/products.ts`              |
-| Posting and trying again                                   | `src/worker/pipeline/message-events.ts`, called from `scheduled.ts` and `queue.ts` |
-| The signed POST, shared with the `webhook` channel kind    | `src/worker/signed-post.ts`                                                        |
-| The card on Settings                                       | `src/client/pages/Settings.tsx`                                                    |
+| Part                                                       | File                                                                                  |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| Tables `message_event_urls`, `message_events`; the trigger | `src/worker/db/schema.ts`, `migrations/0023_message_events.sql`                       |
+| The events of a subscription                               | `src/worker/suppressions.ts`, `bounces.ts`, `migrations/0026_subscription_events.sql` |
+| Read, set and remove the URL                               | `src/worker/services/message-events.ts`, `src/worker/api/products.ts`                 |
+| Posting and trying again                                   | `src/worker/pipeline/message-events.ts`, called from `scheduled.ts` and `queue.ts`    |
+| The signed POST, shared with the `webhook` channel kind    | `src/worker/signed-post.ts`                                                           |
+| The card on Settings                                       | `src/client/pages/Settings.tsx`                                                       |
 
 ## Set it up
 
@@ -45,7 +45,7 @@ X-Catalyst-Signature: sha256=<hex HMAC-SHA256(secret, timestamp + "." + body)>
 
 - `at` is when it happened. For delivered and read that is the provider's time.
 - `rule` is `null` for a flow's message, `flow` and `step_id` are `null` for a rule's. The name is the one it had at that time.
-- `reason` is set for failed and skipped: the code or sentence that Messages shows (`unsubscribed`, `no_address`, `rule_off`, …).
+- `reason` is set for failed and skipped: the code or sentence that Messages shows (`unsubscribed`, `no_address`, `rule_off`, …). `bounced` is a message that bounced for good; it can come after a `message.delivered`.
 - `provider_message_id` is `null` when the provider gave none.
 - `transactional` says which kind of message it is: `true` for transactional, `false` for marketing (docs/UNSUBSCRIBE.md, "Kind of message").
 - A message on the slow ladder (docs/RULES.md, "Not now for this person") is no failure until the last try, so it can give more than one `message.sent`, each with its own `provider_message_id`.
@@ -61,11 +61,12 @@ X-Catalyst-Signature: sha256=<hex HMAC-SHA256(secret, timestamp + "." + body)>
 
 `subscription.unsubscribed` when a person will get no more messages, or no more marketing, on a medium, `subscription.resubscribed` when they get everything again.
 
-- `source` is how: `link` (the page in a message, or the mail app's button), `reply` (`STOP` and `START`), `provider` (in the messaging app), `dashboard` (a person on the user's page, also when they approved what an agent asked for) or `agent` (an agent unsubscribed them).
+- `source` is how: `link` (the page in a message, or the mail app's button), `reply` (`STOP` and `START`), `provider` (in the messaging app), `dashboard` (a person on the user's page, also when they approved what an agent asked for) or `agent` (an agent unsubscribed them). Two more are about an address: `bounce` (it bounced for good) and `complaint` (a person marked a message as spam). Both say `everything`.
+- **After a `bounce`** `subscription.resubscribed` comes only when a person allows the address again, with source `dashboard`, and not for users who are unsubscribed too. Someone who subscribes again while their address is stopped gives no event, because they still get nothing (docs/UNSUBSCRIBE.md, "Bounced addresses").
 - **Not for your own calls** to `/v1/unsubscribe` and `/v1/resubscribe`: your server knows of those.
 - `reach` is what the person unsubscribed from: `marketing`, and transactional messages still go out, or `everything` (docs/UNSUBSCRIBE.md, "Kind of message"). Someone who goes from one to the other gives another `subscription.unsubscribed` with the new reach. A `resubscribed` always says `everything`, and so does every event while `transactional` is switched off (docs/DEPLOY.md).
-- `user_ids` are the users whose subscription changed, more than one when they share the address a reply came from. It is empty when a `START` took back the unsubscribe of an address no user has.
-- `address` is the one the reply came from, else the one the user has now, in the one spelling of the medium. `null` when there is none, or the users have different ones.
+- `user_ids` are the users whose subscription changed, more than one when they share the address a reply came from, or that bounced. It is empty when no user has the address: a `START` took back its unsubscribe, or it bounced or complained.
+- `address` is the one the reply came from or that bounced or complained, else the one the user has now, in the one spelling of the medium. `null` when there is none, or the users have different ones.
 - `at` is when Catalyst made the change, so sorting by it gives the state that counts now, also when a reply arrived late.
 - A repeat, like a second click on the link, changes nothing and gives no event.
 
@@ -73,7 +74,7 @@ Check the signature as for the `webhook` kind (docs/CHANNELS.md, "Verify the sig
 
 ## How it is posted
 
-The trigger `deliveries_message_events` adds the event to `message_events` in the same write that changes the delivery, so no path that ends a message can forget it, and none is lost when a Worker stops half way. The event of a subscription is written by the functions in `suppressions.ts`, in the batch that changes the rows; every path goes through them and has to say who made the change. SQLite drops a trigger with its table: a migration that makes `deliveries` again has to make the trigger again too.
+The trigger `deliveries_message_events` adds the event to `message_events` in the same write that changes the delivery, so no path that ends a message can forget it, and none is lost when a Worker stops half way. The event of a subscription is written by the functions in `suppressions.ts` and `bounces.ts`, in the batch that changes the rows; every path goes through them and has to say who made the change. SQLite drops a trigger with its table: a migration that makes `deliveries` again has to make the trigger again too.
 
 The every-minute cron queues one message on `catalyst-sends` for each product with events that are due. The consumer claims 20, posts 5 at a time and deletes the ones answered with a `2xx`. A full page asks for the next one at once. So an event arrives about a minute after it happened.
 

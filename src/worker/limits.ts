@@ -45,6 +45,8 @@ export const limits = {
   templateCategory: { timeoutMs: 3000, keptMs: 10 * 60_000, kept: 1000 },
   /** A provider's callback request; Meta sends up to 3 MB. */
   callbackBodyBytes: 3 * 1024 * 1024,
+  /** A signed callback whose own time is further from ours than this is refused, so a copied one is of no use later. */
+  callbackAgeMs: 5 * 60_000,
   /** Receipts in one queue message. */
   receiptsPerMessage: 50,
   /** A receipt waits this long, so the send it is about has stored its id. */

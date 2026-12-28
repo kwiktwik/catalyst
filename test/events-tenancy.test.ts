@@ -36,6 +36,7 @@ it("events of product A never appear in product B: B's events API for A's produc
   expect(await user.json()).toEqual({
     user_id: 'u_1',
     profile: null,
+    bounced: [],
     events: [],
     mediums: expect.any(Array),
     unsubscribed: [],
