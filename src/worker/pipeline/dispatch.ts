@@ -14,7 +14,7 @@ import { limits } from '../limits'
 import { countedBy, countedTo } from '../message-cap'
 import { previewOn } from '../preview'
 import { opensAt, type SendHours } from '../send-hours'
-import { isSuppressed } from '../suppressions'
+import { stopsMessage, unsubscribedReach } from '../suppressions'
 import type { TemplateValues } from '../template'
 import { unsubscribeUrlFor } from '../unsubscribe/token'
 import { eventsSince, isLate, type RunEnd } from './flow-runs'
@@ -65,6 +65,8 @@ type RuleRow = {
   channel_id: string
   message: string
   retry_hours: string | null
+  /** 1 for a transactional message: only an unsubscribe from everything stops it, and it has no unsubscribe link. */
+  transactional: number
   enabled: number
   deleted_at: number | null
   /** Only a flow's message has these. */
@@ -355,6 +357,7 @@ async function flowMessage(
     channel_id: step.channel_id,
     message: JSON.stringify(step.message),
     retry_hours: step.retry_hours ? JSON.stringify(step.retry_hours) : null,
+    transactional: step.transactional ? 1 : 0,
     enabled: 1,
     deleted_at: null,
     send_hours: step.send_hours,
@@ -395,7 +398,7 @@ export async function dispatch(
   } else {
     // A deleted product has no live rule: its waiting deliveries end here.
     rule = await env.DB.prepare(
-      `SELECT r.id, r.name, r.unless_event, r.channel_id, r.message, r.retry_hours, r.enabled, r.deleted_at
+      `SELECT r.id, r.name, r.unless_event, r.channel_id, r.message, r.retry_hours, r.transactional, r.enabled, r.deleted_at
        FROM rules r JOIN products p ON p.id = r.product_id AND p.deleted_at IS NULL
        WHERE r.id = ?1 AND r.product_id = ?2`,
     )
@@ -453,6 +456,7 @@ export async function dispatch(
   }
 
   const traits = parseObject(profile?.traits)
+  const transactional = rule.transactional === 1
 
   // Only a kind with a per-user address has something to unsubscribe from.
   let to: string | null = null
@@ -469,15 +473,19 @@ export async function dispatch(
       medium: adapter.medium,
       userId: row.user_id,
     }
-    if (await isSuppressed(env, recipient, adapter, to)) {
+    const reach = await unsubscribedReach(env, recipient, adapter, to)
+    if (stopsMessage(env, reach, transactional)) {
       return skip(writer, 'unsubscribed', adapter.medium, {
         channelId: channel.id,
         toAddress: to,
       })
     }
-    unsubscribeUrl = await unsubscribeUrlFor(env, recipient)
-    if (unsubscribeUrl === null) {
-      return fail(writer, failures.noUnsubscribeUrl.sentence, null, channel.id)
+    if (!transactional) {
+      unsubscribeUrl = await unsubscribeUrlFor(env, recipient)
+      if (unsubscribeUrl === null) {
+        const { sentence } = failures.noUnsubscribeUrl
+        return fail(writer, sentence, null, channel.id)
+      }
     }
   }
 
@@ -533,7 +541,7 @@ export async function dispatch(
     `UPDATE deliveries SET channel_id = ?2, to_address = ?3, rendered = ?4, updated_at = ?5,
        retry_hours = ?6, first_tried_at = coalesce(first_tried_at, ?5),
        counted_on = ?7, counted_at = CASE WHEN ?7 IS NULL THEN NULL ELSE ?5 END,
-       counted_to = CASE WHEN ?7 IS NULL THEN NULL ELSE ?8 END
+       counted_to = CASE WHEN ?7 IS NULL THEN NULL ELSE ?8 END, transactional = ?9
      WHERE id = ?1 AND status = 'sending' AND NOT EXISTS (
        SELECT 1 FROM message_caps c
        WHERE c.product_id = deliveries.product_id AND c.medium = ?7
@@ -548,8 +556,9 @@ export async function dispatch(
       cappedJson(rendered.message, limits.renderedBytes),
       now,
       rule.retry_hours,
-      rule.not_counted ? null : medium,
+      rule.not_counted || transactional ? null : medium,
       countedTo(adapter, to),
+      rule.transactional,
     )
     .first()
   if (going === null) {

@@ -1,5 +1,6 @@
 import type { Bindings } from '../env'
 import { limits } from '../limits'
+import { previewOn } from '../preview'
 import { toolText } from './tool'
 import { toolsOn } from './tools'
 
@@ -23,7 +24,11 @@ Plain HTTP and JSON, no SDK. \`Authorization: Bearer ck_…\`, a write key. It b
 - \`GET ${origin}/v1/ping\`: checks the key and returns \`product_id\`.
 - \`POST ${origin}/v1/track\`: one event. \`{"event": "order_paid", "user_id": "u_1", "event_id": "order_paid:o_1", "properties": {}}\`. \`202\` means accepted. The same \`event_id\` twice counts once, so a retry is safe.
 - \`POST ${origin}/v1/identify\`: facts about a user. \`{"user_id": "u_1", "traits": {"first_name": "Asha"}}\`. A \`null\` removes one.
-- \`POST ${origin}/v1/unsubscribe\` and \`/v1/resubscribe\`: \`{"user_id": "u_1", "medium": "email"}\`, or \`{"addresses": ["asha@example.com"], "medium": "email"}\` for up to ${limits.addressBatch.items} addresses, also of people the app has not sent yet.
+- \`POST ${origin}/v1/unsubscribe\` and \`/v1/resubscribe\`: \`{"user_id": "u_1", "medium": "email"}\`, or \`{"addresses": ["asha@example.com"], "medium": "email"}\` for up to ${limits.addressBatch.items} addresses, also of people the app has not sent yet.${
+    previewOn(env, 'transactional')
+      ? ' An unsubscribe stops marketing; with `"reach": "everything"` it stops transactional messages, like an order confirmation, too.'
+      : ''
+  }
 - What became of each message comes to a URL of the app's server, signed, once a person sets one in Settings: \`message.sent\`, \`message.delivered\`, \`message.read\`, \`message.failed\` and \`message.skipped\`. So does \`subscription.unsubscribed\` and \`subscription.resubscribed\` when a person, the provider or an agent changes who gets messages, not for your own API calls. The same \`id\` twice is a repeat.
 - A key with limited access may only ping, track, identify and unsubscribe: \`403 key_scope\` for anything else.
 - A body is at most ${limits.requestBodyBytes / 1024} KB, a list of addresses ${limits.addressBatch.bodyBytes / 1024} KB. Send only events that really happen in the app.

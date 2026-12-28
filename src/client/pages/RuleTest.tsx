@@ -212,6 +212,7 @@ function TestRule({ productId, rule }: { productId: string; rule: Rule }) {
                 </ul>
               </>
             )}
+            {tried.note ? <p className="text-muted">{tried.note}</p> : null}
             <div className="flex flex-wrap gap-2">
               {rule.enabled ? null : (
                 <Button

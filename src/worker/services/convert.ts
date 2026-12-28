@@ -52,6 +52,7 @@ function draftFrom(row: RuleRow): FlowDraft {
         ...(row.retryHours === null
           ? {}
           : { retry_hours: JSON.parse(row.retryHours) as number[] }),
+        ...(row.transactional ? { transactional: true as const } : {}),
       },
     ],
   }
@@ -77,6 +78,7 @@ export async function convertRule(
   try {
     const flow = await createFlow(env, productId, actor, body, {
       sourceRuleId: ruleId,
+      keepsKind: true,
     })
     return { flow, made: true }
   } catch (error) {

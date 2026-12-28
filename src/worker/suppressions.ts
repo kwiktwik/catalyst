@@ -8,16 +8,22 @@ import {
   messageEvents,
   messageEventUrls,
   providerResumes,
+  type Reach,
   type SuppressionSource,
   suppressions,
 } from './db/schema'
 import type { Bindings } from './env'
+import { previewOn } from './preview'
 
 /**
  * Who unsubscribed from what (docs/UNSUBSCRIBE.md): a row in `suppressions`
  * stops a user, a row in `address_suppressions` stops an address, whoever has
  * it. `dispatch` reads both before every send. Every write goes through here,
  * and says who made it, so the product's server hears of it.
+ *
+ * Each row has a reach: `marketing` leaves transactional messages, `everything`
+ * leaves none. With `transactional` switched off (`preview.ts`) every row stops
+ * every message, whatever its reach, and is told as `everything`.
  */
 
 export type Recipient = { productId: string; medium: string; userId: string }
@@ -38,18 +44,46 @@ function addressRows(productId: string, medium: string, addresses: string[]) {
   )
 }
 
-/** Whether the user, or the address a message would go to, unsubscribed. */
-export async function isSuppressed(
+/**
+ * Whether a row of `suppressions` stops everything. A reply does, also one an
+ * older Worker wrote over a narrower row. A row from before there was a reach
+ * has the one of its source: a person who set the switch off meant everything,
+ * a link and the API meant marketing.
+ */
+const everythingIn = (table: 'suppressions' | 's' | 'excluded') =>
+  `(${table}.source = 'reply' OR coalesce(${table}.reach = 'everything', ${table}.source = 'dashboard'))`
+
+const reachOf = (everything: number): Reach =>
+  everything === 1 ? 'everything' : 'marketing'
+
+/** The reach a person or the customer's server is told: what the row stops now. */
+export const toldReach = (env: Bindings, reach: Reach): Reach =>
+  previewOn(env, 'transactional') ? reach : 'everything'
+
+/** Whether an unsubscribe with this reach stops the message. */
+export function stopsMessage(
+  env: Bindings,
+  reach: Reach | null,
+  transactional: boolean,
+): boolean {
+  if (reach === null) return false
+  return !transactional || toldReach(env, reach) === 'everything'
+}
+
+/** The wider reach of what the user, and the address a message would go to, unsubscribed from. `null`: neither did. */
+export async function unsubscribedReach(
   env: Bindings,
   { productId, medium, userId }: Recipient,
   adapter: ChannelAdapter,
   to: string | null,
-): Promise<boolean> {
+): Promise<Reach | null> {
   const row = await env.DB.prepare(
-    `SELECT 1 AS hit FROM suppressions WHERE product_id = ?1 AND medium = ?2 AND user_id = ?3
+    `SELECT ${everythingIn('suppressions')} AS everything FROM suppressions
+       WHERE product_id = ?1 AND medium = ?2 AND user_id = ?3
      UNION ALL
-     SELECT 1 FROM address_suppressions WHERE product_id = ?1 AND medium = ?2 AND address = ?4
-     LIMIT 1`,
+     SELECT reach IS 'everything' FROM address_suppressions
+       WHERE product_id = ?1 AND medium = ?2 AND address = ?4
+     ORDER BY everything DESC LIMIT 1`,
   )
     .bind(
       productId,
@@ -57,8 +91,8 @@ export async function isSuppressed(
       userId,
       to === null ? null : addressSpelling(adapter, to),
     )
-    .first<{ hit: number }>()
-  return row !== null
+    .first<{ everything: number }>()
+  return row && reachOf(row.everything)
 }
 
 /**
@@ -71,19 +105,19 @@ export async function unsubscribedAt(
   productId: string,
   adapter: ChannelAdapter,
   address: string,
-): Promise<{ userId: string | null } | null> {
+): Promise<{ userId: string | null; reach: Reach } | null> {
   const users = await usersWithAddress(env, productId, adapter, address)
-  return env.DB.prepare(
-    `SELECT user_id AS userId FROM suppressions
+  const row = await env.DB.prepare(
+    `SELECT user_id AS userId, ${everythingIn('suppressions')} AS everything FROM suppressions
      WHERE product_id = ?1 AND medium = ?2 AND user_id IN (
        SELECT value FROM json_each(?3)
        UNION
        SELECT user_id FROM deliveries WHERE product_id = ?1 AND provider_address = ?4
      )
      UNION ALL
-     SELECT NULL FROM address_suppressions
+     SELECT NULL, reach IS 'everything' FROM address_suppressions
      WHERE product_id = ?1 AND medium = ?2 AND address = ?4
-     ORDER BY userId DESC LIMIT 1`,
+     ORDER BY everything DESC, userId DESC LIMIT 1`,
   )
     .bind(
       productId,
@@ -91,7 +125,8 @@ export async function unsubscribedAt(
       JSON.stringify(users),
       addressSpelling(adapter, address),
     )
-    .first<{ userId: string | null }>()
+    .first<{ userId: string | null; everything: number }>()
+  return row && { userId: row.userId, reach: reachOf(row.everything) }
 }
 
 /**
@@ -100,6 +135,12 @@ export async function unsubscribedAt(
  * the one they know of, so it makes no message event.
  */
 export type ChangedBy = SuppressionSource | 'agent'
+
+const rowKey = [
+  suppressions.productId,
+  suppressions.medium,
+  suppressions.userId,
+]
 
 type Statement = BatchItem<'sqlite'>
 type Statements = [Statement, ...Statement[]]
@@ -124,6 +165,7 @@ async function subscriptionEvent(
   type: 'unsubscribed' | 'resubscribed',
   by: ChangedBy,
   who: { userIds: string[]; address?: string | null },
+  reach: Reach,
   now: number,
   changed: SQL,
   /** Whether it is an event with no user too. */
@@ -146,8 +188,8 @@ async function subscriptionEvent(
     db.insert(messageEvents).select(sql`
       SELECT ${`mev_${crypto.randomUUID().replaceAll('-', '')}`}, ${productId}, ${type}, ${now}, '', '', NULL, NULL, '',
         CASE json_array_length(x.ids) WHEN 1 THEN x.ids->>0 ELSE '' END, NULL, NULL,
-        json_object('medium', ${medium}, 'reach', 'everything', 'source', ${by},
-          'user_ids', json(x.ids), 'address', ${address}), 0, ${now}
+        json_object('medium', ${medium}, 'reach', ${toldReach(env, reach)}, 'source', ${by},
+          'user_ids', json(x.ids), 'address', ${address}), NULL, 0, ${now}
       FROM (SELECT json_group_array(u.value) AS ids FROM ${idList(who.userIds)} u WHERE ${changed}) x
       WHERE EXISTS (SELECT 1 FROM message_event_urls m WHERE m.product_id = ${productId})
         AND (json_array_length(x.ids) > 0 OR ${addressChanged})`),
@@ -160,6 +202,15 @@ const ownRow = (
   more: SQL = sql``,
 ) => sql`EXISTS (SELECT 1 FROM suppressions s
   WHERE s.product_id = ${productId} AND s.medium = ${medium} AND s.user_id = u.value ${more})`
+
+/**
+ * Whether an unsubscribe with this reach is news for the user `u.value`: they
+ * have none, or one that stops less.
+ */
+function isNews(env: Bindings, of: Omit<Recipient, 'userId'>, reach: Reach) {
+  const wider = reach === 'everything' && previewOn(env, 'transactional')
+  return sql`NOT ${ownRow(of, wider ? sql.raw(`AND ${everythingIn('s')}`) : undefined)}`
+}
 
 /** The event of a subscribe that removes the rows up to `at`. Who has a newer one is still unsubscribed. */
 function resubscribedEvent(
@@ -182,6 +233,7 @@ function resubscribedEvent(
     'resubscribed',
     by,
     who,
+    'everything',
     now,
     sql`NOT ${ownRow(of, sql`AND s.created_at > ${at}`)} AND NOT ${stays} AND (${ownRow(of)} OR ${gone})`,
     // Nobody has the address yet.
@@ -191,32 +243,99 @@ function resubscribedEvent(
 
 /**
  * The statements, for a batch; the last one is the row. Repeating it keeps the
- * first row, so the person's page shows when the person first unsubscribed and how.
+ * first row, so the person's page shows when the person first unsubscribed and
+ * how. Only one that stops more replaces it: a click on a link never lets
+ * through what a `STOP` stopped.
  */
 export async function suppress(
   env: Bindings,
   recipient: Recipient,
   by: ChangedBy,
+  reach: Reach,
   now: number,
 ): Promise<Statements> {
+  const source = by === 'agent' ? 'api' : by
   const row = getDb(env)
     .insert(suppressions)
-    .values({
-      ...recipient,
-      source: by === 'agent' ? 'api' : by,
-      createdAt: now,
-    })
-    .onConflictDoNothing()
+    .values({ ...recipient, source, createdAt: now, reach })
   const event = await subscriptionEvent(
     env,
     recipient,
     'unsubscribed',
     by,
     { userIds: [recipient.userId] },
+    reach,
     now,
-    sql`NOT ${ownRow(recipient)}`,
+    isNews(env, recipient, reach),
   )
-  return batchOf(...event, row)
+  return batchOf(
+    ...event,
+    reach === 'everything'
+      ? row.onConflictDoUpdate({
+          target: rowKey,
+          set: { source, createdAt: now, reach },
+          setWhere: sql.raw(`NOT ${everythingIn('suppressions')}`),
+        })
+      : row.onConflictDoNothing(),
+  )
+}
+
+/**
+ * The statements that set a person to exactly this reach, as one of the three
+ * states on their page: also from everything back to marketing. The address
+ * they have now is narrowed with them, or it would go on stopping everything.
+ */
+export async function setReach(
+  env: Bindings,
+  recipient: Recipient,
+  reach: Reach,
+  now: number,
+): Promise<{
+  statements: Statements
+  /** Whether this changes anything, for the log: asked before they run. */
+  changed: SQL
+}> {
+  const asked = (news: SQL) =>
+    sql`EXISTS (SELECT 1 FROM (SELECT ${recipient.userId} AS value) u WHERE ${news})`
+  if (reach === 'everything') {
+    return {
+      statements: await suppress(env, recipient, 'dashboard', reach, now),
+      changed: asked(isNews(env, recipient, reach)),
+    }
+  }
+  const { productId, medium, userId } = recipient
+  const addresses = await addressesOf(env, productId, medium, [userId])
+  const wide = and(
+    addressRows(productId, medium, addresses),
+    eq(addressSuppressions.reach, 'everything'),
+  )
+  const news = sql`(NOT ${ownRow(recipient, sql.raw(`AND NOT ${everythingIn('s')}`))}
+    OR EXISTS (SELECT 1 FROM address_suppressions WHERE ${wide}))`
+  const event = await subscriptionEvent(
+    env,
+    recipient,
+    'unsubscribed',
+    'dashboard',
+    { userIds: [userId] },
+    reach,
+    now,
+    news,
+  )
+  const values = { source: 'dashboard', createdAt: now, reach } as const
+  const db = getDb(env)
+  const statements = batchOf(
+    ...event,
+    db
+      .insert(suppressions)
+      .values({ ...recipient, ...values })
+      .onConflictDoUpdate({
+        target: rowKey,
+        set: values,
+        setWhere: sql.raw(everythingIn('suppressions')),
+      }),
+    db.update(addressSuppressions).set({ reach }).where(wide),
+  )
+  return { statements, changed: asked(news) }
 }
 
 /** Whether `unsuppress` has a row to remove, for the log: asked before it runs. */
@@ -254,20 +373,22 @@ export async function unsuppress(
   )
 }
 
-/** Stops these addresses, in their one spelling. Repeating it keeps the first time. */
+/** Stops these addresses, in their one spelling. Repeating it keeps the first time, unless it stops more. */
 export async function suppressAddresses(
   env: Bindings,
   productId: string,
   medium: string,
   addresses: string[],
+  reach: Reach,
   now: number,
 ): Promise<void> {
   await env.DB.prepare(
-    `INSERT INTO address_suppressions (product_id, medium, address, created_at)
-     SELECT ?1, ?2, value, ?4 FROM json_each(?3) WHERE true
-     ON CONFLICT DO NOTHING`,
+    `INSERT INTO address_suppressions (product_id, medium, address, created_at, reach)
+     SELECT ?1, ?2, value, ?4, ?5 FROM json_each(?3) WHERE true
+     ON CONFLICT DO UPDATE SET reach = excluded.reach, created_at = excluded.created_at
+       WHERE excluded.reach = 'everything' AND reach IS NOT 'everything'`,
   )
-    .bind(productId, medium, JSON.stringify(addresses), now)
+    .bind(productId, medium, JSON.stringify(addresses), now, reach)
     .run()
 }
 
@@ -291,6 +412,9 @@ export function unsuppressAddresses(
  *
  * A provider's stop that is older than the last resume there does nothing. A
  * `STOP` that arrives late does stop: the person wrote it to this product.
+ *
+ * A typed `STOP` stops everything. The provider's own switch is about marketing,
+ * and never makes a wider unsubscribe narrower.
  */
 export async function applyReply(
   env: Bindings,
@@ -304,6 +428,7 @@ export async function applyReply(
   const db = getDb(env)
   const { productId, medium } = of
   const users = idList(who.userIds)
+  const reach: Reach = source === 'reply' ? 'everything' : 'marketing'
   if (stop) {
     const stops =
       source === 'provider'
@@ -320,25 +445,26 @@ export async function applyReply(
           'unsubscribed',
           source,
           who,
+          reach,
           now,
-          sql`${stops} AND NOT ${ownRow(of)}`,
+          sql`${stops} AND ${isNews(env, of, reach)}`,
         )),
         db
           .insert(suppressions)
           .select(
-            sql`SELECT ${productId}, ${medium}, u.value, ${source}, ${at} FROM ${users} u WHERE ${stops}`,
+            sql`SELECT ${productId}, ${medium}, u.value, ${source}, ${at}, ${reach} FROM ${users} u WHERE ${stops}`,
           )
           .onConflictDoUpdate({
-            target: [
-              suppressions.productId,
-              suppressions.medium,
-              suppressions.userId,
-            ],
+            target: rowKey,
             set: {
               source: sql`excluded.source`,
-              createdAt: sql`excluded.created_at`,
+              createdAt: sql`max(excluded.created_at, ${suppressions.createdAt})`,
+              reach: sql.raw(
+                `CASE WHEN ${everythingIn('suppressions')} THEN 'everything' ELSE excluded.reach END`,
+              ),
             },
-            setWhere: sql`excluded.created_at > ${suppressions.createdAt}`,
+            setWhere: sql`excluded.created_at > ${suppressions.createdAt}
+              OR ${sql.raw(`(${everythingIn('excluded')} AND NOT ${everythingIn('suppressions')})`)}`,
           }),
       ),
     )
@@ -392,18 +518,24 @@ export type Unsubscribed = {
   medium: string
   source: SuppressionSource
   createdAt: number
+  reach: Reach
   /** Their address unsubscribed, not they themselves. */
   byAddress: boolean
 }
 
-/** What stops a user on the mediums of the registered kinds, one a medium. Their own unsubscribe comes before that of their address. */
+/** What stops a user on the mediums of the registered kinds, one a medium: the one that stops more, and their own before that of their address. */
 export async function listSuppressions(
   env: Bindings,
   productId: string,
   userId: string,
 ): Promise<Unsubscribed[]> {
-  const own = await getDb(env)
-    .select()
+  const rows = await getDb(env)
+    .select({
+      medium: suppressions.medium,
+      source: suppressions.source,
+      createdAt: suppressions.createdAt,
+      everything: sql<number>`${sql.raw(everythingIn('suppressions'))}`,
+    })
     .from(suppressions)
     .where(
       and(
@@ -413,51 +545,62 @@ export async function listSuppressions(
       ),
     )
     .orderBy(asc(suppressions.medium))
+  const own = rows.map(
+    ({ everything, ...row }): Unsubscribed => ({
+      ...row,
+      reach: toldReach(env, reachOf(everything)),
+      byAddress: false,
+    }),
+  )
   const others = listMediums({ perUser: true }).filter(
-    (medium) => !own.some((row) => row.medium === medium),
+    (medium) =>
+      !own.some((row) => row.medium === medium && row.reach === 'everything'),
   )
   const found = await Promise.all(
-    others.map(async (medium) => {
+    others.map(async (medium): Promise<Unsubscribed[]> => {
       const addresses = await addressesOf(env, productId, medium, [userId])
       if (addresses.length === 0) return []
       const rows = await getDb(env)
         .select()
         .from(addressSuppressions)
         .where(addressRows(productId, medium, addresses))
-      return rows.map(({ createdAt }) => ({
-        medium,
-        source: 'api' as const,
-        createdAt,
-        byAddress: true,
-      }))
+      const row = rows.find((one) => one.reach === 'everything') ?? rows[0]
+      if (!row) return []
+      const reach = toldReach(env, row.reach ?? 'marketing')
+      const { createdAt } = row
+      return [{ medium, source: 'api', createdAt, reach, byAddress: true }]
     }),
   )
+  const byAddress = found
+    .flat()
+    .filter(
+      (row) =>
+        row.reach === 'everything' ||
+        !own.some((one) => one.medium === row.medium),
+    )
   return [
-    ...own.map(({ medium, source, createdAt }) => ({
-      medium,
-      source,
-      createdAt,
-      byAddress: false,
-    })),
-    ...found.flat(),
+    ...own.filter((row) => !byAddress.some((one) => one.medium === row.medium)),
+    ...byAddress,
   ].sort((a, b) => a.medium.localeCompare(b.medium))
 }
 
-/** When the user or the address they have now last unsubscribed from the medium, or `null`. */
+/** When the user or the address they have now last unsubscribed from the medium, and what they do not get now. `null`: they get everything. */
 export async function lastUnsubscribed(
   env: Bindings,
   { productId, medium, userId }: Recipient,
-): Promise<number | null> {
+): Promise<{ at: number; reach: Reach } | null> {
   const addresses = await addressesOf(env, productId, medium, [userId])
   const row = await env.DB.prepare(
-    `SELECT max(at) AS at FROM (
-       SELECT created_at AS at FROM suppressions
+    `SELECT max(at) AS at, max(everything) AS everything FROM (
+       SELECT created_at AS at, ${everythingIn('suppressions')} AS everything FROM suppressions
          WHERE product_id = ?1 AND medium = ?2 AND user_id = ?3
        UNION ALL
-       SELECT created_at FROM address_suppressions
+       SELECT created_at, reach IS 'everything' FROM address_suppressions
          WHERE product_id = ?1 AND medium = ?2 AND address IN (SELECT value FROM json_each(?4)))`,
   )
     .bind(productId, medium, userId, JSON.stringify(addresses))
-    .first<{ at: number | null }>()
-  return row?.at ?? null
+    .first<{ at: number | null; everything: number }>()
+  return row?.at == null
+    ? null
+    : { at: row.at, reach: toldReach(env, reachOf(row.everything)) }
 }

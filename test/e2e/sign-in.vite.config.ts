@@ -5,7 +5,8 @@ import { defineConfig } from 'vite'
 
 /**
  * The app as `vite.config.ts` serves it, with the KV binding that turns browser
- * sign-in for agents on, for `sign-in.spec.ts`. Its own local state, because two
+ * sign-in for agents on, for `sign-in.spec.ts`, and with the parts on that
+ * `wrangler.jsonc` leaves out, for `transactional.spec.ts`. Its own local state, because two
  * dev servers cannot share `.wrangler/state`.
  */
 export default defineConfig({
@@ -19,6 +20,10 @@ export default defineConfig({
       inspectorPort: false,
       config: (config) => {
         config.main = './test/e2e/sign-in-worker.ts'
+        config.vars = {
+          ...config.vars,
+          PREVIEW_FEATURES: 'flows,transactional',
+        }
         config.kv_namespaces = [{ binding: 'OAUTH_KV', id: 'e2e-sign-in' }]
       },
     }),

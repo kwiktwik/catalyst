@@ -3,7 +3,7 @@ import { isSame } from '../../worker/flows/same'
 import { conditionText, durationLabel } from '../../worker/flows/words'
 import { retryHoursWords } from '../../worker/retry-hours'
 import { type SendHours, sendHoursWords } from '../../worker/send-hours'
-import { type Difference, labelOf, valueText } from '../differences'
+import { type Difference, kindWords, labelOf, valueText } from '../differences'
 import {
   capWords,
   entryLabels,
@@ -107,6 +107,7 @@ export function flowDifferences(
       ...(step.send_hours
         ? [`Allowed hours: ${hoursWords(step.send_hours)}`]
         : []),
+      ...(step.transactional ? [`Kind of message: ${kindWords(true)}`] : []),
     ].join('\n')
   }
   const old = new Map(before.map((step) => [step.id, step]))
@@ -165,6 +166,12 @@ export function flowDifferences(
         was.send_hours,
         step.send_hours,
         hoursWords,
+      )
+      compare(
+        `${label}, kind of message`,
+        was.transactional,
+        step.transactional,
+        kindWords,
       )
     }
   })

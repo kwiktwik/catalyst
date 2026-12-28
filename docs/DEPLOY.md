@@ -94,9 +94,10 @@ Agents can sign in with the browser once the Worker has the KV binding `OAUTH_KV
 
 `PREVIEW_FEATURES` in `wrangler.jsonc` names the parts that are on, comma separated. The routes of a part that is off answer `404`, as if they were not there, no screen links to it, and its background work does not run. It hides a part that is not finished, and it stops a live one without a rollback. To switch one locally, put the var in `.dev.vars`:
 
-| Name    | What it turns on                                                                              |
-| ------- | --------------------------------------------------------------------------------------------- |
-| `flows` | Flows: the API, the list, the builder and the runs (docs/FLOWS.md). It is in `wrangler.jsonc` |
+| Name            | What it turns on                                                                                                                         |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `flows`         | Flows: the API, the list, the builder and the runs (docs/FLOWS.md). It is in `wrangler.jsonc`                                            |
+| `transactional` | Marking a message transactional, and unsubscribes that leave those (docs/UNSUBSCRIBE.md, "Kind of message"). Not in `wrangler.jsonc` yet |
 
 **To stop every flow at once**, take `flows` out, leaving `"PREVIEW_FEATURES": ""`, and merge that change:
 
@@ -106,6 +107,8 @@ Agents can sign in with the browser once the Worker has the KV binding `OAUTH_KV
 - Put `flows` back, and everything held goes on. What is more than 24 hours late by then is skipped as `held_too_long`.
 
 Prefer this to a rollback: an older Worker loses the messages it finds due. To stop one flow, turn it off in its builder.
+
+**To switch `transactional` on**, add it: `"PREVIEW_FEATURES": "flows,transactional"`. Do it one release after the Worker that knows it, so that a rollback of the switch never meets a Worker that does not. Taken out again, messages already marked stay marked and go out without an unsubscribe link, but every unsubscribe stops them. Do not roll back to a Worker from before it while a message is marked: that one sends it as marketing, with a link and a footer.
 
 ## 4. Deploys: Workers Builds and GitHub Actions
 

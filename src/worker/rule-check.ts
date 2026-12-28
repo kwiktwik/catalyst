@@ -5,6 +5,7 @@ import {
   type Fix,
   type ReasonCode,
   reasons,
+  stillSendsSentence,
   tooOldSentence,
 } from './explain'
 import { limits } from './limits'
@@ -18,7 +19,7 @@ import {
 } from './pipeline/match'
 import { type PreviewField, previewMessage } from './pipeline/message'
 import { ruleOutcome } from './pipeline/outcomes'
-import { isSuppressed } from './suppressions'
+import { stopsMessage, unsubscribedReach } from './suppressions'
 import { unsubscribeUrlFor } from './unsubscribe/token'
 
 /**
@@ -126,17 +127,24 @@ export async function messageStops(
   { traits, fields }: { traits: Json; fields: PreviewField[] },
   /** `null`: none, or the message does not count for it. */
   cap: CapStanding | null,
-): Promise<Stop[]> {
+  transactional: boolean,
+): Promise<{
+  stops: Stop[]
+  /** Why it goes out although the person unsubscribed from marketing. */
+  note: string | null
+}> {
   const stops: Stop[] = []
+  let note: string | null = null
   if (adapter.recipientTrait) {
     const to = sendsTo(adapter, traits)
     if (to === null) {
       stops.push(stop('no_address', adapter.recipientTrait))
     }
     const recipient = { productId, medium: adapter.medium, userId }
-    if (await isSuppressed(env, recipient, adapter, to)) {
+    const reach = await unsubscribedReach(env, recipient, adapter, to)
+    if (stopsMessage(env, reach, transactional)) {
       stops.push(stop('unsubscribed', adapter.medium))
-    }
+    } else if (reach !== null) note = stillSendsSentence(adapter.medium)
   }
   for (const path of new Set(fields.flatMap((field) => field.missing))) {
     stops.push(stop('missing_variable', path))
@@ -144,7 +152,7 @@ export async function messageStops(
   if (cap && cap.sent >= cap.messages) {
     stops.push(stop('frequency_cap', adapter.medium))
   }
-  return stops
+  return { stops, note }
 }
 
 export type TriedRule = {
@@ -152,6 +160,7 @@ export type TriedRule = {
   conditions: string
   unlessEvent: string | null
   message: string
+  transactional: boolean
 }
 
 /**
@@ -173,6 +182,7 @@ export async function tryRule(
       traits: {} as Json,
       fields: [] as PreviewField[],
       stops: [stop('channel_removed')],
+      note: null,
     }
   }
   const { properties, traits, fields } = await fillMessage(
@@ -213,22 +223,24 @@ export async function tryRule(
   ) {
     stops.push(stop('unless_event_happened', rule.unlessEvent))
   }
-  stops.push(
-    ...(await messageStops(
-      env,
-      productId,
-      adapter,
-      event.userId,
-      { traits, fields },
-      await readCap(
-        env,
-        productId,
-        adapter,
-        { userId: event.userId, to: sendsTo(adapter, traits) },
-        now,
-      ),
-    )),
+  const found = await messageStops(
+    env,
+    productId,
+    adapter,
+    event.userId,
+    { traits, fields },
+    rule.transactional
+      ? null
+      : await readCap(
+          env,
+          productId,
+          adapter,
+          { userId: event.userId, to: sendsTo(adapter, traits) },
+          now,
+        ),
+    rule.transactional,
   )
+  stops.push(...found.stops)
   for (const { error } of fields) {
     if (error === null) continue
     stops.push({
@@ -240,7 +252,7 @@ export async function tryRule(
       },
     })
   }
-  return { traits, fields, stops }
+  return { traits, fields, stops, note: found.note }
 }
 
 export type Reach = {

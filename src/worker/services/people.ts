@@ -7,6 +7,8 @@ import {
   deliveries,
   events,
   profiles,
+  type Reach,
+  reaches,
   type SuppressionSource,
 } from '../db/schema'
 import type { Bindings } from '../env'
@@ -19,7 +21,9 @@ import { isMessage } from '../pipeline/converted'
 import {
   hasUnsubscribed,
   listSuppressions,
+  setReach,
   suppress,
+  toldReach,
   unsuppress,
 } from '../suppressions'
 import { deleteUser } from '../user-data'
@@ -65,6 +69,8 @@ export async function readPerson(
     unsubscribed: unsubscribed.map((row) => ({
       medium: row.medium,
       source: row.source,
+      /** `marketing`: they still get transactional messages. */
+      reach: row.reach,
       /** Their address unsubscribed (`/v1/unsubscribe` with `addresses`), not they themselves. */
       by_address: row.byAddress,
       created_at: isoTime(row.createdAt),
@@ -204,6 +210,7 @@ type TimelineItem =
       at: string
       medium: string
       source: SuppressionSource
+      reach: Reach
     }
 
 /** What the version of a flow says about a step somebody passed. `null`: the message says it, or the end of the run. */
@@ -400,7 +407,17 @@ export async function readTimeline(
     const inFlow = flowItemOf.get(`${row.type}.${row.id}`)
     if (inFlow) return [inFlow]
     return row.source
-      ? [{ type: 'unsubscribe', at, medium: row.id, source: row.source }]
+      ? [
+          {
+            type: 'unsubscribe',
+            at,
+            medium: row.id,
+            source: row.source,
+            reach:
+              unsubscribed.find(({ medium }) => medium === row.id)?.reach ??
+              'everything',
+          },
+        ]
       : []
   })
   const last = page.at(-1)
@@ -422,12 +439,23 @@ export function checkMedium(medium: string): void {
   )
 }
 
-/** Turns one medium off (`unsubscribed`) or on again for a person, as the switch on the person's page does. */
+export const reachQuery = z.object({
+  reach: z
+    .enum(reaches, { error: 'Send reach as marketing or everything.' })
+    .optional(),
+})
+
+/**
+ * Sets what a person gets on one medium, as their page does: nothing or no
+ * marketing (`unsubscribed`, with its reach), or everything again. A person at
+ * the screen sets exactly that, and without a reach stops everything. An agent
+ * stops marketing unless it says more, and never takes back what was stopped.
+ */
 export async function setSubscription(
   env: Bindings,
   productId: string,
   actor: Actor,
-  { userId, medium }: { userId: string; medium: string },
+  { userId, medium, reach }: { userId: string; medium: string; reach?: Reach },
   action: 'unsubscribed' | 'resubscribed',
 ): Promise<void> {
   checkMedium(medium)
@@ -443,12 +471,24 @@ export async function setSubscription(
     details: { medium },
     now,
   } as const
-  const by = actor.type === 'agent' ? 'agent' : 'dashboard'
+  const byAgent = actor.type === 'agent'
+  const by = byAgent ? 'agent' : 'dashboard'
   if (action === 'unsubscribed') {
-    await db.batch([
-      ...(await suppress(env, recipient, by, now)),
-      recordChange(env, change),
-    ])
+    const wanted = reach ?? (byAgent ? 'marketing' : 'everything')
+    const told = toldReach(env, wanted)
+    const unsubscribed = {
+      ...change,
+      details: { medium, ...(told === 'marketing' ? { reach: told } : {}) },
+    }
+    if (byAgent) {
+      await db.batch([
+        ...(await suppress(env, recipient, by, wanted, now)),
+        recordChange(env, unsubscribed),
+      ])
+      return
+    }
+    const { changed, statements } = await setReach(env, recipient, wanted, now)
+    await db.batch([recordChange(env, unsubscribed, changed), ...statements])
     return
   }
   // Two rows may go, so the log is asked first whether there is one.

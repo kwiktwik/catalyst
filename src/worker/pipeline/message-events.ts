@@ -65,6 +65,8 @@ type EventRow = {
   provider_message_id: string | null
   reason: string | null
   body: string | null
+  /** `null` on an event from before there was a kind: marketing. */
+  transactional: number | null
 }
 
 function payloadOf(productId: string, row: EventRow) {
@@ -90,6 +92,7 @@ function payloadOf(productId: string, row: EventRow) {
     step_id: row.flow_step_id,
     event_id: row.event_id,
     user_id: row.user_id,
+    transactional: row.transactional === 1,
     provider_message_id: row.provider_message_id,
     reason: row.reason,
   }
@@ -159,7 +162,7 @@ export async function postMessageEvents(
        ORDER BY due_at, rowid LIMIT ${page}
      )
      RETURNING id, type, at, delivery_id, rule_id, rule_name, flow_step_id, event_id,
-       user_id, provider_message_id, reason, body`,
+       user_id, provider_message_id, reason, body, transactional`,
   )
     .bind(productId, now)
     .all<EventRow>()

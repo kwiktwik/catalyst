@@ -1,32 +1,63 @@
 # Unsubscribe
 
-A person who gets a message can stop them, and Catalyst then sends nothing more to that person on that medium. A **medium** is what a channel kind declares (`email`, `whatsapp`; docs/CHANNELS.md). An unsubscribe is for one medium of one product. It is not for one rule or one channel, and it does not reach the person's other mediums or other products.
+A person who gets a message can stop them, and Catalyst then sends that person no more marketing on that medium, or nothing at all: that is the **reach** of the unsubscribe (below, "Kind of message"). A **medium** is what a channel kind declares (`email`, `whatsapp`; docs/CHANNELS.md). An unsubscribe is for one medium of one product. It is not for one rule or one channel, and it does not reach the person's other mediums or other products.
 
 ## Where the code is
 
-| Part                                                            | File                                                                |
-| --------------------------------------------------------------- | ------------------------------------------------------------------- |
-| Table `suppressions`                                            | `src/worker/db/schema.ts`, `migrations/0007_suppressions.sql`       |
-| Table `address_suppressions`                                    | the same, `migrations/0020_address_suppressions.sql`                |
-| Read, add and remove a suppression                              | `src/worker/suppressions.ts`                                        |
-| The token and the link                                          | `src/worker/unsubscribe/token.ts`, `signUnsubscribe` in `crypto.ts` |
-| The public pages `/u/:token`                                    | `src/worker/unsubscribe/routes.ts`, `page.ts`                       |
-| The check before a send                                         | `src/worker/pipeline/dispatch.ts`                                   |
-| `List-Unsubscribe` headers and the email footer                 | `src/worker/channels/email-resend.ts`                               |
-| `POST /v1/unsubscribe`, `POST /v1/resubscribe`                  | `src/worker/ingest/index.ts`                                        |
-| The switches on a person's page, `…/users/:userId/suppressions` | `src/client/pages/Person.tsx`, `src/worker/api/events.ts`           |
+| Part                                                              | File                                                                |
+| ----------------------------------------------------------------- | ------------------------------------------------------------------- |
+| Table `suppressions`                                              | `src/worker/db/schema.ts`, `migrations/0007_suppressions.sql`       |
+| Table `address_suppressions`                                      | the same, `migrations/0020_address_suppressions.sql`                |
+| `reach` in both, and `transactional` on a message                 | the same, `migrations/0028_transactional.sql`                       |
+| Read, add and remove a suppression                                | `src/worker/suppressions.ts`                                        |
+| The token and the link                                            | `src/worker/unsubscribe/token.ts`, `signUnsubscribe` in `crypto.ts` |
+| The public pages `/u/:token`                                      | `src/worker/unsubscribe/routes.ts`, `page.ts`                       |
+| The check before a send                                           | `src/worker/pipeline/dispatch.ts`                                   |
+| `List-Unsubscribe` headers and the email footer                   | `src/worker/channels/email-resend.ts`                               |
+| `POST /v1/unsubscribe`, `POST /v1/resubscribe`                    | `src/worker/ingest/index.ts`                                        |
+| What a person gets, on their page, `…/users/:userId/suppressions` | `src/client/pages/Person.tsx`, `src/worker/api/events.ts`           |
 
 ## The table
 
-`suppressions` has one row per `(product_id, medium, user_id)`, with `created_at` and `source`: `link` (the page or the mail app's button), `api` (`/v1/unsubscribe`), `dashboard` (a person's page), `reply` (a `STOP`) or `provider` (in the settings of the messaging app). Unsubscribing again keeps the first row, except that a newer `STOP` or stop at the provider updates it. Subscribing again deletes it.
+`suppressions` has one row per `(product_id, medium, user_id)`, with `created_at` and `source`: `link` (the page or the mail app's button), `api` (`/v1/unsubscribe`), `dashboard` (a person's page), `reply` (a `STOP`) or `provider` (in the settings of the messaging app). Unsubscribing again keeps the first row, except that a newer `STOP` or stop at the provider updates it, and that one from everything replaces one from marketing. Subscribing again deletes it.
 
 `address_suppressions` has one row per `(product_id, medium, address)`, for an unsubscribe of an address and not of a user (below, "Unsubscribe addresses"). The address is kept in the one spelling of the medium's kind (`normaliseAddress`, docs/CHANNELS.md), so `+91 98765 43210` and `919876543210` are one row. Kinds that share a medium must spell an address the same way.
 
+`reach` in both tables is `marketing` or `everything`. A row from before there was one has `null`: it counts as `everything` when it came from a reply or was set on a person's page, and as `marketing` otherwise (`everythingIn` in `suppressions.ts`).
+
+## Kind of message
+
+A rule's message, or one message step of a flow, is **marketing** unless it is marked **transactional**: `transactional: true` on the rule or the step, "Kind of message" in the editor. Transactional is for what a person waits for because of something they did, like an order confirmation, a receipt or a delivery update. An offer, news or a reminder to buy is marketing, also right after an order.
+
+This part is switched on by `transactional` in `PREVIEW_FEATURES` (docs/DEPLOY.md). A product with no transactional message sees no change either way.
+
+| An unsubscribe with the reach | stops a marketing message | stops a transactional message |
+| ----------------------------- | ------------------------- | ----------------------------- |
+| `marketing`                   | yes                       | no                            |
+| `everything`                  | yes                       | yes                           |
+
+| How the person unsubscribed                        | Reach                                                  |
+| -------------------------------------------------- | ------------------------------------------------------ |
+| The link in a message, the mail app's button       | `marketing`                                            |
+| In the settings of the messaging app (`provider`)  | `marketing`                                            |
+| A typed `STOP` (`reply`)                           | `everything`                                           |
+| `/v1/unsubscribe`, by user or by address; an agent | what the call says in `reach`, `marketing` when absent |
+| A person's page                                    | the state chosen there                                 |
+
+- **The wider one counts.** With a row for the user and one for the address, the one that stops more decides. A narrower unsubscribe never takes back a wider one: a click on the link after a `STOP` changes nothing. Only a person's page sets exactly what is chosen, also from nothing back to no marketing, and then narrows the row of the address they have now.
+- **Subscribing again takes back everything**, whatever the reach was.
+- **A transactional email** has no `List-Unsubscribe` header and no footer. A transactional message that uses `{{ unsubscribe_url }}` is refused, because the link would not stop it: `400` on a rule, a problem on a flow, which cannot be published with it.
+- **A template the provider lists as marketing** cannot be a transactional message (docs/CHANNELS.md, "Templates"). A rule that is on is refused, and a flow with it has a problem and is not published.
+- It is not counted by the message cap and not stopped by it, and goes out first when more is due than one minute can send (docs/RULES.md). Allowed hours hold for it only when its step has them.
+- Turning on a rule, or publishing a flow, with transactional messages asks first and says how many there are. The log keeps the number (docs/CHANGES.md).
+
+**With the switch off** nothing can be marked. A message marked before stays marked, and can be taken back. Until the switch is on again **every** unsubscribe stops it, whatever its reach, so nobody who unsubscribed gets it. It still has no link and no footer, is not counted, and goes first: it never turns into a marketing message without a word. Unsubscribes keep their reach in the table; screens and events say `everything`, which is what they stop then.
+
 ## The check
 
-`dispatch` looks for a row of the user, and for one of the address it is about to send to, on every attempt, after it found the address and before it renders the message. A row ends the delivery `skipped: unsubscribed` and the channel is not called. So a delivery that was waiting, or was between two retries, is skipped too when its time comes. A kind with no `recipientTrait` (the webhook) has no check and no link, even when a row for its medium exists.
+`dispatch` looks for a row of the user, and for one of the address it is about to send to, on every attempt, after it found the address and before it renders the message. A row whose reach covers the message ends the delivery `skipped: unsubscribed` and the channel is not called. So a delivery that was waiting, or was between two retries, is skipped too when its time comes. A kind with no `recipientTrait` (the webhook) has no check and no link, even when a row for its medium exists.
 
-**Send test** on a channel starts from an address, not a user. It looks for people of the product who have that address, however it is written, and answers `409 unsubscribed` without a send when one of them, or the address itself, unsubscribed from the kind's medium (`unsubscribedAt` in `suppressions.ts`). The link in a test message is for the sample user `catalyst_test_user`, so using it unsubscribes nobody real.
+**Send test** on a channel starts from an address, not a user. It looks for people of the product who have that address, however it is written, and answers `409 unsubscribed` without a send when one of them, or the address itself, unsubscribed from the kind's medium (`unsubscribedAt` in `suppressions.ts`). Its message is marketing; **Send to me** of a flow goes by the kind of each message. The link in a test message is for the sample user `catalyst_test_user`, so using it unsubscribes nobody real.
 
 ## The link
 
@@ -44,11 +75,11 @@ It does not expire, and the same person always gets the same link. A rule puts i
 | `POST /u/:token/resubscribe` | Deletes the row, and the one of the address the person has now.                                                                                                     |
 | Any of them, a changed token | `404` and a page that says the link does not work. Changes nothing.                                                                                                 |
 
-The pages need no login and no JavaScript.
+The pages need no login and no JavaScript. When the product has a transactional message that is live, they say "marketing emails" instead of "emails", so nobody is promised silence they do not get.
 
 ## STOP and START replies
 
-A channel that takes provider callbacks (docs/CHANNELS.md, "Provider callbacks") also reads replies. `STOP` unsubscribes and `START` subscribes again, whichever way the person unsubscribed. The code is `src/worker/pipeline/replies.ts`.
+A channel that takes provider callbacks (docs/CHANNELS.md, "Provider callbacks") also reads replies. `STOP` unsubscribes and `START` subscribes again, whichever way the person unsubscribed. A `STOP` stops everything on the medium, transactional messages too. The code is `src/worker/pipeline/replies.ts`.
 
 A reply comes from an address, and an unsubscribe is per user. So it is written for every user of the product whose trait holds that address, however it is spelled, and for the user Catalyst sent to when the provider spells the address another way or hides it.
 
@@ -57,7 +88,7 @@ A reply comes from an address, and an unsubscribe is per user. So it is written 
 
 ## Stops at the provider
 
-A person can also stop a business inside the messaging app. A channel with delivery updates on reads that in two ways: the provider says so when it happens, and it refuses the next message because of it (docs/CHANNELS.md, `optedOut`). Both unsubscribe the person with source `provider`, found by address as for a `STOP`; a refusal also finds whoever the message was for. When the person resumes there, they are subscribed again, whichever way they unsubscribed, as with `START`.
+A person can also stop a business inside the messaging app. A channel with delivery updates on reads that in two ways: the provider says so when it happens, and it refuses the next message because of it (docs/CHANNELS.md, `optedOut`). Both unsubscribe the person from marketing, with source `provider`, found by address as for a `STOP`; a refusal also finds whoever the message was for. When the person resumes there, they are subscribed again, whichever way they unsubscribed, as with `START`.
 
 **Order:** the table `provider_resumes` keeps when a person last resumed at the provider. A stop from before that, which arrives after it, changes nothing: there both come from one switch, and the later setting is the one that counts. A resume from before the latest stop changes nothing either. The rows are pruned with the log of changes (docs/RETENTION.md).
 
@@ -74,6 +105,8 @@ curl -X POST https://<host>/v1/resubscribe -H "Authorization: Bearer ck_…" \
   -d '{"user_id": "u_42", "medium": "whatsapp"}'
 ```
 
+`"reach": "everything"` stops transactional messages too. Without it, or with `"marketing"`, they still go out; another value answers `400 invalid_body`. `/v1/resubscribe` has no reach.
+
 Both answer `200` when repeated, and for a user Catalyst has not seen yet. A medium no registered kind has answers `400 invalid_body`, and the message lists the mediums. The write key, the rate limit and the body size are those of every `/v1` route (docs/EVENTS.md).
 
 ### Unsubscribe addresses
@@ -86,7 +119,7 @@ curl -X POST https://<host>/v1/unsubscribe -H "Authorization: Bearer ck_…" \
 # 200 {"ok":true,"medium":"whatsapp","addresses":1,"invalid":["nonsense"]}
 ```
 
-One call takes 1 to 1000 addresses in at most 256 KB, and a key may make 1000 calls a minute. `addresses` in the answer counts the different valid ones, and `invalid` lists those that are none, which were left out. When none is valid the answer is `400 invalid_body`.
+One call takes 1 to 1000 addresses in at most 256 KB, with one `reach` for all, and a key may make 1000 calls a minute. `addresses` in the answer counts the different valid ones, and `invalid` lists those that are none, which were left out. When none is valid the answer is `400 invalid_body`.
 
 `POST /v1/resubscribe` with the same body undoes it. It does not touch what a person did themselves: whoever unsubscribed by a link, a `STOP` or their user id stays unsubscribed. The other way round, every way a person has back (the page, `START`, the switch on their page, `/v1/resubscribe` with their `user_id`) also removes the row of the address they have at that moment, because it would stop them all the same.
 

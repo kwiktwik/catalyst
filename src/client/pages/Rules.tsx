@@ -287,7 +287,10 @@ function SourcesPage({ withFlows }: { withFlows: boolean }) {
     if (!list || list.problem || !fields) return null
     const template = templateOf(list.templates, rule.message)
     if (!template && list.truncated) return null
-    return templateProblem(template, fields, rule.message)?.message ?? null
+    return (
+      templateProblem(template, fields, rule.message, rule.transactional)
+        ?.message ?? null
+    )
   }
   const askDelete = async (rule: Rule) => {
     const yes = await confirm({
