@@ -27,8 +27,9 @@ test.afterAll(async () => {
   await receiver.close()
 })
 
-// A test makes a product and dozens of reads.
-test.describe.configure({ timeout: 60_000 })
+// One after another: a write straight into D1 makes the dev server refuse one of
+// another test at that moment (`SQLITE_BUSY`), and these tests write a lot.
+test.describe.configure({ mode: 'default', timeout: 60_000 })
 
 const second = 1000
 
