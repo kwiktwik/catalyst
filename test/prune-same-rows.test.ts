@@ -17,6 +17,7 @@ const live = ['b_live', 'e_live', 'h_live_empty']
 const deleted = ['c_deleted']
 const missing = ['a_missing', 'd_missing', 'z_missing']
 const tiny = Array.from({ length: 9 }, (_, i) => `f_tiny_${i}`)
+const everyProduct = [...live, ...deleted, ...missing, ...tiny]
 
 type Row = Record<string, string | number | null>
 
@@ -77,6 +78,8 @@ const looseRows: Record<string, (product: string, i: number) => Row | null> = {
     due_at: at,
   }),
   message_event_log: (product, i) => ({
+    // The same number in every seed, and none the trigger's copies get.
+    seq: -10_000 + everyProduct.indexOf(product) * 100 + i,
     product_id: product,
     stored_at: at,
     id: `mev_kept_${product}_${i}`,
@@ -230,7 +233,13 @@ async function seed() {
       }
     }
   }
-  await env.DB.batch(rows)
+  await env.DB.batch([
+    ...rows,
+    // The copies the trigger made have the time of the clock.
+    env.DB.prepare(
+      "DELETE FROM message_event_log WHERE id NOT LIKE 'mev_kept_%'",
+    ),
+  ])
 }
 
 const missingBefore = (table: string) =>
