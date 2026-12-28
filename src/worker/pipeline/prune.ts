@@ -41,7 +41,7 @@ const productTables = [
 /**
  * The tables of that list with no foreign key to `products`. A row can outlive
  * its product there: written just as the product went, or while a Worker ran
- * that did not know the table.
+ * that did not know the table. Each needs an index that starts with `product_id`.
  */
 const looseTables = [
   'address_suppressions',
@@ -98,10 +98,22 @@ function ofDeletedProducts(table: (typeof productTables)[number]): string {
   )`
 }
 
-/** Rows whose product is already gone. */
+/**
+ * Rows whose product is already gone. `ids` steps through the index from one
+ * product id to the next, so the rows of the other products are not read: every
+ * table of `looseTables` needs an index that starts with `product_id`.
+ * `NOT MATERIALIZED` lets a batch stop at its last row; without it, each batch
+ * lists every product id first.
+ */
 function ofMissingProducts(table: (typeof looseTables)[number]): string {
-  return `SELECT t.rowid FROM ${table} t
-    WHERE NOT EXISTS (SELECT 1 FROM products p WHERE p.id = t.product_id)`
+  return `WITH RECURSIVE ids(id) AS NOT MATERIALIZED (
+      SELECT min(product_id) FROM ${table}
+      UNION ALL
+      SELECT (SELECT min(product_id) FROM ${table} WHERE product_id > ids.id)
+      FROM ids WHERE ids.id IS NOT NULL
+    )
+    SELECT t.rowid FROM ids CROSS JOIN ${table} t ON t.product_id = ids.id
+    WHERE NOT EXISTS (SELECT 1 FROM products p WHERE p.id = ids.id)`
 }
 
 /** A deleted product itself, once no table holds a row of it. */
@@ -144,13 +156,21 @@ const oldApprovals = 'SELECT rowid FROM approvals WHERE created_at < ?2'
 const oldRuns = `SELECT r.rowid FROM flow_runs r INDEXED BY flow_runs_over_updated
   WHERE r.status IN ('finished', 'ended') AND r.updated_at < ?2`
 
-/** Runs whose trigger event is gone: nothing can go on or be explained without it. */
-const runsWithoutEvent = `SELECT r.rowid FROM flow_runs r
-  WHERE NOT EXISTS (
+const eventIsGone = `NOT EXISTS (
     SELECT 1 FROM events e WHERE e.product_id = r.product_id AND e.event_id = r.event_id
   )`
 
-/** The steps of the runs one of those two finds. They go first, and a run only once it has none. */
+/** Runs whose trigger event is gone: nothing can go on or be explained without it. */
+const runsWithoutEvent = `SELECT r.rowid FROM flow_runs r WHERE ${eventIsGone}`
+
+/**
+ * The steps of those runs. It reads the runs in one pass and stops when a batch
+ * is full, while `stepsOf` finds every such run again for each batch.
+ */
+const stepsWithoutEvent = `SELECT s.rowid FROM flow_runs r CROSS JOIN flow_run_steps s ON s.run_id = r.id
+  WHERE ${eventIsGone}`
+
+/** The steps of the runs `runs` finds. Steps go first, and a run only once it has none. */
 const stepsOf = (runs: string) =>
   `SELECT s.rowid FROM flow_runs run CROSS JOIN flow_run_steps s ON s.run_id = run.id
    WHERE run.rowid IN (${runs})`
@@ -203,7 +223,7 @@ export async function prune(
   await remove('events', oldEvents, now - eventDays * dayMs)
   await remove('flow_run_steps', stepsOf(oldRuns), now - deliveryDays * dayMs)
   await remove('flow_runs', withoutSteps(oldRuns), now - deliveryDays * dayMs)
-  await remove('flow_run_steps', stepsOf(runsWithoutEvent))
+  await remove('flow_run_steps', stepsWithoutEvent)
   await remove('flow_runs', withoutSteps(runsWithoutEvent))
   await remove('sessions', expiredSessions, now)
 

@@ -1,13 +1,14 @@
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import {
   useLocation,
   useNavigate,
   useParams,
   useSearchParams,
 } from 'react-router'
-import { api, live, unwrap } from '../api'
+import { api, unwrap } from '../api'
 import { kindWords } from '../differences'
 import { flowsQuery } from '../flows/model'
+import { HeldList, useLiveList } from '../live-list'
 import {
   type Delivery,
   MessageDrawer,
@@ -218,12 +219,11 @@ export function MessagesPage() {
   const ruleList = useRuleList()
   const rules = useQuery(rulesQuery(productId))
   const flows = useQuery({ ...flowsQuery(productId), enabled: flowsOn })
-  const list = useInfiniteQuery({
+  const list = useLiveList<Delivery>({
     queryKey: ['deliveries', productId, values],
-    initialPageParam: '',
-    queryFn: ({ pageParam }) => {
+    read: async (before) => {
       const query = {
-        before: pageParam,
+        before,
         status: values.status as Status | '',
         rule_id: values.rule_id,
         user_id: values.user_id,
@@ -232,7 +232,7 @@ export function MessagesPage() {
         // The whole last day counts.
         to: dayStart(values.to, 1),
       }
-      return unwrap(
+      const page = await unwrap(
         api.products[':id'].deliveries.$get({
           param: { id: productId },
           query: Object.fromEntries(
@@ -240,16 +240,14 @@ export function MessagesPage() {
           ),
         }),
       )
+      return { rows: page.deliveries, next: page.next_before }
     },
-    getNextPageParam: (last) => last.next_before ?? undefined,
+    sortedBy: ({ created_at, id }) => [created_at, id],
     // The last list stays while the next filter is read, but not another product's.
-    placeholderData: (previous, query) =>
-      query?.queryKey[1] === productId ? previous : undefined,
-    ...live,
+    keepFrom: (key) => key[1] === productId,
   })
 
-  const deliveries: Delivery[] =
-    list.data?.pages.flatMap((page) => page.deliveries) ?? []
+  const deliveries = list.data?.rows ?? []
   const empty =
     list.data != null && !list.isPlaceholderData && deliveries.length === 0
 
@@ -270,7 +268,7 @@ export function MessagesPage() {
         />
       ) : null}
       {list.isPending ? <SkeletonRows rows={5} /> : null}
-      {list.isError ? (
+      {list.error ? (
         <ErrorState
           message={list.error.message}
           onRetry={() => list.refetch()}
@@ -295,6 +293,7 @@ export function MessagesPage() {
           No messages match these filters.
         </NoMatches>
       ) : null}
+      <HeldList list={list} />
       {deliveries.length > 0 ? (
         <Table
           label="Messages"

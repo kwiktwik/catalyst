@@ -5,7 +5,7 @@ import type { ApiType } from '../worker/app'
 /** The typed client of `/api`. */
 export const api = hc<ApiType>('/api')
 
-/** Spread into a query to ask again every 5 seconds, while the tab is visible. */
+/** Spread into a query to ask again every 5 seconds, while the tab is visible. A list with "Older" uses `useLiveList`. */
 export const live = {
   refetchInterval: 5000,
   refetchIntervalInBackground: false,

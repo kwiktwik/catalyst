@@ -1,17 +1,14 @@
-import {
-  useInfiniteQuery,
-  useMutation,
-  useQueryClient,
-} from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import type { InferResponseType } from 'hono/client'
 import type {
   ChangedBy,
   ChangedSince,
   LastChange,
 } from '../worker/services/changes'
-import { ApiError, api, live, unwrap } from './api'
+import { ApiError, api, unwrap } from './api'
 import { plural } from './approval-parts'
 import { useMe } from './auth'
+import { HeldList, useLiveList } from './live-list'
 import {
   Button,
   Callout,
@@ -258,21 +255,20 @@ export function RecentChanges({ productId }: { productId: string }) {
   /** An approved request is the person's change, and says which agent wanted it. */
   const whoAsked = ({ by, details }: Change) =>
     `${who(by)}${details.asked_by ? `, asked by the agent ${details.asked_by}` : ''}`
-  const list = useInfiniteQuery({
+  const list = useLiveList<Change>({
     queryKey: ['changes', productId],
-    initialPageParam: '',
-    queryFn: ({ pageParam }) =>
-      unwrap(
+    read: async (before) => {
+      const page = await unwrap(
         api.products[':id'].changes.$get({
           param: { id: productId },
-          query: pageParam ? { before: pageParam } : {},
+          query: before ? { before } : {},
         }),
-      ),
-    getNextPageParam: (last) => last.next_before ?? undefined,
-    ...live,
+      )
+      return { rows: page.changes, next: page.next_before }
+    },
+    sortedBy: ({ at, id }) => [at, id],
   })
-  const changes: Change[] =
-    list.data?.pages.flatMap((page) => page.changes) ?? []
+  const changes = list.data?.rows ?? []
   const columns: Column<Change>[] = [
     {
       label: 'Change',
@@ -311,12 +307,13 @@ export function RecentChanges({ productId }: { productId: string }) {
       </p>
       <div className="mt-3 space-y-3">
         {list.isPending ? <SkeletonRows /> : null}
-        {list.isError ? (
+        {list.error ? (
           <ErrorState
             message={list.error.message}
             onRetry={() => list.refetch()}
           />
         ) : null}
+        <HeldList list={list} />
         {changes.length > 0 ? (
           <Table
             label="Recent changes"

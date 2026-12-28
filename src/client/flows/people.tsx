@@ -1,10 +1,11 @@
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { type ReactNode, useState } from 'react'
 import { Link } from 'react-router'
 import type { DraftStep, FlowDraft } from '../../worker/flows/definition'
 import { keyLabel, type RunKey, runKeyWords } from '../../worker/flows/key'
 import { conditionText, durationLabel } from '../../worker/flows/words'
 import { api, live, unwrap } from '../api'
+import { HeldList, useLiveList } from '../live-list'
 import { personPath } from '../paths'
 import type { Channel, Kind } from '../rules/model'
 import {
@@ -55,20 +56,21 @@ function StepPeople({
   /** Of the others, the version is said. */
   liveVersion: number
 }) {
-  const list = useInfiniteQuery({
+  const list = useLiveList<At>({
     queryKey: ['flow-people', productId, flowId, stepId],
-    initialPageParam: '',
-    queryFn: ({ pageParam }) =>
-      unwrap(
+    read: async (after) => {
+      const page = await unwrap(
         api.products[':id'].flows[':flowId'].people[':stepId'].$get({
           param: { id: productId, flowId, stepId },
-          query: pageParam ? { after: pageParam } : {},
+          query: after ? { after } : {},
         }),
-      ),
-    getNextPageParam: (last) => last.next_after ?? undefined,
-    ...live,
+      )
+      return { rows: page.people, next: page.next_after }
+    },
+    sortedBy: ({ wait_ends_at, run_id }) => [wait_ends_at, run_id],
+    soonestFirst: true,
   })
-  const rows: At[] = list.data?.pages.flatMap((page) => page.people) ?? []
+  const rows = list.data?.rows ?? []
   const columns: Column<At>[] = [
     {
       label: 'Person',
@@ -101,7 +103,7 @@ function StepPeople({
   return (
     <div className="space-y-3">
       {list.isPending ? <SkeletonRows /> : null}
-      {list.isError ? (
+      {list.error ? (
         <ErrorState
           message={list.error.message}
           onRetry={() => list.refetch()}
@@ -114,6 +116,7 @@ function StepPeople({
             : 'Nobody waits here: people pass this step at once. They wait at the steps called Wait.'}
         </p>
       ) : null}
+      <HeldList list={list} />
       {rows.length > 0 ? (
         <Table
           label="People at this step"

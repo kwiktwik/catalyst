@@ -1,4 +1,6 @@
 import { registerChannel } from '../../src/worker/channels'
+import type { Bindings } from '../../src/worker/env'
+import worker from '../../src/worker/index'
 import { fakeChannel } from '../fixtures/fake-channel'
 import {
   carousel,
@@ -10,7 +12,7 @@ import {
 
 /**
  * The Worker as `src/worker/index.ts` builds it, for `channels.spec.ts`, with
- * four test-only additions:
+ * five test-only additions:
  *
  * - the fake kind of `test/fixtures/fake-channel.ts`, added by one
  *   `registerChannel` call (T8);
@@ -20,7 +22,10 @@ import {
  *   `http://127.0.0.1:<port>/...`;
  * - calls to Resend go to that receiver too, on the port in the API key
  *   (`re_e2e_<port>`). Any other key fails, so no spec can reach Resend;
- * - a fake Graph API with one account's templates, so nothing reaches Meta.
+ * - a fake Graph API with one account's templates, so nothing reaches Meta;
+ * - `POST /api/test-d1` runs the SQL in its body. A write to the file from
+ *   outside (`d1` in `local-d1.ts`) locks it, and a request of another test
+ *   that writes at that moment fails with `SQLITE_BUSY`.
  *
  * Every other request is untouched.
  */
@@ -67,4 +72,13 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     : realFetch(local, init)
 }
 
-export { default } from '../../src/worker/index'
+export default {
+  ...worker,
+  fetch: async (request, env, ctx) => {
+    if (new URL(request.url).pathname !== '/api/test-d1') {
+      return worker.fetch(request, env, ctx)
+    }
+    await env.DB.prepare(await request.text()).run()
+    return new Response('ok')
+  },
+} satisfies ExportedHandler<Bindings>
