@@ -123,11 +123,10 @@ for (const { name: size, width, height } of sizes) {
       await page.goto(`${base}/messages`)
       await page.getByLabel('Kind').selectOption({ label: 'Marketing' })
       await expect(page).toHaveURL(/transactional=false/)
-      await expect(page.getByText('Thank you')).toHaveCount(0)
+      await expect(page.locator('tbody tr')).toHaveCount(0)
       await page.getByLabel('Kind').selectOption({ label: 'Transactional' })
-      await expect(
-        page.getByText('Thank you').filter({ visible: true }).first(),
-      ).toBeVisible()
+      await expect(page.locator('tbody tr')).toHaveCount(1)
+      await expect(page.locator('tbody tr')).toContainText('Transactional')
       await check(page, 'messages transactional', size)
     })
 
