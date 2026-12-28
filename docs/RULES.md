@@ -132,6 +132,17 @@ A product can have a cap per medium: at most N messages for one person in D days
 - **A flow can be left out** with `not_counted` (docs/FLOWS.md): its messages do not count and are not stopped. A rule cannot; convert it to a flow.
 - "Send test" and "Send to me" neither count nor are stopped.
 
+### A batch of sends
+
+The queue hands the consumer up to 10 messages at once (`handleQueue` in `src/worker/queue.ts`):
+
+- **Deliveries go out side by side**, at most 5 at a time (`limits.sendsAtOnce`), so a provider call that hangs until its timeout holds up no one else while another place is free. When all 5 hang, the rest wait for the first to end. A Worker may have 6 connections waiting for an answer, and a request that waits for its turn uses up its own timeout, so keep the limit under 6.
+- **Those of one person go one after the other**, in the order of the batch. One read per batch says whose each delivery is. If it fails, the whole batch goes one at a time. The queue itself promises no order between batches.
+- **Each has its own ack or retry.** The claim and the message cap are single conditional writes, so neither depends on what else is going out.
+- **The rest of the batch keeps its order.** Pings and receipts come before the deliveries, message events (docs/MESSAGE_EVENTS.md) after them.
+
+A batch of `catalyst-events` is handled one message at a time, in order.
+
 ## The cron: `tick(env, now)`
 
 The every-minute cron (`* * * * *`) writes its heartbeat, pings both queues, then runs `tick` with the same `now`:
