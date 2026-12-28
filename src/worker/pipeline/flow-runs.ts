@@ -2,7 +2,7 @@ import { z } from 'zod'
 import type { Bindings } from '../env'
 import type { ReasonCode } from '../explain'
 import type { Flow } from '../flows/definition'
-import { askedEvents, stepsAfter, walk } from '../flows/walk'
+import { askedEvents, stepsAfter, transactionalNext, walk } from '../flows/walk'
 import { limits } from '../limits'
 import { previewOn } from '../preview'
 import { ruleWaiting } from './converted'
@@ -209,6 +209,7 @@ export async function advanceRun(
       id: await deliveryId(run.id, step.id),
       step_id: step.id,
       channel_id: step.channel_id,
+      transactional: step.transactional ? 1 : 0,
     })),
   )
 
@@ -222,9 +223,9 @@ export async function advanceRun(
     ).bind(run.id, run.step_id, JSON.stringify(passed), now),
     env.DB.prepare(
       `INSERT INTO deliveries (id, product_id, rule_id, event_id, user_id, channel_id, status, due_at,
-         attempts, lease_until, created_at, updated_at, flow_run_id, flow_step_id)
+         attempts, lease_until, created_at, updated_at, flow_run_id, flow_step_id, transactional)
        SELECT m.value->>'id', r.product_id, r.flow_id, r.event_id, r.user_id, m.value->>'channel_id',
-         'queued', ?4, 0, ?5, ?4, ?4, r.id, m.value->>'step_id'
+         'queued', ?4, 0, ?5, ?4, ?4, r.id, m.value->>'step_id', m.value->>'transactional'
        FROM flow_runs r, json_each(?3) m
        WHERE ${stillThere}
        ON CONFLICT (id) DO NOTHING`,
@@ -237,7 +238,8 @@ export async function advanceRun(
     ),
     // Last: from here on the run no longer stands where it was.
     env.DB.prepare(
-      `UPDATE flow_runs AS r SET status = ?3, step_id = ?4, due_at = ?5, lease_until = NULL, updated_at = ?6
+      `UPDATE flow_runs AS r SET status = ?3, step_id = ?4, due_at = ?5, lease_until = NULL, updated_at = ?6,
+         transactional = ?7
        WHERE ${stillThere}`,
     ).bind(
       run.id,
@@ -246,6 +248,11 @@ export async function advanceRun(
       walked.waiting?.step_id ?? null,
       walked.waiting?.due_at ?? null,
       now,
+      transactionalNext(
+        stepsAfter(flow.steps, walked.waiting?.step_id ?? '') ?? [],
+      )
+        ? 1
+        : 0,
     ),
   ])
   // Another copy was faster, or the run ended meanwhile.
@@ -257,7 +264,8 @@ export async function advanceRun(
 }
 
 /**
- * Sends a `run` message for every due run, oldest first, also for one whose
+ * Sends a `run` message for every due run, oldest first, those that come to a
+ * transactional message before the others (`claimDue`), also for one whose
  * lease ran out because its message was lost. As with deliveries, only rows
  * this update changed are published, so two ticks never publish the same one.
  * Runs due at the same moment go in any order: to sort them would read them all.
@@ -267,6 +275,7 @@ export async function claimDueRuns(
   now: number,
 ): Promise<number> {
   let published = 0
+  let transactional = true
   while (published < limits.dueRowsPerTick) {
     const size = Math.min(
       limits.dueRowsPerPage,
@@ -277,6 +286,7 @@ export async function claimDueRuns(
        WHERE id IN (
          SELECT id FROM flow_runs
          WHERE status = 'active' AND due_at <= ?1 AND (lease_until IS NULL OR lease_until < ?1)
+           ${transactional ? 'AND transactional = 1' : ''}
          ORDER BY due_at
          LIMIT ?3
        )
@@ -289,7 +299,9 @@ export async function claimDueRuns(
       results.map((row) => row.id),
     )
     published += results.length
-    if (results.length < size) break
+    if (results.length === size) continue
+    if (!transactional) break
+    transactional = false
   }
   return published
 }

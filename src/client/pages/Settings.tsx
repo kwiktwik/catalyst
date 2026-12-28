@@ -362,9 +362,10 @@ function MessageCaps({ id }: { id: string }) {
       <div>
         <h2 className="text-base font-semibold">Message cap</h2>
         <p className="mt-1 text-muted">
-          The most messages one person gets, all rules and flows together. One
-          over the cap is skipped, not sent later. A flow can be left out of it
-          under "What starts it".
+          The most messages one address or phone gets, all rules and flows
+          together, also when several of your users share it. One over the cap
+          is skipped, not sent later. A flow can be left out of it under "What
+          starts it".
         </p>
       </div>
       {caps.isError ? (

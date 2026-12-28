@@ -54,7 +54,11 @@ export function stepWords(
       return {
         title: `Message · ${channel?.name ?? 'no channel'}`,
         detail:
-          [text, step.send_hours && sendHoursWords(step.send_hours)]
+          [
+            text,
+            step.transactional && 'Transactional',
+            step.send_hours && sendHoursWords(step.send_hours),
+          ]
             .filter(Boolean)
             .join(' · ') || null,
       }

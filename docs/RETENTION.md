@@ -28,7 +28,7 @@ It deletes 1000 rows at a time and at most 100,000 rows per table a run. What is
 
 At the end it writes `prune_last_run_at` and `prune_last_counts` (JSON, rows per table) to `meta`, and logs `cron_prune`. `/health` `prune_age_seconds` is the age of the last finished run, `null` before the first. The counts are for the whole deployment, so no account sees them: `GET /api/products/:id/settings` answers only when the last run finished (`last_prune.ran_at`).
 
-A new table with a `product_id` must be added to `productTables` in `prune.ts`, or a deleted product keeps its rows there and is never removed. It has no foreign key to `products`, so add it to `looseTables` too: after a rollback, an older Worker removes a product without knowing the table, and the next prune then removes the rows left behind.
+A new table with a `product_id` must be added to `productTables` in `prune.ts`, or a deleted product keeps its rows there and is never removed. It has no foreign key to `products`, so add it to `looseTables` too: after a rollback, an older Worker removes a product without knowing the table, and the next prune then removes the rows left behind. Such a table needs an index that starts with `product_id`: the prune steps through it from one product to the next and reads only the rows of products that are gone. Without one, it reads the whole table once per product.
 
 The four flow tables (docs/FLOWS.md) are in both lists, and so are the two of message events, `message_caps` and `provider_resumes`. The versions of a live product's flows are kept.
 

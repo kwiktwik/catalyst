@@ -72,6 +72,21 @@ it.each([
   },
 )
 
+it('transactional messages behind 1500 marketing ones are claimed first, without reading those for every page', async () => {
+  await env.DB.prepare(
+    `INSERT INTO deliveries (id, product_id, rule_id, event_id, user_id, channel_id, status, due_at, attempts, created_at, updated_at, transactional)
+     ${numbers} SELECT iif(i < ${due}, 'm_', 't_') || i, ?1, 'r_1', 'evt_' || i, 'u_' || i, 'c_1', 'scheduled', ${now - 1000} + (i >= ${due}), 0, 0, 0, i >= ${due} FROM n`,
+  )
+    .bind(setup.productId)
+    .run()
+  await tick(counting(), now)
+  const ids = (setup.sends.take() as Array<{ id: string }>).map((m) => m.id)
+  expect(ids).toHaveLength(1000)
+  expect(ids.every((id) => id.startsWith('t_'))).toBe(true)
+  // 11,506. Looking for them among all that is due: 28,006.
+  expect(rowsRead.deliveries).toBeLessThan(due * 12)
+})
+
 it('people in flows: 1500 due at one moment are claimed once each, without sorting them all for every page', async () => {
   await env.DB.prepare(
     `INSERT INTO flow_runs (id, product_id, flow_id, version_id, event_id, user_id, entry, step_id, due_at, status, created_at, updated_at)

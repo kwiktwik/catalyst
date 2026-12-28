@@ -96,28 +96,48 @@ export async function sendFlowMessages(
       user: { id: event.userId, traits },
       product: { name: product?.name ?? '' },
       // Never the link of the event's person: whoever gets this may click it.
-      unsubscribe_url: await unsubscribeUrlFor(env, {
-        productId,
-        medium: adapter.medium,
-        userId: testUserId,
-      }),
+      // None in a transactional message, as in `dispatch`.
+      unsubscribe_url: step.transactional
+        ? null
+        : await unsubscribeUrlFor(env, {
+            productId,
+            medium: adapter.medium,
+            userId: testUserId,
+          }),
     })
-    messages.push({ step_id, channelId: channel.id, rendered })
+    messages.push({
+      step_id,
+      channelId: channel.id,
+      rendered,
+      transactional: step.transactional === true,
+    })
   }
   if (messages.length === 0) {
     throw invalid('to', `No message on this path goes to a ${trait}.`)
   }
 
   // Everything that can be refused is refused before the first one goes out.
-  for (const { channelId, rendered } of messages) {
+  for (const { channelId, rendered, transactional } of messages) {
     if (!rendered.ok) continue
     const { message } = rendered
-    await checkTestSend(env, productId, channelId, { to, message })
+    await checkTestSend(
+      env,
+      productId,
+      channelId,
+      { to, message },
+      transactional,
+    )
   }
   const done: Sent[] = []
-  for (const { step_id, channelId, rendered } of messages) {
+  for (const { step_id, channelId, rendered, transactional } of messages) {
     const reason = rendered.ok
-      ? await send(env, productId, channelId, { to, message: rendered.message })
+      ? await send(
+          env,
+          productId,
+          channelId,
+          { to, message: rendered.message },
+          transactional,
+        )
       : reasons.missing_variable.sentence(rendered.missing)
     done.push({ step_id, sent: reason === null, reason })
   }
@@ -130,9 +150,17 @@ async function send(
   productId: string,
   channelId: string,
   body: Parameters<typeof testChannel>[3],
+  transactional: boolean,
 ): Promise<string | null> {
   try {
-    const { result } = await testChannel(env, productId, channelId, body)
+    const { result } = await testChannel(
+      env,
+      productId,
+      channelId,
+      body,
+      undefined,
+      transactional,
+    )
     if (result.ok) return null
     return result.detail ? `${result.reason} (${result.detail})` : result.reason
   } catch (error) {

@@ -19,6 +19,7 @@ import {
   messageStops,
   parseObject,
   type Stop,
+  sendsTo,
   type TriedEvent,
 } from '../rule-check'
 import { opensAt, type SendHours } from '../send-hours'
@@ -54,6 +55,9 @@ export type PathStep =
       held_until: string | null
       /** The cap it counts for and what counts for this person now, `null` when there is none. */
       cap: CapStanding | null
+      transactional: boolean
+      /** That it goes out although the person unsubscribed from marketing; else `null`. */
+      note: string | null
     }
   | {
       step_id: string
@@ -184,21 +188,38 @@ export async function tryFlow(
       event,
     )
     const { id, name, kind } = channel
-    const cap = flow.not_counted
-      ? null
-      : await readCap(env, productId, adapter.medium, event.userId, now)
+    const transactional = step.transactional === true
+    const cap =
+      flow.not_counted || transactional
+        ? null
+        : await readCap(
+            env,
+            productId,
+            adapter,
+            { userId: event.userId, to: sendsTo(adapter, filled.traits) },
+            now,
+          )
     const opens = step.send_hours ? opensAt(step.send_hours, now) : now
+    const { stops, note } = await messageStops(
+      env,
+      productId,
+      adapter,
+      event.userId,
+      filled,
+      cap,
+      transactional,
+    )
     return {
       step_id: step.id,
       type: 'message',
       channel: { id, name, kind },
       fields: filled.fields,
-      stops: (
-        await messageStops(env, productId, adapter, event.userId, filled, cap)
-      ).map(forFlow),
+      stops: stops.map(forFlow),
       send_hours: step.send_hours ?? null,
       held_until: opens > now ? isoTime(opens) : null,
       cap,
+      transactional,
+      note,
     }
   }
 

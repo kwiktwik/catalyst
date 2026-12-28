@@ -73,6 +73,21 @@ export function askedEvents(steps: FlowStep[]): string[] {
   )
 }
 
+/** Whether a transactional message may go out before the next wait. */
+export function transactionalNext(steps: FlowStep[]): boolean {
+  for (const step of steps) {
+    if (step.type === 'wait' || step.type === 'end') return false
+    if (step.type === 'message' && step.transactional) return true
+    if (
+      step.type === 'condition' &&
+      (transactionalNext(step.yes) || transactionalNext(step.no))
+    ) {
+      return true
+    }
+  }
+  return false
+}
+
 export type Walked = {
   /** The steps passed, in order, each with its result. */
   passed: { step_id: string; result: 'done' | 'yes' | 'no' }[]

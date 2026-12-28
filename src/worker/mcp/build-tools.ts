@@ -17,7 +17,12 @@ import {
   channelSummary,
 } from '../services/channels'
 import { listEvents } from '../services/events'
-import { checkMedium, readPerson, setSubscription } from '../services/people'
+import {
+  checkMedium,
+  reachQuery,
+  readPerson,
+  setSubscription,
+} from '../services/people'
 import { invalid, notFound } from '../services/refusal'
 import {
   createRule,
@@ -314,6 +319,13 @@ const ruleFields = {
   message:
     'The message fields of the channel’s kind (messageFields in list_channel_kinds), with {{ }} variables. preview_message shows the result.',
   retry_hours: `Only for a kind with "saysNotNow" in list_channel_kinds. Hours after the first try at which the message is tried again when the provider says "not now for this person", like [3, 6, 12]: up to ${limits.retryHours.steps} whole numbers, at most ${limits.retryHours.max}. null for no such tries.`,
+  transactional:
+    'true: only an unsubscribe from everything stops it, the message cap does not count it, and it has no unsubscribe link. Only for a message the person waits for, like an order confirmation: get_guide with {"step": "write_message"} says when. Default: false, a marketing message.',
+}
+
+/** The fields of a part that may be switched off: there only while it is on. */
+export function onlyIf<T extends z.ZodRawShape>(on: boolean, shape: T): T {
+  return on ? shape : ({} as T)
 }
 
 const editFields = {
@@ -333,7 +345,7 @@ const editFields = {
   retry_hours: ruleEditBody.shape.retry_hours.describe(ruleFields.retry_hours),
 }
 
-const ruleTools: Tool[] = [
+const ruleTools = (transactional: boolean): Tool[] => [
   tool({
     name: 'create_rule',
     title: 'Create a rule',
@@ -356,13 +368,18 @@ const ruleTools: Tool[] = [
       retry_hours: newRuleBody.shape.retry_hours.describe(
         ruleFields.retry_hours,
       ),
+      ...onlyIf(transactional, {
+        transactional: ruleEditBody.shape.transactional.describe(
+          ruleFields.transactional,
+        ),
+      }),
     }),
     async run(context, { request_id, ...body }) {
       const { rule, warning } = await createRule(
         context.env,
         context.productId,
         actorOf(context),
-        { ...body, enabled: false },
+        { ...body, transactional: body.transactional ?? false, enabled: false },
         request_id,
       )
       return {
@@ -387,6 +404,11 @@ const ruleTools: Tool[] = [
       rule_id: id('the id of a rule'),
       revision,
       ...editFields,
+      ...onlyIf(transactional, {
+        transactional: ruleEditBody.shape.transactional.describe(
+          ruleFields.transactional,
+        ),
+      }),
     }),
     ifNotFound: ruleIds,
     async run(context, { rule_id, ...edit }) {
@@ -458,6 +480,7 @@ const ruleTools: Tool[] = [
               user_id: event.user_id,
             }),
           })),
+          ...(tried.note === null ? {} : { still_sends: tried.note }),
           event,
           tested_at: tried.tested_at,
           [dataKey]: {
@@ -541,14 +564,21 @@ const medium = z
   .string({ error: 'Send the medium.' })
   .describe('One of "can_unsubscribe_from" in get_person.')
 
-const peopleTools: Tool[] = [
+const peopleTools = (transactional: boolean): Tool[] => [
   tool({
     name: 'unsubscribe_person',
     title: 'Unsubscribe a person',
     access: 'build',
-    description:
-      'The person gets no more messages on this medium. Taking it back needs a person’s approval.',
-    input: z.strictObject({ user_id: userId, medium }),
+    description: `The person gets no more messages on this medium${transactional ? ', except transactional ones unless "reach" is "everything"' : ''}. Taking it back needs a person’s approval.`,
+    input: z.strictObject({
+      user_id: userId,
+      medium,
+      ...onlyIf(transactional, {
+        reach: reachQuery.shape.reach.describe(
+          '"marketing" (default): transactional messages, like an order confirmation, still go out. "everything": none does. Use it only when the person asked for no messages at all.',
+        ),
+      }),
+    }),
     ifNotFound: personHelp,
     async run(context, input) {
       const { env, productId } = context
@@ -558,7 +588,11 @@ const peopleTools: Tool[] = [
         env,
         productId,
         actorOf(context),
-        { userId: input.user_id, medium: input.medium },
+        {
+          userId: input.user_id,
+          medium: input.medium,
+          reach: input.reach,
+        },
         'unsubscribed',
       )
       const { unsubscribed } = await readPerson(env, productId, input.user_id)
@@ -653,9 +687,9 @@ export const approvalTools: Tool[] = [
   }),
 ]
 
-export const buildTools: Tool[] = [
+export const buildTools = (transactional: boolean): Tool[] => [
   ...setupTools,
   ...channelTools,
-  ...ruleTools,
-  ...peopleTools,
+  ...ruleTools(transactional),
+  ...peopleTools(transactional),
 ]

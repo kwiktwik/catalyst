@@ -254,6 +254,7 @@ export function FlowBuilder({
       fields,
       step.message,
       true,
+      step.transactional,
     )
     return problem
       ? [{ step_id: step.id, field: problem.name, message: problem.message }]

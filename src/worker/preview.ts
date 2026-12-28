@@ -5,9 +5,10 @@ import { type AppEnv, apiError } from './http'
 /**
  * Parts that can be switched off. Each is off unless the var `PREVIEW_FEATURES`
  * names it: that hides one that is not finished, and stops a live one without a
- * rollback (docs/DEPLOY.md). `flows` is finished and on.
+ * rollback (docs/DEPLOY.md). `flows` is finished and on; `transactional` waits
+ * for a person to add it.
  */
-const previewFeatures = ['flows'] as const
+const previewFeatures = ['flows', 'transactional'] as const
 
 export type PreviewFeature = (typeof previewFeatures)[number]
 

@@ -6,6 +6,7 @@ import { addressKind, addressSpelling } from '../addresses'
 import { requireFullKey, requireWriteKey } from '../auth/write-keys'
 import { listMediums } from '../channels'
 import { getDb } from '../db/client'
+import { reaches } from '../db/schema'
 import { type AppEnv, apiError } from '../http'
 import { limits } from '../limits'
 import { type EventMessage, eventTimes } from '../pipeline/event-message'
@@ -61,6 +62,14 @@ const identifyBody = z.object(
   { error: 'Send the body as one JSON object.' },
 )
 
+/** What an unsubscribe stops. Left out it is `marketing`; a resubscribe undoes all and does not read it. */
+const reachField = z
+  .enum(reaches, {
+    error: `"reach" must be one of: ${reaches.map((one) => `"${one}"`).join(', ')}.`,
+  })
+  .optional()
+  .default('marketing')
+
 const addressesSentence = `"addresses" must be a list of 1 to ${limits.addressBatch.items} strings.`
 
 /** Whom an unsubscribe is about: one user, or a list of addresses in the one spelling of their medium. */
@@ -84,15 +93,17 @@ const subscriptionBody = z
         })
         return z.NEVER
       }),
+      reach: reachField,
     },
     { error: 'Send the body as one JSON object.' },
   )
-  .transform(({ user_id, addresses: raw, medium }, context) => {
+  .transform(({ user_id, addresses: raw, medium, reach }, context) => {
     const refuse = (message: string) => {
       context.addIssue({ code: 'custom', message })
       return z.NEVER
     }
-    if (user_id !== undefined && raw === undefined) return { user_id, medium }
+    if (user_id !== undefined && raw === undefined)
+      return { user_id, medium, reach }
     if (user_id !== undefined || raw === undefined) {
       return refuse('Send either "user_id" or "addresses".')
     }
@@ -108,7 +119,7 @@ const subscriptionBody = z
     if (addresses.size === 0) {
       return refuse(`None of "addresses" is a valid ${adapter.recipientTrait}.`)
     }
-    return { addresses: [...addresses], invalid, medium }
+    return { addresses: [...addresses], invalid, medium, reach }
   })
 
 /**
@@ -241,10 +252,17 @@ export const ingestRoutes = new Hono<AppEnv>()
   /** For a customer whose own app has the preference switch. Safe to repeat. */
   .post('/unsubscribe', batchSizeLimit, body(subscriptionBody), async (c) => {
     const { productId, body: input } = c.var
-    const { medium } = input
+    const { medium, reach } = input
     if (input.addresses) {
       const { addresses, invalid } = input
-      await suppressAddresses(c.env, productId, medium, addresses, Date.now())
+      await suppressAddresses(
+        c.env,
+        productId,
+        medium,
+        addresses,
+        reach,
+        Date.now(),
+      )
       return c.json({
         ok: true as const,
         medium,
@@ -255,7 +273,7 @@ export const ingestRoutes = new Hono<AppEnv>()
     const { user_id } = input
     const recipient = { productId, medium, userId: user_id }
     await getDb(c.env).batch(
-      await suppress(c.env, recipient, 'api', Date.now()),
+      await suppress(c.env, recipient, 'api', reach, Date.now()),
     )
     return c.json({ ok: true as const, user_id, medium })
   })

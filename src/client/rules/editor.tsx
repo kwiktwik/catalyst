@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { templateOf } from '../../worker/channels/templates'
+import { transactionalSentence } from '../../worker/explain'
 import { api, unwrap } from '../api'
 import { conflictOf, EditConflict, useReadAgain } from '../changes'
 import {
@@ -11,7 +12,8 @@ import {
   readMessage,
   templatesQuery,
 } from '../message-editor'
-import { useRuleList } from '../pages/Product'
+import { MessageKindInput } from '../message-kind'
+import { useRuleList, useTransactionalOn } from '../pages/Product'
 import { RetryHoursInput } from '../retry-hours'
 import {
   Button,
@@ -22,6 +24,7 @@ import {
   errorFor,
   inputLook,
   labelLook,
+  useConfirm,
   useToast,
 } from '../ui'
 import { UnsavedGuard } from '../unsaved'
@@ -56,6 +59,8 @@ type Body = {
   channel_id: string
   message: Message
   retry_hours: number[] | string
+  /** Only where it can be chosen, or taken back. */
+  transactional?: boolean
 }
 
 /** Two bodies with the same text save the same rule. An empty message field is as good as none. */
@@ -95,6 +100,7 @@ export function RuleEditor({
   const readAgain = useReadAgain()
   const keepRule = useKeepRule(productId)
   const toast = useToast()
+  const confirm = useConfirm()
   const form = useRef<HTMLFormElement>(null)
   // The revision the form was filled in from. `rule` may be a newer one: it is read again now and then.
   const [base, setBase] = useState(rule?.revision ?? 0)
@@ -121,6 +127,11 @@ export function RuleEditor({
   const [retryHours, setRetryHours] = useState<number[] | string>(
     rule?.retry_hours ?? [],
   )
+  const [transactional, setTransactional] = useState(
+    rule?.transactional ?? false,
+  )
+  const hasKinds = useTransactionalOn()
+  const showsKind = hasKinds || (rule?.transactional ?? false)
   const channel = channels.find((item) => item.id === channelId)
   const kind = kinds.find((item) => item.kind === channel?.kind)
 
@@ -134,6 +145,7 @@ export function RuleEditor({
     message,
     // Nothing to keep for a channel that never says it, and no input to clear it with.
     retry_hours: kind?.saysNotNow ? retryHours : [],
+    ...(transactional || showsKind ? { transactional } : {}),
   }
   const current = fingerprint(body)
   const [saved, setSaved] = useState(current)
@@ -165,7 +177,7 @@ export function RuleEditor({
         : unwrap(
             api.products[':id'].rules.$post({
               param: { id: productId },
-              json: { ...sent, enabled: false },
+              json: { transactional: false, ...sent, enabled: false },
             }),
           ),
     onSuccess: async (data, { sent }) => {
@@ -245,7 +257,7 @@ export function RuleEditor({
           setProblem(null)
           setMessage((last) => readMessage(form, kind.messageFields, last))
         }}
-        onSubmit={(event) => {
+        onSubmit={async (event) => {
           event.preventDefault()
           const whole = kind
             ? readMessage(event.currentTarget, kind.messageFields, message)
@@ -256,12 +268,26 @@ export function RuleEditor({
                 kind.messageFields,
                 whole,
                 rule?.enabled ?? false,
+                transactional,
               )
             : null
           setProblem(found)
-          if (!found) {
-            save.mutate({ sent: { ...body, message: whole }, revision: base })
+          if (found) return
+          // Saved on a rule that is on, it counts at once: the same question as turning it on.
+          if (
+            hasKinds &&
+            rule?.enabled &&
+            transactional &&
+            !rule.transactional &&
+            !(await confirm({
+              title: `Save "${rule.name}"?`,
+              body: transactionalSentence(1),
+              confirm: 'Save',
+            }))
+          ) {
+            return
           }
+          save.mutate({ sent: { ...body, message: whole }, revision: base })
         }}
       >
         {/* A new rule's page is replaced once it is saved, so nothing may be typed meanwhile. */}
@@ -382,6 +408,13 @@ export function RuleEditor({
                       hours={rule?.retry_hours ?? []}
                       onChange={setRetryHours}
                       error={fieldError('retry_hours')}
+                    />
+                  ) : null}
+                  {showsKind ? (
+                    <MessageKindInput
+                      transactional={transactional}
+                      onChange={setTransactional}
+                      error={fieldError('transactional')}
                     />
                   ) : null}
                 </div>

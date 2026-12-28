@@ -128,12 +128,13 @@ function pathOut(
   userId: string,
 ) {
   if (step.type !== 'message') return step
-  const { fields, stops, channel, ...rest } = step
+  const { fields, stops, channel, note, ...rest } = step
   return {
     ...rest,
     channel_id: channel.id,
     channel_name: channel.name,
     would_send: stops.length === 0,
+    ...(note === null ? {} : { still_sends: note }),
     stops: stopsOut(context, stops, {
       rule_id: flowId,
       channel_id: channel.id,

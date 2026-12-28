@@ -39,6 +39,8 @@ export type ChannelTemplate = {
   name: string
   language: string | null
   category: string | null
+  /** The provider lists it as marketing, so no transactional message may use it. */
+  marketing?: true
   status: { label: string; tone: 'good' | 'waiting' | 'bad' }
   /** Why a rule cannot use it, as one sentence; `null` when it can. */
   problem: string | null

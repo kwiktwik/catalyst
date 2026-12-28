@@ -11,6 +11,7 @@ import {
 import { messageTask } from './agent-block'
 import { AskAgent } from './agent-key'
 import { api, live, unwrap } from './api'
+import { kindWords } from './differences'
 import { flowStepPath } from './flows/model'
 import { useFlowsOn } from './pages/Product'
 import { personPath } from './paths'
@@ -42,6 +43,7 @@ export type Delivery = ExplainedDelivery & {
   channel_id: string
   channel_name: string | null
   to_address: string | null
+  transactional: boolean
   rendered: Record<string, unknown> | null
   provider_message_id: string | null
   route_label: string | null
@@ -89,6 +91,9 @@ export function MessageStatus({ delivery }: { delivery: Delivery }) {
   return (
     <>
       <MessageBadge delivery={delivery} />
+      {delivery.transactional ? (
+        <span className="ml-2 text-xs text-muted">Transactional</span>
+      ) : null}
       <p className="mt-1 text-muted [overflow-wrap:anywhere]">
         {deliverySentence(delivery, formatTime)}
       </p>
@@ -225,6 +230,9 @@ function Facts({
       <Detail label="Message">
         <Rendered message={delivery.rendered} />
       </Detail>
+      {delivery.transactional ? (
+        <Detail label="Kind of message">{kindWords(true)}</Detail>
+      ) : null}
       <Detail label="Address">{delivery.to_address ?? none}</Detail>
       <Detail label="Provider's id">
         {delivery.provider_message_id ?? none}

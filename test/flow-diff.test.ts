@@ -115,6 +115,15 @@ it.each<[string, FlowDraft, string[]]>([
     ],
   ],
   [
+    'the kind of a message',
+    flow([
+      wait('w'),
+      { ...message('m'), transactional: true } as DraftStep,
+      base[2] as DraftStep,
+    ]),
+    ['Step 2, kind of message: Marketing > Transactional'],
+  ],
+  [
     'another channel with the same name',
     flow([wait('w'), message('m', 'Hi', 'ch_2'), base[2] as DraftStep]),
     ['Step 2, channel: Shop > Shop'],

@@ -1,11 +1,13 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import type { Field } from '../../worker/channels/types'
+import { transactionalSentence } from '../../worker/explain'
 import { durationLabel, opLabels, plural } from '../../worker/flows/words'
 import { limits } from '../../worker/limits'
 import type { LastChange } from '../../worker/services/changes'
 import { api, unwrap } from '../api'
 import { useAskOnConflict } from '../changes'
 import { statusKey } from '../home/model'
+import { useTransactionalOn } from '../pages/Product'
 import { useConfirm, useToast } from '../ui'
 
 /** What the rule screens share: the shapes, how a form holds a rule, and the requests. */
@@ -68,6 +70,7 @@ export type Rule = {
   channel: { name: string; kind: string } | null
   message: Record<string, unknown>
   retry_hours: number[] | null
+  transactional: boolean
   enabled: boolean
   created_at: string
   updated_at: string
@@ -295,6 +298,7 @@ export function useSwitchRule(
   const toast = useToast()
   const confirm = useConfirm()
   const askOnConflict = useAskOnConflict()
+  const transactionalOn = useTransactionalOn()
   const keepRule = useKeepRule(productId)
   const save = useMutation({
     mutationFn: ({
@@ -347,6 +351,7 @@ export function useSwitchRule(
       name: string
       revision: number
       enabled: boolean
+      transactional: boolean
     }) => {
       if (reach.isPending) return
       save.reset()
@@ -356,7 +361,7 @@ export function useSwitchRule(
         if (!found) return
         const yes = await confirm({
           title: `Turn on "${rule.name}"?`,
-          body: reachSentence(found),
+          body: `${reachSentence(found)}${transactionalOn && rule.transactional ? ` ${transactionalSentence(1)}` : ''}`,
           confirm: 'Turn on',
         })
         if (!yes) return

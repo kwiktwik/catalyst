@@ -51,16 +51,22 @@ export async function productCounts(
   )
 }
 
+/** For `env.DB.batch`, when a test needs many rows. */
+export function rowInsert(
+  table: string,
+  values: Record<string, string | number | null>,
+): D1PreparedStatement {
+  const columns = Object.keys(values)
+  return env.DB.prepare(
+    `INSERT INTO ${table} (${columns.join(', ')}) VALUES (${columns.map((_, i) => `?${i + 1}`).join(', ')})`,
+  ).bind(...Object.values(values))
+}
+
 export async function insertRow(
   table: string,
   values: Record<string, string | number | null>,
 ): Promise<void> {
-  const columns = Object.keys(values)
-  await env.DB.prepare(
-    `INSERT INTO ${table} (${columns.join(', ')}) VALUES (${columns.map((_, i) => `?${i + 1}`).join(', ')})`,
-  )
-    .bind(...Object.values(values))
-    .run()
+  await rowInsert(table, values).run()
 }
 
 /** An `events` row received at `receivedAt`. */

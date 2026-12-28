@@ -9,6 +9,8 @@ import {
   readMessage,
   templatesQuery,
 } from '../message-editor'
+import { MessageKindInput } from '../message-kind'
+import { useTransactionalOn } from '../pages/Product'
 import { RetryHoursInput } from '../retry-hours'
 import type { Channel, Kind } from '../rules/model'
 import { ChannelNote } from '../rules/notes'
@@ -44,6 +46,7 @@ export function MessagePanel({
   fieldError: FieldError
 }) {
   const form = useRef<HTMLFormElement>(null)
+  const transactionalOn = useTransactionalOn()
   // The step as it was when this opened: going back to its channel brings its message back.
   const [opened] = useState(step)
   // Text that is no list of numbers is not in the step: it says so here.
@@ -97,9 +100,10 @@ export function MessagePanel({
       className="space-y-5"
       onSubmit={(event) => event.preventDefault()}
       onChange={(event) => {
-        // The channel, the retries and the hours are not part of the message.
+        // The channel, the retries, the hours and the kind are not part of the message.
         const { id } = event.target as Element
-        if (/^field-(channel_id|retry_hours|send_hours)/.test(id)) return
+        if (/^field-(channel_id|retry_hours|send_hours|transactional)/.test(id))
+          return
         if (!kind) return
         const shown = readMessage(
           event.currentTarget,
@@ -198,6 +202,16 @@ export function MessagePanel({
             }}
             error={fieldError('send_hours')}
           />
+          {transactionalOn || step.transactional ? (
+            <MessageKindInput
+              transactional={step.transactional === true}
+              onChange={(transactional) => {
+                const { transactional: _, ...rest } = step
+                onChange(transactional ? { ...rest, transactional } : rest)
+              }}
+              error={fieldError('transactional')}
+            />
+          ) : null}
           <section className="rounded-lg border border-dashed border-line-strong px-4 py-3">
             <h3 className="mb-2 font-semibold">Preview</h3>
             {eventName === '' && !template ? (
