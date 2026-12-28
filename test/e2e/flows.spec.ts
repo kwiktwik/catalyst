@@ -1078,7 +1078,11 @@ test('KWIK-2550: a holdout and a goal are saved, refused outside their limits, a
   expect(live.status).toBe(200)
   // Enough people that both sides have some.
   const people = Array.from({ length: 24 }, (_, i) => `u_${i}`)
-  await sendEvents(page.request, made.key, people.map(cart))
+  await sendEvents(
+    page.request,
+    made.key,
+    people.map((id) => cart(id)),
+  )
   await waitForStored(page.request, made.productId, people.length)
   const counts = async () => {
     const { body } = await api<{ entered: number; held_out: number }>(
