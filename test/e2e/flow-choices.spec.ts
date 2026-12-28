@@ -1,5 +1,10 @@
 import { createProduct, expect, logIn, test } from './helpers'
-import { api, writeKey } from './rules-setup'
+import {
+  api,
+  type LocalReceiver,
+  startLocalReceiver,
+  writeKey,
+} from './rules-setup'
 import { check, sizes } from './screen-check'
 
 /**
@@ -8,6 +13,16 @@ import { check, sizes } from './screen-check'
  */
 
 test.use({ actionTimeout: 10_000 })
+
+let resend: LocalReceiver
+
+test.beforeEach(async () => {
+  resend = await startLocalReceiver()
+})
+
+test.afterEach(async () => {
+  await resend.close()
+})
 
 for (const { name: size, width, height } of sizes) {
   test.describe(size, () => {
@@ -18,6 +33,7 @@ for (const { name: size, width, height } of sizes) {
     }) => {
       await logIn(page)
       const productId = await createProduct(page, 'Demo shop')
+      const port = /r-(\d+)\./.exec(resend.url)?.[1]
       const channel = await api<{ channel: { id: string } }>(
         page,
         'POST',
@@ -25,7 +41,7 @@ for (const { name: size, width, height } of sizes) {
         {
           kind: 'email_resend',
           name: 'Email',
-          config: { api_key: 're_e2e_1', from: 'hello@mail.example.com' },
+          config: { api_key: `re_e2e_${port}`, from: 'hello@mail.example.com' },
         },
       )
       expect(channel.status).toBe(201)

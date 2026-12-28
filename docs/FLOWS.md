@@ -113,6 +113,8 @@ So a second channel can take over from the first: message, wait, condition with 
 
 - The message must come before the condition on every way there. Another one is a problem of the check.
 - `delivered` and `read` about a channel whose kind reports neither (it has no `callback`, docs/CHANNELS.md) are a problem.
+- A channel whose delivery updates are not set up yet (docs/CHANNELS.md) reports nothing either, so `delivered` and `read` never hold for it. The check does not see that.
+- `not_delivered` and `not_read` also hold for a message that went out and was not reported yet. Whoever is sent another message then can get both. Only `not_sent` rules that out.
 - No wait between the message and the condition is a warning: Catalyst may not know yet. Nothing has gone out by then, so on the side for `not_sent` the message is always stopped.
 - The answer is given once. A report that comes later does not take the person to the other side.
 - `reachable` knows the address and the unsubscribes at that moment. It does not look at the message cap, a missing value or whether a channel for that medium is connected.

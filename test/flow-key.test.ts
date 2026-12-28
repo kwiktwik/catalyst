@@ -332,6 +332,8 @@ it('the check: a wrong key, and recent events that lack it', async () => {
   await paid('A')
   expect((await check(reminder())).warnings).toEqual([])
   await paid(undefined)
+  // A week and a day old: not told about any more.
+  await send({})
   await env.DB.prepare(
     "UPDATE events SET received_at = received_at - 8 * 86400000 WHERE name = 'cart_abandoned'",
   ).run()

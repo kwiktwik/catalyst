@@ -320,7 +320,12 @@ it('C8.2: a try cut off by a crash counts as sent', async () => {
     sent_at: null,
     lease_until: t0,
   })
+  // Tried again, and refused: the first try may have reached the person all the same.
+  setup.receiver.reply(400)
   await tickPump(setup, t0 + 5 * minute)
+  await tickPump(setup, t0 + 10 * minute)
+  expect((await flowMessages(setup.productId))[0]).toMatch(/^first failed/)
+  setup.receiver.reply(200)
   await tickPump(setup, t0 + hour + 10 * minute)
   expect(textsSent(setup).at(-1)).toBe('no')
 })
