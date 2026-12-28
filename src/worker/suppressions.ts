@@ -266,7 +266,7 @@ function resubscribedEvent(
   const rows = (when: SQL) => sql`EXISTS (SELECT 1 FROM address_suppressions
     WHERE ${addressRows(of.productId, of.medium, addresses)} AND created_at ${when})`
   const gone = rows(sql`<= ${at}`)
-  const stays = rows(sql`> ${at}`)
+  const stays = sql`(${rows(sql`> ${at}`)} OR ${anyBounced(of.productId, of.medium, addresses)})`
   return subscriptionEvent(
     env,
     of,
@@ -475,12 +475,29 @@ export async function complain(
   address: string,
   deliveryId: string,
   at: number,
-  _now: number,
+  now: number,
 ): Promise<void> {
   const db = getDb(env)
   const { medium } = adapter
+  const userIds = await usersWithAddress(env, productId, adapter, address)
+  const known = (more: SQL) => sql`EXISTS (SELECT 1 FROM address_suppressions
+    WHERE ${addressRows(productId, medium, [address])} AND source = 'complaint' ${more})`
+  const event = await subscriptionEvent(
+    env,
+    { productId, medium },
+    'unsubscribed',
+    'complaint',
+    { userIds, address },
+    'everything',
+    now,
+    // As `addressStopsAll`: who chose less on their page since is stopped again.
+    sql`NOT ${known(sql`AND created_at >= coalesce((SELECT s.chosen_at FROM suppressions s
+      WHERE s.product_id = ${productId} AND s.medium = ${medium} AND s.user_id = u.value), 0)`)}`,
+    userIds.length === 0 ? sql`NOT ${known(sql``)}` : undefined,
+  )
   await db.batch(
     batchOf(
+      ...event,
       db
         .insert(addressSuppressions)
         .values({

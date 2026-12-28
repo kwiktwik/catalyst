@@ -9,7 +9,7 @@ import { addMessages, statusOf } from './home'
 import { track } from './ingest'
 import { mcpFor } from './mcp'
 import { resendConfig } from './provider'
-import { productRows } from './retention'
+import { insertRow, productRows } from './retention'
 import { consumeSends, drainAll, rulesPath } from './rules'
 import {
   type EmailSetup,
@@ -407,6 +407,84 @@ describe('a complaint', () => {
     await deliver(world, report('email.complained', 'm1'))
     expect(await rowsOf(world, 'address_suppressions')).toMatchObject([
       { reach: 'everything', source: 'complaint' },
+    ])
+  })
+})
+
+describe('events to the product', () => {
+  async function told(world: World) {
+    const rows = await rowsOf(world, 'message_events')
+    await env.DB.prepare('DELETE FROM message_events WHERE product_id = ?')
+      .bind(world.productId)
+      .run()
+    return rows
+      .filter((row) => row.body !== null)
+      .map((row) => ({ type: row.type, ...JSON.parse(String(row.body)) }))
+  }
+
+  async function withUrl() {
+    const world = await newWorld()
+    await insertRow('message_event_urls', {
+      product_id: world.productId,
+      url: 'https://app.example.com/events',
+      secret: 'sealed',
+      created_at: now,
+      updated_at: now,
+    })
+    await identifyOk(world, 'u2', { email: ada })
+    await send(world, 'm1')
+    await send(world, 'm2')
+    await told(world)
+    return world
+  }
+
+  it.each([
+    ['bounce', 'email.bounced', bounce('Permanent')],
+    ['complaint', 'email.complained', {}],
+  ])('tells a %s once', async (source, type, more) => {
+    const world = await withUrl()
+    await deliver(world, report(type, 'm1', more))
+    await deliver(world, report(type, 'm1', more))
+    await deliver(world, report(type, 'm2', more))
+    const events = await told(world)
+    expect(events).toEqual([
+      {
+        type: 'unsubscribed',
+        medium: 'email',
+        reach: 'everything',
+        source,
+        user_ids: ['u1', 'u2'],
+        address: ada,
+      },
+    ])
+  })
+
+  it('says that a message bounced, and that an address nobody has any more did', async () => {
+    const world = await withUrl()
+    for (const user of ['u1', 'u2']) {
+      await identifyOk(world, user, { email: `${user}@example.com` })
+    }
+    await deliver(world, report('email.bounced', 'm1', bounce('Permanent')))
+    expect(await rowsOf(world, 'message_events')).toMatchObject([
+      { type: 'unsubscribed' },
+      { type: 'failed', reason: 'bounced' },
+    ])
+    expect(await told(world)).toMatchObject([{ user_ids: [], address: ada }])
+  })
+
+  it('says "subscribed again" only when messages really go again', async () => {
+    const world = await withUrl()
+    await deliver(world, report('email.bounced', 'm1', bounce('Permanent')))
+    await told(world)
+    const page = `/api/products/${world.productId}/users/u1/suppressions/email`
+    await call('POST', page, { session: world.session })
+    await told(world)
+    await call('DELETE', page, { session: world.session })
+    expect(await told(world)).toEqual([])
+    await v1(world, 'unsubscribe', { user_id: 'u2', medium: 'email' })
+    await allow(world)
+    expect(await told(world)).toMatchObject([
+      { type: 'resubscribed', source: 'dashboard', user_ids: ['u1'] },
     ])
   })
 })

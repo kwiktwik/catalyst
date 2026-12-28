@@ -1,14 +1,17 @@
 import { and, eq, isNull, type SQL, sql } from 'drizzle-orm'
-import { addressesOf, addressSpelling } from './addresses'
+import { addressesOf, addressSpelling, usersWithAddress } from './addresses'
 import { type ChannelAdapter, listMediums } from './channels'
 import { getDb } from './db/client'
-import { bouncedAddresses, deliveries } from './db/schema'
+import { addressSuppressions, bouncedAddresses, deliveries } from './db/schema'
 import type { Bindings } from './env'
 import {
+  addressRows,
   anyBounced,
   batchOf,
+  ownRow,
   type Recipient,
   type Statements,
+  subscriptionEvent,
 } from './suppressions'
 
 /**
@@ -63,8 +66,25 @@ export async function bounceAddress(
 ): Promise<void> {
   const db = getDb(env)
   const { medium } = adapter
+  const userIds = await usersWithAddress(env, productId, adapter, address)
+  const isNew = sql`NOT EXISTS (SELECT 1 FROM ${bouncedAddresses}
+    WHERE ${bouncedAddresses.productId} = ${productId} AND ${bouncedAddresses.medium} = ${medium}
+      AND ${bouncedAddresses.address} = ${address}
+      AND (${bouncedAddresses.allowedAt} IS NULL OR ${bouncedAddresses.allowedAt} >= ${at}))`
+  const event = await subscriptionEvent(
+    env,
+    { productId, medium },
+    'unsubscribed',
+    'bounce',
+    { userIds, address },
+    'everything',
+    now,
+    isNew,
+    userIds.length === 0 ? isNew : undefined,
+  )
   await db.batch(
     batchOf(
+      ...event,
       db
         .insert(bouncedAddresses)
         .values({ productId, medium, address, reason, bouncedAt: at })
@@ -133,7 +153,7 @@ export async function listBounced(
 export async function allowAddress(
   env: Bindings,
   { productId, medium, userId }: Recipient,
-  _adapter: ChannelAdapter,
+  adapter: ChannelAdapter,
   now: number,
 ): Promise<{
   statements: Statements
@@ -141,9 +161,28 @@ export async function allowAddress(
   changed: SQL
 }> {
   const addresses = await addressesOf(env, productId, medium, [userId])
+  const [address] = addresses
   const changed = anyBounced(productId, medium, addresses)
+  const event =
+    address === undefined
+      ? []
+      : await subscriptionEvent(
+          env,
+          { productId, medium },
+          'resubscribed',
+          'dashboard',
+          {
+            userIds: await usersWithAddress(env, productId, adapter, address),
+            address,
+          },
+          'everything',
+          now,
+          sql`${changed} AND NOT ${ownRow({ productId, medium })}
+            AND NOT EXISTS (SELECT 1 FROM ${addressSuppressions} WHERE ${addressRows(productId, medium, addresses)})`,
+        )
   return {
     statements: batchOf(
+      ...event,
       getDb(env)
         .update(bouncedAddresses)
         .set({ allowedAt: now })
