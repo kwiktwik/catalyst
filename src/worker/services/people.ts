@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, lt, or, type SQL, sql } from 'drizzle-orm'
+import { and, desc, eq, inArray, lt, lte, or, type SQL, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { addressSpelling, usersWithAddress } from '../addresses'
 import { type ChannelAdapter, listChannels, listMediums } from '../channels'
@@ -33,6 +33,7 @@ import {
   eventsJson,
   eventsPerPage,
   parseObject,
+  receivedAtOfUser,
 } from './events'
 import { type DeliveryJson, deliveryJson, joinedSelect } from './messages'
 import { invalid, invalidBefore, timeCursor } from './refusal'
@@ -88,7 +89,7 @@ export async function latestEventsOf(
     .select()
     .from(events)
     .where(and(eq(events.productId, productId), eq(events.userId, userId)))
-    .orderBy(desc(events.receivedAt), desc(events.eventId))
+    .orderBy(desc(receivedAtOfUser), desc(events.eventId))
     .limit(eventsPerPage)
   return eventsJson(env, productId, rows)
 }
@@ -147,6 +148,9 @@ export async function listPeople(
       and(eq(profiles.updatedAt, updatedAt), lt(profiles.userId, userId)),
     )
     if (older) where.push(older)
+    // SQLite starts at the cursor only with a bound outside the OR. Not with a
+    // search: that reads the range of ids, and this could draw it away.
+    if (search === '') where.push(lte(profiles.updatedAt, updatedAt))
   }
   const perPage = limits.peoplePerPage
   const rows = await getDb(env)
@@ -243,23 +247,25 @@ async function flowItems(
     deleted_at: number | null
   }
   const of = 'r.flow_id, f.name AS flow_name, f.deleted_at'
+  // CROSS JOIN: SQLite keeps the order, from the page's few ids. Left to choose,
+  // it starts from every run and step of the product.
   const [runs, steps, versions] = await env.DB.batch([
     env.DB.prepare(
       `SELECT r.id, r.exit_reason, ${of}
-       FROM json_each(?2) one JOIN flow_runs r ON r.id = one.value
+       FROM json_each(?2) one CROSS JOIN flow_runs r ON r.id = one.value
        LEFT JOIN flows f ON f.id = r.flow_id WHERE r.product_id = ?1`,
     ).bind(productId, idsOf('flow_in', 'run_over')),
     env.DB.prepare(
       `SELECT one.value AS id, s.step_id, s.result, r.version_id, ${of}
-       FROM json_each(?2) one JOIN flow_run_steps s ON s.rowid = CAST(one.value AS INTEGER)
-       JOIN flow_runs r ON r.id = s.run_id
+       FROM json_each(?2) one CROSS JOIN flow_run_steps s ON s.rowid = CAST(one.value AS INTEGER)
+       CROSS JOIN flow_runs r ON r.id = s.run_id
        LEFT JOIN flows f ON f.id = r.flow_id WHERE s.product_id = ?1`,
     ).bind(productId, idsOf('flow_step')),
     env.DB.prepare(
       `SELECT id, definition FROM flow_versions WHERE product_id = ?1 AND id IN (
          SELECT r.version_id FROM json_each(?2) one
-         JOIN flow_run_steps s ON s.rowid = CAST(one.value AS INTEGER)
-         JOIN flow_runs r ON r.id = s.run_id)`,
+         CROSS JOIN flow_run_steps s ON s.rowid = CAST(one.value AS INTEGER)
+         CROSS JOIN flow_runs r ON r.id = s.run_id)`,
     ).bind(productId, idsOf('flow_step')),
   ])
   const runOf = new Map(
@@ -386,7 +392,8 @@ export async function readTimeline(
       .then((rows) => eventsJson(env, productId, rows)),
     joinedSelect(env).where(
       and(
-        eq(deliveries.productId, productId),
+        // `+`: by its id each. An index on `product_id` reads every message of the product.
+        sql`+${deliveries.productId} = ${productId}`,
         inArray(deliveries.id, idsOf('message')),
       ),
     ),

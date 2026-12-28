@@ -107,12 +107,14 @@ export async function unsubscribedAt(
   address: string,
 ): Promise<{ userId: string | null; reach: Reach } | null> {
   const users = await usersWithAddress(env, productId, adapter, address)
+  // `+user_id`: the UNION wants them sorted, and an index on `user_id` would do
+  // that by reading every message of the product instead of those to the address.
   const row = await env.DB.prepare(
     `SELECT user_id AS userId, ${everythingIn('suppressions')} AS everything FROM suppressions
      WHERE product_id = ?1 AND medium = ?2 AND user_id IN (
        SELECT value FROM json_each(?3)
        UNION
-       SELECT user_id FROM deliveries WHERE product_id = ?1 AND provider_address = ?4
+       SELECT +user_id FROM deliveries WHERE product_id = ?1 AND provider_address = ?4
      )
      UNION ALL
      SELECT NULL, reach IS 'everything' FROM address_suppressions

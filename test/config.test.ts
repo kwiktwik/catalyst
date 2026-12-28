@@ -102,6 +102,7 @@ it('declares the Worker, D1, queues, crons, rate limiters, secret and vars', () 
     '/oauth/*',
     '/.well-known/*',
     '/llms.txt',
+    '/assets/*',
   ])
 
   expect(config.d1_databases).toEqual([

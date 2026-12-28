@@ -5,6 +5,7 @@ import {
   getTableName,
   gte,
   lt,
+  lte,
   or,
   type SQL,
   sql,
@@ -170,22 +171,26 @@ export async function listMessages(
   if (query.transactional) {
     where.push(eq(deliveries.transactional, query.transactional === 'true'))
   }
-  if (query.from) {
-    where.push(gte(deliveries.createdAt, Date.parse(query.from)))
-  }
-  if (query.to) where.push(lt(deliveries.createdAt, Date.parse(query.to)))
+  // The `+` keeps SQLite off the index on `created_at`, which would read the
+  // messages of everybody; it takes the user's and sorts those.
+  const at = query.user_id
+    ? sql<number>`+${deliveries.createdAt}`
+    : sql<number>`${deliveries.createdAt}`
+  if (query.from) where.push(gte(at, Date.parse(query.from)))
+  if (query.to) where.push(lt(at, Date.parse(query.to)))
   if (before) {
     const [createdAt, id] = before
     const older = or(
-      lt(deliveries.createdAt, createdAt),
-      and(eq(deliveries.createdAt, createdAt), lt(deliveries.id, id)),
+      lt(at, createdAt),
+      and(eq(at, createdAt), lt(deliveries.id, id)),
     )
-    if (older) where.push(older)
+    // SQLite starts at the cursor only with a bound outside the OR. Without it, it reads every newer message again.
+    if (older) where.push(lte(at, createdAt), older)
   }
   const perPage = limits.deliveriesPerPage
   const rows = await joinedSelect(env)
     .where(and(...where))
-    .orderBy(desc(deliveries.createdAt), desc(deliveries.id))
+    .orderBy(desc(at), desc(deliveries.id))
     .limit(perPage + 1)
   const page = rows.slice(0, perPage)
   const last = page.at(-1)?.delivery

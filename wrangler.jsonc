@@ -7,6 +7,7 @@
   "compatibility_flags": ["nodejs_compat"],
   "upload_source_maps": true,
   "assets": {
+    "binding": "ASSETS",
     "not_found_handling": "single-page-application",
     "run_worker_first": [
       "/api/*",
@@ -17,7 +18,9 @@
       "/mcp/*",
       "/oauth/*",
       "/.well-known/*",
-      "/llms.txt"
+      "/llms.txt",
+      // So a missing file is a 404, not the web page (src/worker/assets.ts).
+      "/assets/*"
     ]
   },
   "d1_databases": [
