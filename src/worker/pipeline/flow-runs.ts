@@ -268,6 +268,7 @@ export async function advanceRun(
  * transactional message before the others (`claimDue`), also for one whose
  * lease ran out because its message was lost. As with deliveries, only rows
  * this update changed are published, so two ticks never publish the same one.
+ * Runs due at the same moment go in any order: to sort them would read them all.
  */
 export async function claimDueRuns(
   env: Bindings,
@@ -286,7 +287,7 @@ export async function claimDueRuns(
          SELECT id FROM flow_runs
          WHERE status = 'active' AND due_at <= ?1 AND (lease_until IS NULL OR lease_until < ?1)
            ${transactional ? 'AND transactional = 1' : ''}
-         ORDER BY due_at, id
+         ORDER BY due_at
          LIMIT ?3
        )
        RETURNING id`,

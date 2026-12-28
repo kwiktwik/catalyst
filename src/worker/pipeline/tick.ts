@@ -99,6 +99,12 @@ export async function repairStuck(
  * The messages of rules and of flows are claimed apart, 1000 of each, so a
  * pile of flow messages never makes a rule's message wait. Within each the
  * transactional ones go first, also before a marketing one that is due longer.
+ *
+ * Three things keep a page from reading every waiting row. The `+` stops SQLite
+ * from walking all `scheduled` rows by their status instead of looking up the
+ * 100 ids. `ORDER BY due_at` alone comes straight from the index; a second
+ * column would sort all rows due at the same moment, so their order is open.
+ * And left to itself SQLite looks for the transactional ones among all due.
  */
 export async function claimDue(
   env: Bindings,
@@ -113,11 +119,11 @@ export async function claimDue(
     const size = Math.min(page, limits.dueRowsPerTick - published)
     const { results } = await env.DB.prepare(
       `UPDATE deliveries SET status = 'queued', lease_until = ?2, updated_at = ?1
-       WHERE status = 'scheduled' AND id IN (
-         SELECT id FROM deliveries
+       WHERE +status = 'scheduled' AND id IN (
+         SELECT id FROM deliveries ${transactional ? 'INDEXED BY deliveries_transactional_due' : ''}
          WHERE status = 'scheduled' AND due_at <= ?1 AND ${kind}
            ${transactional ? 'AND transactional = 1' : ''}
-         ORDER BY due_at, id
+         ORDER BY due_at
          LIMIT ?3
        )
        RETURNING id`,
