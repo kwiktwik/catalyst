@@ -3,6 +3,8 @@ export const limits = {
   requestBodyBytes: 32 * 1024,
   /** `/v1/unsubscribe` and `/v1/resubscribe`: a batch of addresses is larger than one event. */
   addressBatch: { items: 1000, bodyBytes: 256 * 1024 },
+  /** `/v1/track/batch`: each event is at most `requestBodyBytes`. A queue takes `queueBytes` in one call. */
+  eventBatch: { items: 100, bodyBytes: 1024 * 1024, queueBytes: 240 * 1024 },
   sessionTtlMs: 30 * 24 * 60 * 60 * 1000,
   productName: { min: 1, max: 100 },
   writeKeyName: { min: 1, max: 100 },
@@ -106,6 +108,18 @@ export const limits = {
    * `minRetentionDays`, a day longer than the longest cap looks back.
    */
   messageCap: { messages: { min: 1, max: 100 }, days: { min: 1, max: 30 } },
+  /**
+   * The pace of a channel (`pipeline/pace.ts`): what it may be set to, how long
+   * a message waits for it at most, and how many due messages one statement of
+   * the cron puts in the line and one tick does at most.
+   */
+  pace: {
+    perMinute: { min: 1, max: 1000 },
+    perDay: { min: 1, max: 1_000_000 },
+    waitMs: 72 * 60 * 60 * 1000,
+    linePage: 1000,
+    linePerTick: 20_000,
+  },
   /**
    * Message events (`pipeline/message-events.ts`): one page is claimed for
    * `leaseMs` and posted `atOnce` at a time. A failed one is tried again after

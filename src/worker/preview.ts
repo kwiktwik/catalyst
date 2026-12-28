@@ -7,13 +7,15 @@ import { type AppEnv, apiError } from './http'
  * names it: that hides one that is not finished, and stops a live one without a
  * rollback (docs/DEPLOY.md). `flows` is finished and on; `transactional` waits
  * for a person to add it, and so does `message_conditions`: conditions about a
- * message of the flow, and about where a person can be reached (docs/FLOWS.md), and `flow_key`: one run per order.
+ * message of the flow, and about where a person can be reached (docs/FLOWS.md), `flow_key`: one run per order, and
+ * `channel_pace`: at most so many messages through a channel (docs/CHANNELS.md).
  */
 const previewFeatures = [
   'flows',
   'transactional',
   'message_conditions',
   'flow_key',
+  'channel_pace',
 ] as const
 
 export type PreviewFeature = (typeof previewFeatures)[number]

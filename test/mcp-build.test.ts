@@ -136,6 +136,8 @@ function goodCalls(world: World): Call[] {
     ['test_rule', { rule_id: off.id }, 'done'],
     ['turn_on_rule', { rule_id: off.id, revision: 2 }, 'needs_approval'],
     ['delete_rule', { rule_id: off.id, revision: 2 }, 'needs_approval'],
+    ['pause_rule', { rule_id: on.id }, 'done'],
+    ['resume_rule', { rule_id: on.id, revision: 1 }, 'needs_approval'],
     ['turn_off_rule', { rule_id: on.id }, 'done'],
     [
       'create_flow',
@@ -151,6 +153,8 @@ function goodCalls(world: World): Call[] {
     ['convert_rule', { rule_id: off.id }, 'done'],
     ['publish_flow', { ...draft, revision: 2 }, 'needs_approval'],
     ['delete_flow', { ...draft, revision: 2 }, 'needs_approval'],
+    ['pause_flow', live, 'done'],
+    ['resume_flow', { ...live, revision: 2 }, 'needs_approval'],
     ['turn_off_flow', { ...live, people: 'stop' }, 'done'],
     ['remove_person_from_flow', { ...live, ...person }, 'done'],
     ['unsubscribe_person', { ...person, medium: 'email' }, 'done'],

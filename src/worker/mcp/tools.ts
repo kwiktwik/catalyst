@@ -97,6 +97,7 @@ function messageJson(
     sent_through: delivery.route_label,
     due_at: delivery.due_at,
     held_until: delivery.held_until,
+    waits_for: delivery.waits_for,
     sent_at: delivery.sent_at,
     delivered_at: delivery.delivered_at,
     read_at: delivery.read_at,
@@ -322,7 +323,7 @@ const channelTools: Tool[] = [
     name: 'list_channels',
     title: 'List channels',
     description:
-      'The connected channels: kind, whether each works, and when a message last went out. Settings and secrets are not in it.',
+      'The connected channels: kind, whether each works, its pace ("at most" so many messages a minute and in 24 hours, null for no limit), and when a message last went out. Settings and secrets are not in it.',
     input: z.strictObject({ before }),
     list: true,
     async run(context, input) {
@@ -763,7 +764,11 @@ const peopleTools: Tool[] = [
   }),
 ]
 
-const toolsWith = (flows: boolean, transactional: boolean): Tool[] => [
+const toolsWith = (
+  flows: boolean,
+  transactional: boolean,
+  pace: boolean,
+): Tool[] => [
   ...setupTools(flows),
   ...channelTools,
   ...ruleTools,
@@ -771,7 +776,7 @@ const toolsWith = (flows: boolean, transactional: boolean): Tool[] => [
   ...whyTools(transactional),
   ...peopleTools,
   ...approvalTools,
-  ...buildTools(transactional),
+  ...buildTools(transactional, pace),
   ...flowTools,
 ]
 
@@ -782,10 +787,11 @@ const made = new Map<string, Tool[]>()
 export function toolsOn(env: Pick<Bindings, 'PREVIEW_FEATURES'>): Tool[] {
   const flows = previewOn(env, 'flows')
   const transactional = previewOn(env, 'transactional')
-  const key = `${flows} ${transactional}`
+  const pace = previewOn(env, 'channel_pace')
+  const key = `${flows} ${transactional} ${pace}`
   const tools =
     made.get(key) ??
-    toolsWith(flows, transactional).filter(
+    toolsWith(flows, transactional, pace).filter(
       ({ preview }) => !preview || previewOn(env, preview),
     )
   made.set(key, tools)

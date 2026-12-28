@@ -422,6 +422,7 @@ function stoppedMessages(
     for (const row of rows) {
       if (row.status === 'sent' || row.reason === null) continue
       if (chosen.has(row.reason)) continue
+      if (row.reason === 'held_too_long' && row.detail === 'pause') continue
       const key = `${row.status} ${row.reason}`
       byReason.set(key, [...(byReason.get(key) ?? []), row])
     }
@@ -448,6 +449,7 @@ function stoppedMessages(
         not_now: 0,
         due_at: null,
         held_until: null,
+        waits_for: null,
         delivered_at: null,
         read_at: null,
         bounced_at: null,
@@ -553,6 +555,8 @@ const detailCodes: ReasonCode[] = [
   'no_address',
   'address_bounced',
   'unsubscribed',
+  // What it waited for.
+  'held_too_long',
 ]
 
 /** A message held for its allowed hours before its first try, and once more on a retry. */
@@ -598,7 +602,10 @@ export async function productStatus(
        WHERE product_id = ?1
          AND created_at >= ?3 - 1000 * (
            SELECT coalesce(max(wait_seconds), 0) FROM rules WHERE product_id = ?1
-         )
+         ) - iif(EXISTS (
+           SELECT 1 FROM channels WHERE product_id = ?1
+             AND (pace_per_minute IS NOT NULL OR pace_per_day IS NOT NULL)
+         ), ${limits.pace.waitMs}, 0)
          AND status IN ('sent', 'skipped', 'failed') AND ${isMessage}
          AND CASE WHEN status = 'sent' THEN sent_at ELSE updated_at END >= ?2
        GROUP BY rule_id, flow_step_id, status, reason, detail`,

@@ -86,6 +86,8 @@ export function channelSummary(row: ChannelRow) {
     name: row.name,
     status: row.status,
     status_reason: row.statusReason,
+    /** At most so many messages in one minute, and in 24 hours; `null` for no such limit. */
+    pace: { per_minute: row.pacePerMinute, per_day: row.pacePerDay },
   }
 }
 

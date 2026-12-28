@@ -66,6 +66,14 @@ function keyHelp({ env }: ToolContext): string[] {
   ]
 }
 
+/** How fast a channel sends. Nothing while that part is switched off. */
+function paceHelp({ env }: ToolContext): string[] {
+  if (!previewOn(env, 'channel_pace')) return []
+  return [
+    'If the provider or the plan allows only so many messages a minute or a day, call request_channel_change with "pace" and give the person the link: they save it. Messages over the pace wait, transactional ones first, and list_messages says "waits_for": "pace".',
+  ]
+}
+
 /** The text for a step, and how to see that it is done. */
 export async function guideFor(
   context: ToolContext,
@@ -108,6 +116,7 @@ export async function guideFor(
             ? '3. Call request_channel_connection with the kind and the settings you know, never a secret, and give them the link it returns.'
             : `3. Give them this link: ${url}`,
           '4. After it is connected, call get_channel_setup with its id. If it takes updates from the provider, it returns the address and the steps. With them Catalyst knows what was delivered, and stops sending to an address that bounced for good or marked a message as spam.',
+          ...(builds ? paceHelp(context) : []),
         ),
         check: 'list_channels shows the channel with "status": "ok".',
       }),
@@ -150,7 +159,7 @@ export async function guideFor(
             : `Give them this link: ${url}`,
         ),
         check:
-          'get_rule returns "enabled": true. After the next event, list_messages shows the message, and explain says why one did not go out.',
+          'get_rule returns "enabled": true. After the next event, list_messages shows the message, and explain says why one did not go out. To hold its messages for a while, call pause_rule; resume_rule asks the person.',
       }),
     }
   const flow = step.next?.flow
@@ -288,6 +297,6 @@ export async function flowGuide(
           ]),
     ),
     check:
-      'get_flow returns the flow with an empty "problems" list. After a person approved publish_flow, its "status" is "on".',
+      'get_flow returns the flow with an empty "problems" list. After a person approved publish_flow, its "status" is "on". To hold its messages for a while, call pause_flow; resume_flow asks the person.',
   }
 }

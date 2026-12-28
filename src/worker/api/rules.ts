@@ -7,6 +7,7 @@ import {
   createRule,
   deleteRule,
   newRuleBody,
+  pauseRule,
   readReach,
   ruleEditBody,
   ruleTestBody,
@@ -88,6 +89,19 @@ export const ruleRoutes = new Hono<AppEnv>()
       c.req.valid('json'),
     )
     return c.json({ rule: await oneForScreen(c.env, productId, rule), warning })
+  })
+  /** Holds its messages, and lets them go on. Neither changes the revision. */
+  .post('/rules/:ruleId/pause', ownProduct, async (c) => {
+    const { productId } = c.var
+    const ruleId = c.req.param('ruleId')
+    const rule = await pauseRule(c.env, productId, actorOf(c), ruleId, true)
+    return c.json({ rule: await oneForScreen(c.env, productId, rule) })
+  })
+  .post('/rules/:ruleId/resume', ownProduct, async (c) => {
+    const { productId } = c.var
+    const ruleId = c.req.param('ruleId')
+    const rule = await pauseRule(c.env, productId, actorOf(c), ruleId, false)
+    return c.json({ rule: await oneForScreen(c.env, productId, rule) })
   })
   .post('/rules/:ruleId/test', ownProduct, jsonBody(ruleTestBody), async (c) =>
     c.json(

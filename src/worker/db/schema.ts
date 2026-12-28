@@ -247,8 +247,38 @@ export const channels = sqliteTable(
     deletedAt: integer('deleted_at', { mode: 'number' }),
     /** Goes up by one with every edit, not when a send changes `status`. */
     revision: integer('revision', { mode: 'number' }).notNull().default(1),
+    /** Its pace (`pipeline/pace.ts`): at most so many tries in one minute of the clock, and in 24 hours. `null`: no such limit. */
+    pacePerMinute: integer('pace_per_minute', { mode: 'number' }),
+    pacePerDay: integer('pace_per_day', { mode: 'number' }),
   },
-  (table) => [index('channels_product_id').on(table.productId)],
+  (table) => [
+    index('channels_product_id').on(table.productId),
+    // The cron asks every minute whether any channel has a pace.
+    index('channels_paced')
+      .on(table.id)
+      .where(sql`pace_per_minute IS NOT NULL OR pace_per_day IS NOT NULL`),
+  ],
+)
+
+/**
+ * How many tries a channel with a pace made: per minute (`span` 60000) and per
+ * ten minutes (`span` 600000), by the start of that time (`pipeline/pace.ts`).
+ * No foreign key, as in `agent_keys`.
+ */
+export const channelTries = sqliteTable(
+  'channel_tries',
+  {
+    productId: text('product_id').notNull(),
+    channelId: text('channel_id').notNull(),
+    span: integer('span', { mode: 'number' }).notNull(),
+    start: integer('start', { mode: 'number' }).notNull(),
+    tries: integer('tries', { mode: 'number' }).notNull(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.productId, table.channelId, table.span, table.start],
+    }),
+  ],
 )
 
 export const rules = sqliteTable(
@@ -297,6 +327,8 @@ export const rules = sqliteTable(
     transactional: integer('transactional', { mode: 'boolean' })
       .notNull()
       .default(false),
+    /** Its messages are held since then (`pipeline/pause.ts`). Only while it is on. */
+    pausedAt: integer('paused_at', { mode: 'number' }),
   },
   (table) => [
     index('rules_product_event').on(table.productId, table.eventName),
@@ -344,6 +376,8 @@ export const flows = sqliteTable(
     convertedVersionId: text('converted_version_id'),
     /** An agent's own id for the call that made the flow, as in `rules`. */
     requestId: text('request_id'),
+    /** As `rules.paused_at`. Only while it is on or finishing; its retired rule has the same. */
+    pausedAt: integer('paused_at', { mode: 'number' }),
   },
   (table) => [
     index('flows_product_id').on(table.productId),
@@ -479,6 +513,8 @@ export const changeActions = [
   'removed',
   /** The address of a person, after it bounced. */
   'allowed',
+  'paused',
+  'resumed',
 ] as const
 
 export const changeTargets = [
@@ -541,6 +577,8 @@ export const approvalActions = [
   /** `resubscribe_person` with `bounced_address`: its own step, never part of a resubscribe. */
   'allow_address',
   'delete_person',
+  'resume_rule',
+  'resume_flow',
 ] as const
 
 export type ApprovalAction = (typeof approvalActions)[number]
@@ -860,6 +898,20 @@ export const deliveries = sqliteTable(
     mayBeSent: integer('may_be_sent', { mode: 'boolean' })
       .notNull()
       .default(false),
+    /**
+     * Waiting for the pace of this channel (`pipeline/pace.ts`). It is then
+     * `scheduled` without a `due_at`, so nothing else claims it. Stays while the
+     * cron has let it go and it is `queued`.
+     */
+    pacedOn: text('paced_on'),
+    /** Its time, for its place in the line. */
+    pacedFrom: integer('paced_from', { mode: 'number' }),
+    /** Since when it waits for the pace, moved back by `paced_ms`. */
+    pacedSince: integer('paced_since', { mode: 'number' }),
+    /** How long it had waited for the pace before something else held it. */
+    pacedMs: integer('paced_ms', { mode: 'number' }),
+    /** When it was due, while a pause of its rule or flow holds it (`pipeline/pause.ts`). It then has no `due_at`. */
+    pausedFrom: integer('paused_from', { mode: 'number' }),
   },
   (table) => [
     index('deliveries_status_due').on(table.status, table.dueAt),
@@ -902,5 +954,16 @@ export const deliveries = sqliteTable(
       .where(
         sql`flow_run_id IS NULL AND status IN ('scheduled', 'queued', 'sending')`,
       ),
+    // The line of a channel with a pace, and who waits in one too long (`pipeline/pace.ts`).
+    index('deliveries_paced')
+      .on(table.pacedOn, table.status, table.transactional, table.pacedFrom)
+      .where(sql`paced_on IS NOT NULL AND status IN ('scheduled', 'queued')`),
+    index('deliveries_paced_since')
+      .on(table.pacedSince)
+      .where(sql`paced_on IS NOT NULL AND status IN ('scheduled', 'queued')`),
+    // What a paused rule or flow holds (`pipeline/pause.ts`).
+    index('deliveries_paused')
+      .on(table.ruleId, table.pausedFrom)
+      .where(sql`paused_from IS NOT NULL AND status = 'scheduled'`),
   ],
 )

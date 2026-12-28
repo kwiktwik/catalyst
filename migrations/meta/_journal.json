@@ -225,6 +225,20 @@
       "when": 1798482379889,
       "tag": "0032_bounces",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "6",
+      "when": 1798485664110,
+      "tag": "0033_channel_pace",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "6",
+      "when": 1798486656564,
+      "tag": "0034_pause",
+      "breakpoints": true
     }
   ]
 }

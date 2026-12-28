@@ -214,7 +214,7 @@ function RuleDetails({
           </Details>
           {deleting ? (
             <p>Messages it has not sent yet are skipped.</p>
-          ) : (
+          ) : action === 'resume_rule' ? null : (
             <p className="text-muted">
               Only new events send a message, past ones do not.
             </p>
@@ -347,6 +347,21 @@ function PersonDetails({
   )
 }
 
+/** What a resume sends at once. */
+function HeldNote({ held }: { held: NonNullable<ApprovalView['held']> }) {
+  const { messages, late } = held
+  return (
+    <Callout tone="warn">
+      {messages === 0
+        ? 'It holds no message that would go out now.'
+        : `${plural(messages, 'message')} it held ${messages === 1 ? 'goes' : 'go'} out at once.`}
+      {late > 0
+        ? ` ${late} ${late === 1 ? 'is' : 'are'} more than 24 hours late and will be skipped.`
+        : ''}
+    </Callout>
+  )
+}
+
 function WriteKeyDetails({
   writeKey,
 }: {
@@ -449,7 +464,8 @@ export function ApprovalPage() {
       <SkeletonRows />
     )
   }
-  const { approval, rule, flow, channel, test, person, write_key } = read.data
+  const { approval, rule, flow, channel, test, person, held, write_key } =
+    read.data
   const pending = approval.status === 'pending'
   return (
     <section className="space-y-6">
@@ -458,6 +474,7 @@ export function ApprovalPage() {
       </PageHeader>
       {pending ? (
         <>
+          {held ? <HeldNote held={held} /> : null}
           {rule ? (
             <RuleDetails
               productId={productId}

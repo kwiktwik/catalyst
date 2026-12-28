@@ -30,7 +30,7 @@ At the end it writes `prune_last_run_at` and `prune_last_counts` (JSON, rows per
 
 A new table with a `product_id` must be added to `productTables` in `prune.ts`, or a deleted product keeps its rows there and is never removed. It has no foreign key to `products`, so add it to `looseTables` too: after a rollback, an older Worker removes a product without knowing the table, and the next prune then removes the rows left behind. Such a table needs an index that starts with `product_id`: the prune steps through it from one product to the next and reads only the rows of products that are gone. Without one, it reads the whole table once per product.
 
-The four flow tables (docs/FLOWS.md) are in both lists, and so are the two of message events, `message_caps`, `provider_resumes` and `bounced_addresses`. The versions of a live product's flows are kept.
+The four flow tables (docs/FLOWS.md) are in both lists, and so are the two of message events, `message_caps`, `channel_tries` (what a pace counts, kept for two days), `provider_resumes` and `bounced_addresses`. The versions of a live product's flows are kept.
 
 The vars are read by `retention` in `limits.ts`: missing or not a number means 90 (events) and 180 (deliveries), and anything under 31 means 31, so an event always outlives the longest wait (30 days). How to change them: docs/DEPLOY.md.
 

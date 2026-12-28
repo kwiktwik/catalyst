@@ -4,6 +4,8 @@ import { limits } from './limits'
 import type { RunEnd } from './pipeline/flow-runs'
 import type { Outcome } from './pipeline/outcomes'
 
+const paceWaitHours = limits.pace.waitMs / (60 * 60 * 1000)
+
 /**
  * Why a message did or did not go out, in words: one sentence and one fix per
  * reason, and one line per result of an event. The screens read it, and
@@ -227,14 +229,25 @@ export const reasons = {
       ),
   },
   held_too_long: {
-    sentence: () =>
-      'Flows were paused, and this message was more than 24 hours late when they went on, so it was not sent.',
-    fix: () =>
-      at(
-        'person',
-        'Open person',
-        'If the message still matters, reach this person another way.',
-      ),
+    // The detail says what held it. None: flows were switched off.
+    sentence: (what) =>
+      what === 'pace'
+        ? `It waited ${paceWaitHours} hours for the pace of its channel, so it was not sent.`
+        : what === 'pause'
+          ? 'It was held by a pause and more than 24 hours late when that ended, so it was not sent.'
+          : 'Flows were paused, and this message was more than 24 hours late when they went on, so it was not sent.',
+    fix: (what) =>
+      what === 'pace'
+        ? at(
+            'channel',
+            'Open channel',
+            'More messages want to go out than the pace of the channel lets through. Raise the pace if your provider allows it, or send fewer.',
+          )
+        : at(
+            'person',
+            'Open person',
+            'If the message still matters, reach this person another way.',
+          ),
   },
   replaced: {
     sentence: () =>
@@ -300,6 +313,9 @@ export const failures = {
   },
 } satisfies Record<string, { sentence: string; fix: Fix }>
 
+/** `pace`: it is in the line of its channel (docs/CHANNELS.md, "Pace"). `pause`: its rule or flow is paused (docs/RULES.md, "Pause"). */
+export type WaitsFor = 'pace' | 'pause'
+
 /** What is needed to explain a delivery: the names `/api` uses. */
 export type ExplainedDelivery = {
   status: 'scheduled' | 'queued' | 'sending' | 'sent' | 'skipped' | 'failed'
@@ -311,6 +327,8 @@ export type ExplainedDelivery = {
   due_at: string | null
   /** The end of the last time it was held for its allowed hours. */
   held_until: string | null
+  /** What it waits for without a time of its own (`due_at` is `null`), else `null`. */
+  waits_for: WaitsFor | null
   delivered_at: string | null
   read_at: string | null
   /** `failed`: it bounced for good. `sent`: only for now, and `last_error` has the provider's words. */
@@ -356,6 +374,12 @@ export function deliverySentence(
       }
       return 'Accepted by the provider, no delivery report'
     case 'scheduled': {
+      if (delivery.waits_for === 'pace') {
+        return `Its channel sends as many messages as its pace allows, so it waits its turn, at most ${paceWaitHours} hours.${detail ? ` Last error: ${detail}` : ''}`
+      }
+      if (delivery.waits_for === 'pause') {
+        return `Held, because its ${delivery.flow_id === null ? 'rule' : 'flow'} is paused. It goes out on resume if it is at most 24 hours late then.${detail ? ` Last error: ${detail}` : ''}`
+      }
       if (!delivery.due_at) return 'Waiting for its time to send.'
       const due = time(delivery.due_at)
       if (isHeld(delivery)) {
@@ -507,10 +531,14 @@ export function deliverySteps(
     case 'scheduled':
       if (isHeld(delivery)) {
         steps.push({ at: last, text: 'Held until its allowed hours' })
+      } else if (delivery.waits_for === 'pace') {
+        steps.push({ at: last, text: 'Waits for the pace of its channel' })
+      } else if (delivery.waits_for === 'pause') {
+        steps.push({ at: last, text: 'Held by a pause' })
       } else if (attempts === 0 && not_now > 0) {
         steps.push({ at: last, text: 'The provider said not now' })
       }
-      if (attempts > 0 && !isHeld(delivery)) {
+      if (attempts > 0 && !isHeld(delivery) && !delivery.waits_for) {
         steps.push({ at: last, text: `Attempt ${attempts} failed` })
       }
       if (delivery.due_at) {

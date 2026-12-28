@@ -432,7 +432,7 @@ export function settleFinishing(
          AND EXISTS (SELECT 1 FROM flow_runs r WHERE r.id = deliveries.flow_run_id AND r.status = 'ended')`,
     ).bind(flowId, now),
     env.DB.prepare(
-      `UPDATE flows SET status = 'off'
+      `UPDATE flows SET status = 'off', paused_at = NULL
        WHERE status = 'finishing' AND (?1 IS NULL OR id = ?1)
          AND NOT EXISTS (
            SELECT 1 FROM flow_runs r WHERE r.flow_id = flows.id AND r.status = 'active'
@@ -449,7 +449,7 @@ export function settleFinishing(
          )`,
     ).bind(flowId),
     env.DB.prepare(
-      `UPDATE rules SET enabled = 0, updated_at = ?2, revision = revision + 1
+      `UPDATE rules SET enabled = 0, paused_at = NULL, updated_at = ?2, revision = revision + 1
        WHERE enabled = 1 AND retired_at IS NOT NULL
          AND id IN (
            SELECT f.source_rule_id FROM flows f

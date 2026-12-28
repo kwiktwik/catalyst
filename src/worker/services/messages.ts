@@ -23,7 +23,7 @@ import {
   rules,
 } from '../db/schema'
 import type { Bindings } from '../env'
-import { deliverySteps } from '../explain'
+import { deliverySteps, type WaitsFor } from '../explain'
 import { isoTime } from '../http'
 import { limits } from '../limits'
 import { isMessage } from '../pipeline/converted'
@@ -99,6 +99,8 @@ export function deliveryJson(row: Joined) {
     due_at: isoTime(d.dueAt),
     /** The end of the last time it was held for its allowed hours; while it is, also its `due_at`. */
     held_until: isoTime(d.heldUntil),
+    /** Then `due_at` is `null`. `pace`: in the line of its channel. `pause`: its rule or flow is paused. */
+    waits_for: waitsFor(d),
     sent_at: isoTime(d.sentAt),
     /** From the provider's callback; `null` until it reports one. */
     delivered_at: isoTime(d.deliveredAt),
@@ -109,6 +111,12 @@ export function deliveryJson(row: Joined) {
     created_at: isoTime(d.createdAt),
     updated_at: isoTime(d.updatedAt),
   }
+}
+
+function waitsFor(d: typeof deliveries.$inferSelect): WaitsFor | null {
+  if (d.status !== 'scheduled') return null
+  if (d.pausedFrom !== null) return 'pause'
+  return d.pacedOn === null ? null : 'pace'
 }
 
 export type DeliveryJson = ReturnType<typeof deliveryJson>

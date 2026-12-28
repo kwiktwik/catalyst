@@ -13,7 +13,12 @@ import {
 } from '../changes'
 import { messageProblem, templatesQuery } from '../message-editor'
 import { useFlowKeyOn, useMessageConditionsOn } from '../pages/Product'
-import type { Channel, Kind, SeenEventName } from '../rules/model'
+import {
+  type Channel,
+  type Kind,
+  pausedNote,
+  type SeenEventName,
+} from '../rules/model'
 import { usePreview } from '../rules/preview'
 import {
   Button,
@@ -531,6 +536,7 @@ export function FlowBuilder({
     unpublished_changes: flow.unpublished_changes || auto.dirty,
   })
   const isOn = flow.status === 'on'
+  const paused = flow.paused_at !== null
   const canPublish = !isOn || flow.unpublished_changes || auto.dirty
   const count = flow.people_inside
   const { replaces } = flow
@@ -686,6 +692,15 @@ export function FlowBuilder({
             <RowMenu
               of={name.trim() || 'this flow'}
               items={[
+                ...(isOn || flow.status === 'finishing'
+                  ? [
+                      {
+                        label: paused ? 'Resume' : 'Pause',
+                        disabled: live.busy,
+                        onSelect: live.pause,
+                      },
+                    ]
+                  : []),
                 copying.item,
                 {
                   label: 'Delete',
@@ -699,6 +714,7 @@ export function FlowBuilder({
       >
         <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <StatusBadge tone={state.tone}>{state.label}</StatusBadge>
+          {paused ? <StatusBadge tone="warn">Paused</StatusBadge> : null}
           {shown.length > 0 ? (
             <StatusBadge tone="bad">Has a problem</StatusBadge>
           ) : null}
@@ -721,6 +737,18 @@ export function FlowBuilder({
           {warning}
         </Callout>
       ))}
+      {paused ? (
+        <Callout
+          tone="warn"
+          action={
+            <Button variant="quiet" disabled={live.busy} onClick={live.pause}>
+              Resume
+            </Button>
+          }
+        >
+          This flow is paused. {pausedNote} People still enter and go on.
+        </Callout>
+      ) : null}
       {flow.status === 'finishing' ? (
         <Callout
           tone="warn"

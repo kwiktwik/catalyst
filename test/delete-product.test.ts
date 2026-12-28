@@ -202,6 +202,13 @@ async function fillProduct(setup: Setup): Promise<void> {
   expect((await v1(setup, 'unsubscribe', body)).status).toBe(200)
   const addresses = { addresses: ['asha@example.com'], medium: 'email' }
   expect((await v1(setup, 'unsubscribe', addresses)).status).toBe(200)
+  await insertRow('channel_tries', {
+    product_id: setup.productId,
+    channel_id: setup.channelId,
+    span: 60_000,
+    start: Date.now(),
+    tries: 1,
+  })
   await insertRow('bounced_addresses', {
     product_id: setup.productId,
     medium: 'email',

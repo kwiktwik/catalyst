@@ -42,6 +42,7 @@ import {
   rulesKey,
   rulesQuery,
   type SeenEventName,
+  usePauseRule,
   useSwitchRule,
   waitLabel,
 } from '../rules/model'
@@ -158,6 +159,9 @@ function FlowRow({
               {flow.name}
             </h2>
             <StatusBadge tone={tone}>{label}</StatusBadge>
+            {flow.paused_at === null ? null : (
+              <StatusBadge tone="warn">Paused</StatusBadge>
+            )}
             {flow.status === 'on' && waiting ? (
               <StatusBadge tone="warn">
                 Waiting for {flow.trigger_event}
@@ -236,6 +240,7 @@ function SourcesPage({ withFlows }: { withFlows: boolean }) {
   })
   const counted = useQuery(countsQuery(productId))
   const toggle = useSwitchRule(productId)
+  const pause = usePauseRule(productId)
   const convert = useConvertRule(productId)
   const remove = useMutation({
     mutationFn: (rule: Rule) =>
@@ -345,6 +350,15 @@ function SourcesPage({ withFlows }: { withFlows: boolean }) {
         disabled: toggle.isPending,
         onSelect: () => toggle.mutate(rule),
       },
+      ...(rule.enabled
+        ? [
+            {
+              label: rule.paused_at === null ? 'Pause' : 'Resume',
+              disabled: pause.isPending,
+              onSelect: () => pause.mutate(rule),
+            },
+          ]
+        : []),
       { label: 'Test', to: `${rulePath(productId, rule.id)}/test` },
       ...(withFlows
         ? [
@@ -448,6 +462,7 @@ function SourcesPage({ withFlows }: { withFlows: boolean }) {
         }
       />
       <ErrorLine message={toggle.error?.message} />
+      <ErrorLine message={pause.error?.message} />
       <ErrorLine message={remove.error?.message} />
       <ErrorLine message={convert.error?.message} />
       {toggle.data?.warning ? (
@@ -559,6 +574,9 @@ function SourcesPage({ withFlows }: { withFlows: boolean }) {
                       <StatusBadge tone={rule.enabled ? 'good' : 'idle'}>
                         {rule.enabled ? 'On' : 'Off'}
                       </StatusBadge>
+                      {rule.paused_at === null ? null : (
+                        <StatusBadge tone="warn">Paused</StatusBadge>
+                      )}
                       {withFlows ? (
                         <span className="text-xs text-muted">Rule</span>
                       ) : null}

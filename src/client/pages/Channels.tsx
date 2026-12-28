@@ -10,6 +10,7 @@ import {
 } from 'react-router'
 import { buildChannelPrompt } from '../../worker/agent-prompt'
 import type { Field, SetupItem } from '../../worker/channels/types'
+import { limits } from '../../worker/limits'
 import { channelTask, connectChannelTask } from '../agent-block'
 import { AskAgent, useCopyBlock } from '../agent-key'
 import { api, unwrap } from '../api'
@@ -62,7 +63,7 @@ import {
   useToast,
 } from '../ui'
 import { UnsavedGuard } from '../unsaved'
-import { useProductId } from './Product'
+import { useChannelPaceOn, useProductId } from './Product'
 
 /**
  * The Channels screen. Every kind, form and label comes from
@@ -84,6 +85,8 @@ type Kind = {
   setup?: SetupItem[]
 }
 
+type Pace = { per_minute: number | null; per_day: number | null }
+
 type Channel = {
   id: string
   kind: string
@@ -94,8 +97,33 @@ type Channel = {
   config: Record<string, unknown>
   secret_last4: Record<string, string>
   last_sent_at: string | null
+  pace: Pace
   /** Sent back with an edit, so an edit made meanwhile is not lost. */
   revision: number
+}
+
+/** The two limits of a pace, as the form names them. */
+const paceFields = [
+  {
+    key: 'per_minute',
+    label: 'Most messages in a minute',
+    says: 'a minute',
+    ...limits.pace.perMinute,
+  },
+  {
+    key: 'per_day',
+    label: 'Most messages in 24 hours',
+    says: 'in 24 hours',
+    ...limits.pace.perDay,
+  },
+] as const
+
+/** "At most 60 a minute and 1000 in 24 hours", or `null` without a pace. */
+function paceSentence(pace: Pace): string | null {
+  const parts = paceFields.flatMap(({ key, says }) =>
+    pace[key] === null ? [] : [`${pace[key]} ${says}`],
+  )
+  return parts.length === 0 ? null : `At most ${parts.join(' and ')}`
 }
 
 type SendResult =
@@ -135,8 +163,13 @@ function ConfigSummary({
   )
 }
 
-/** What the link of an agent fills in: `?name=…&config.<key>=…`. A secret is never taken from a link. */
-type Suggested = { name?: string; config: Record<string, string> }
+/** What the link of an agent fills in: `?name=…&config.<key>=…&pace.per_minute=…`. A secret is never taken from a link. */
+type Suggested = {
+  name?: string
+  config: Record<string, string>
+  /** As typed: empty takes the limit away. */
+  pace: Partial<Record<keyof Pace, string>>
+}
 
 function useSuggested(kind: Kind): Suggested {
   const [params] = useSearchParams()
@@ -145,7 +178,12 @@ function useSuggested(kind: Kind): Suggested {
     const value = params.get(`config.${field.key}`)
     if (value !== null && field.type !== 'secret') config[field.key] = value
   }
-  return { name: params.get('name') ?? undefined, config }
+  const pace: Suggested['pace'] = {}
+  for (const { key } of paceFields) {
+    const value = params.get(`pace.${key}`)
+    if (value !== null) pace[key] = value
+  }
+  return { name: params.get('name') ?? undefined, config, pace }
 }
 
 /** Which fields a link filled in, and what they are now, so the person does not save them unseen. */
@@ -153,10 +191,13 @@ function SuggestedNote({
   kind,
   channel,
   suggested,
+  withPace,
 }: {
   kind: Kind
   channel?: Channel
   suggested: Suggested
+  /** The form has the fields of the pace. */
+  withPace: boolean
 }) {
   const filled = [
     ...(suggested.name === undefined
@@ -172,6 +213,13 @@ function SuggestedNote({
           now: Array.isArray(now) ? now.join(', ') : now,
         }
       }),
+    ...paceFields
+      .filter(({ key }) => withPace && suggested.pace[key] !== undefined)
+      .map(({ key, label }) => ({
+        key: `pace.${key}`,
+        label,
+        now: channel?.pace[key]?.toString(),
+      })),
   ]
   if (filled.length === 0) return null
   return (
@@ -199,6 +247,52 @@ function everythingIn(form: HTMLFormElement): string {
   return JSON.stringify([...new FormData(form)])
 }
 
+/** An empty field is no limit. What is no number goes out as 0, which the server refuses in words. */
+function readPace(form: HTMLFormElement): Pace {
+  const read = (key: keyof Pace) => {
+    const typed = formValue(form, `pace.${key}`).trim()
+    return typed === '' ? null : Number(typed) || 0
+  }
+  return { per_minute: read('per_minute'), per_day: read('per_day') }
+}
+
+/** How fast the channel sends (docs/CHANNELS.md, "Pace"). */
+function PaceFields({
+  pace,
+  suggested,
+  error,
+}: {
+  pace: Pace
+  suggested: Suggested['pace']
+  error: string | undefined
+}) {
+  return (
+    <fieldset className="space-y-3 border-t border-line pt-4">
+      <legend className="sr-only">Pace</legend>
+      <div>
+        <h2 className="font-medium">Pace</h2>
+        <p className="mt-1 text-muted">
+          Messages over the pace wait and go out later, transactional ones
+          first. One that waited {limits.pace.waitMs / 3_600_000} hours is not
+          sent. Leave a field empty for no limit.
+        </p>
+      </div>
+      <div className="grid gap-3 sm:grid-cols-2">
+        {paceFields.map(({ key, label, min, max }) => (
+          <TextField
+            key={key}
+            label={`${label} (${min} to ${max})`}
+            name={`pace.${key}`}
+            defaultValue={suggested[key] ?? pace[key]?.toString() ?? ''}
+            error={undefined}
+          />
+        ))}
+      </div>
+      <ErrorLine message={error} />
+    </fieldset>
+  )
+}
+
 /** Connect (no `channel`) or edit (with one). Both are drawn from the kind's `configFields`. */
 function ChannelForm({
   productId,
@@ -220,6 +314,10 @@ function ChannelForm({
   const readAgain = useReadAgain()
   const element = useRef<HTMLFormElement>(null)
   const suggested = useSuggested(kind)
+  const paceOn = useChannelPaceOn()
+  // One that is stored can be taken away, also where none can be set.
+  const withPace =
+    channel !== undefined && (paceOn || paceSentence(channel.pace) !== null)
   // The revision the form was filled in from. `channel` may be a newer one: it is read again now and then.
   const [base, setBase] = useState(channel?.revision ?? 0)
   const [dirty, setDirty] = useState(false)
@@ -235,6 +333,7 @@ function ChannelForm({
     }: {
       name: string
       config: Record<string, unknown>
+      pace?: Pace
       revision: number
     }) =>
       channel
@@ -287,11 +386,17 @@ function ChannelForm({
           save.mutate({
             name: formValue(form, 'name'),
             config: readFields(form, 'config', kind.configFields),
+            ...(withPace ? { pace: readPace(form) } : {}),
             revision: base,
           })
         }}
       >
-        <SuggestedNote kind={kind} channel={channel} suggested={suggested} />
+        <SuggestedNote
+          kind={kind}
+          channel={channel}
+          suggested={suggested}
+          withPace={withPace}
+        />
         <TextField
           label="Name"
           name="name"
@@ -305,6 +410,13 @@ function ChannelForm({
           last4={channel?.secret_last4}
           errorFor={(name) => errorFor(save.error, name)}
         />
+        {withPace ? (
+          <PaceFields
+            pace={channel.pace}
+            suggested={suggested.pace}
+            error={errorFor(save.error, 'pace')}
+          />
+        ) : null}
         <div className="flex gap-2">
           <Button type="submit" disabled={save.isPending}>
             {save.isPending ? 'Checking…' : channel ? 'Save' : 'Connect'}
@@ -919,6 +1031,11 @@ function ChannelCard({
               ? `Last message sent ${formatTime(channel.last_sent_at)}`
               : 'No message sent yet'}
           </p>
+          {paceSentence(channel.pace) ? (
+            <p className="mt-0.5 text-xs text-muted">
+              {paceSentence(channel.pace)}
+            </p>
+          ) : null}
         </div>
         <StatusBadge tone={broken ? 'bad' : 'good'}>
           {broken ? 'Error' : 'Working'}

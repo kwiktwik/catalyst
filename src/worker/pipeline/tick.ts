@@ -4,6 +4,7 @@ import { limits } from '../limits'
 import { previewOn } from '../preview'
 import type { DeliveryMessage } from './deliveries'
 import { tickRuns } from './flow-runs'
+import { tickPace } from './pace'
 
 /**
  * The every-minute cron after its heartbeat (PRD section 6, "The cron"):
@@ -149,8 +150,19 @@ export async function claimDue(
 
 /** The cron's work after the heartbeat. `now` is UTC milliseconds from the caller. */
 export async function tick(env: Bindings, now: number): Promise<TickResult> {
-  const repaired = await repairStuck(env, now)
-  const result = { ...repaired, published: await claimDue(env, now), runs: 0 }
+  const result = { ...(await repairStuck(env, now)), published: 0, runs: 0 }
+  try {
+    result.published += await tickPace(env, now)
+  } catch (error) {
+    // What is still due goes out below, and `dispatch` keeps the pace too.
+    console.log(
+      JSON.stringify({
+        event: 'cron_pace_failed',
+        message: error instanceof Error ? error.message : 'unknown',
+      }),
+    )
+  }
+  result.published += await claimDue(env, now)
   if (!previewOn(env, 'flows')) return result
   try {
     result.published += await claimDue(env, now, 'flows')

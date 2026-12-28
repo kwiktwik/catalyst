@@ -7,7 +7,7 @@ A customer's server sends an event with one HTTP call. Catalyst puts it on the `
 | Part                                                           | File                                                                      |
 | -------------------------------------------------------------- | ------------------------------------------------------------------------- |
 | Tables `events`, `event_names`, `profiles`                     | `src/worker/db/schema.ts`, `migrations/0003_events_profiles.sql`          |
-| `POST /v1/track`, `POST /v1/identify`, `INGEST_LIMITER`, 32 KB | `src/worker/ingest/index.ts`                                              |
+| `POST /v1/track`, `track/batch`, `identify`, `INGEST_LIMITER`  | `src/worker/ingest/index.ts`                                              |
 | The queue message and the `occurred_at` rule                   | `src/worker/pipeline/event-message.ts`                                    |
 | What an event did: `events.outcomes`                           | `src/worker/pipeline/outcomes.ts`, `migrations/0010_outcomes.sql`         |
 | Trait merge (one SQL statement)                                | `src/worker/pipeline/profiles.ts`                                         |
@@ -37,6 +37,27 @@ In order:
 5. The event goes on `catalyst-events` and the answer is `202 { "ok": true, "event_id" }`. If the queue refuses it, `503 queue_unavailable`: send it again with the same `event_id`.
 
 **Send your own `event_id`**, built from the fact (`order_paid:<order id>`). The same `event_id` twice in one product is stored once, and the second call still answers `202`. Without one, a retry of a timed-out call becomes a second event. The same `event_id` in two products is two events.
+
+## `POST /v1/track/batch`
+
+Up to 100 events in one call, each with the fields of `/v1/track`:
+
+```sh
+curl -X POST https://<host>/v1/track/batch \
+  -H "Authorization: Bearer ck_…" \
+  -H "Content-Type: application/json" \
+  -d '{"events": [{"event": "order_paid", "user_id": "u_42", "event_id": "order_paid:981"}, {"event": "order_paid", "event_id": "order_paid:982"}]}'
+# 202 {"ok":true,"accepted":1,"refused":1,"results":[
+#   {"ok":true,"event_id":"order_paid:981"},
+#   {"ok":false,"event_id":"order_paid:982","error":{"code":"invalid_body","message":"\"user_id\" must be a string of 1 to 200 characters."}}]}
+```
+
+- **Each event is answered by itself**, in the order of the list: a bad one keeps no other out. So read `refused`: the call answers `202` also when every event in it was refused.
+- An empty list, more than 100 events, or no list is `400 invalid_body`, and nothing of it is taken. The body is at most 1 MB (`413`), and each event at most 32 KB (`body_too_large` in its own result).
+- An event with an `event_id` that was sent before, in this call or an earlier one, is answered `ok` and stored once.
+- Events without an `occurred_at` count as having happened in the order of the list, a millisecond apart.
+- If the queue refuses some, those have `queue_unavailable` in their result: send them again with the `event_id` it names. If it refuses all, the call answers `503`.
+- One call counts once for `INGEST_LIMITER`.
 
 ## `POST /v1/identify`
 

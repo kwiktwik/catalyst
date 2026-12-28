@@ -4,6 +4,7 @@ import { transactionalSentence } from '../../worker/explain'
 import { ApiError, api, unwrap } from '../api'
 import { useAskOnConflict, useReadAgain } from '../changes'
 import { useTransactionalOn } from '../pages/Product'
+import { askResume } from '../rules/model'
 import { ConfirmDialog, type Question, useConfirm, useToast } from '../ui'
 import type { Autosave } from './autosave'
 import {
@@ -282,6 +283,27 @@ export function useLive({
     onSettled,
   })
 
+  /** Holds its messages, or lets them go on once the person said yes. */
+  const pause = useMutation({
+    mutationFn: async () => {
+      const resumes = flow.paused_at !== null
+      if (resumes && !(await confirm(askResume(flow.name)))) return
+      const one = api.products[':id'].flows[':flowId']
+      await auto.act(
+        async () =>
+          (
+            await unwrap(
+              resumes
+                ? one.resume.$post({ param })
+                : one.pause.$post({ param }),
+            )
+          ).flow as Flow,
+      )
+      toast(resumes ? 'The flow goes on' : 'Flow paused')
+    },
+    onSettled,
+  })
+
   const stopAll = async () => {
     const yes = await confirm({
       title: 'Stop everyone now?',
@@ -335,18 +357,23 @@ export function useLive({
   const dialog: ReactNode = asked ? (
     <PeopleDialog ask={asked.ask} onAnswer={asked.answer} />
   ) : null
-  const latest = [publish, turnOff, remove].reduce((one, other) =>
+  const latest = [publish, turnOff, remove, pause].reduce((one, other) =>
     other.submittedAt > one.submittedAt ? other : one,
   )
   return {
     dialog,
-    busy: publish.isPending || turnOff.isPending || remove.isPending,
+    busy:
+      publish.isPending ||
+      turnOff.isPending ||
+      remove.isPending ||
+      pause.isPending,
     /** Of the last thing that was tried. */
     error: latest.error,
     warnings: latest === publish ? (publish.data ?? []) : [],
     publish: () => publish.mutate(),
     turnOff: () => turnOff.mutate(undefined),
     stopAll,
+    pause: () => pause.mutate(),
     remove: () => remove.mutate(),
   }
 }

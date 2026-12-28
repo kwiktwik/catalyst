@@ -64,6 +64,12 @@ export function useFlowKeyOn(): boolean {
   return product.data?.preview.includes('flow_key') ?? false
 }
 
+/** Whether a channel can get a pace here. */
+export function useChannelPaceOn(): boolean {
+  const product = useQuery(productQuery(useProductId()))
+  return product.data?.preview.includes('channel_pace') ?? false
+}
+
 /** Where the rules are listed: among the flows, or alone with those switched off. */
 export function useRuleList(): { name: string; path: string } {
   const productId = useProductId()

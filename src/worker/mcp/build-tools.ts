@@ -5,6 +5,7 @@ import { limits } from '../limits'
 import { type ApprovalJson, readApproval } from '../services/approvals'
 import { changedRefusal } from '../services/changes'
 import {
+  channelEditBody,
   channelTestBody,
   checkTestSend,
   newChannelBody,
@@ -27,6 +28,7 @@ import { invalid, notFound } from '../services/refusal'
 import {
   createRule,
   newRuleBody,
+  pauseRule,
   planRuleEdit,
   requireRule,
   ruleEditBody,
@@ -133,7 +135,15 @@ const setupTools: Tool[] = [
  */
 function formQuery(
   adapter: ChannelAdapter,
-  { name, config = {} }: { name?: string; config?: Record<string, unknown> },
+  {
+    name,
+    config = {},
+    pace = {},
+  }: {
+    name?: string
+    config?: Record<string, unknown>
+    pace?: Record<string, number | null>
+  },
 ): string {
   const query = new URLSearchParams()
   if (name !== undefined) query.set('name', name)
@@ -161,6 +171,9 @@ function formQuery(
     }
     query.set(`config.${key}`, text)
   }
+  for (const [key, value] of Object.entries(pace)) {
+    query.set(`pace.${key}`, value === null ? '' : String(value))
+  }
   const text = query.toString()
   return text ? `?${text}` : ''
 }
@@ -171,7 +184,10 @@ const configInput = newChannelBody.shape.config
     'The settings you know, by the "key" of configFields in list_channel_kinds. Never a field of type "secret".',
   )
 
-const channelTools: Tool[] = [
+const { per_minute: perMinute, per_day: perDay } =
+  channelEditBody.shape.pace.unwrap().shape
+
+const channelTools = (pace: boolean): Tool[] => [
   tool({
     name: 'rename_channel',
     title: 'Rename a channel',
@@ -230,6 +246,23 @@ const channelTools: Tool[] = [
       channel_id: id('the id of a channel'),
       name: newChannelBody.shape.name.optional(),
       config: configInput,
+      ...onlyIf(pace, {
+        pace: z
+          .strictObject({
+            per_minute: perMinute
+              .optional()
+              .describe(
+                'The most messages in one minute. null: no such limit.',
+              ),
+            per_day: perDay
+              .optional()
+              .describe('The most messages in 24 hours. null: no such limit.'),
+          })
+          .optional()
+          .describe(
+            `How fast the channel may send. Messages over it wait, transactional ones first; one that waited ${limits.pace.waitMs / 3_600_000} hours is skipped as held_too_long. What you leave out stays.`,
+          ),
+      }),
     }),
     ifNotFound: channelIds,
     async run(context, input) {
@@ -519,6 +552,46 @@ const ruleTools = (transactional: boolean): Tool[] => [
     },
   }),
   tool({
+    name: 'pause_rule',
+    title: 'Pause a rule',
+    access: 'build',
+    description:
+      'Holds the messages of a rule that is on, at once and whatever its revision. Events still start it and waits still run; nothing is sent and nothing is skipped until it is resumed. Then what is more than 24 hours late is skipped as held_too_long. To stop it for good, call turn_off_rule.',
+    input: z.strictObject({ rule_id: id('the id of a rule') }),
+    ifNotFound: ruleIds,
+    async run(context, input) {
+      const { env, productId } = context
+      const actor = actorOf(context)
+      const rule = await pauseRule(env, productId, actor, input.rule_id, true)
+      return { result: { status: 'done', rule: ruleOut(context, rule) } }
+    },
+  }),
+  tool({
+    name: 'resume_rule',
+    title: 'Resume a rule',
+    access: 'build',
+    asks: true,
+    description:
+      'Lets a paused rule go on ("paused_at" in get_rule): what it held goes out, except what is more than 24 hours late by then.',
+    input: z.strictObject({ rule_id: id('the id of a rule'), revision }),
+    ifNotFound: ruleIds,
+    async run(context, input) {
+      const { env, productId } = context
+      const row = await requireRule(env, productId, input.rule_id)
+      if (row.revision !== input.revision) {
+        throw await changedRefusal(env, 'rule', row)
+      }
+      if (row.pausedAt === null) {
+        const rule = await withChannel(env, productId, row)
+        return { result: { status: 'done', rule: ruleOut(context, rule) } }
+      }
+      return ask(context, {
+        action: 'resume_rule',
+        target: { id: row.id, name: row.name, revision: row.revision },
+      })
+    },
+  }),
+  tool({
     name: 'turn_off_rule',
     title: 'Turn off a rule',
     access: 'build',
@@ -716,9 +789,9 @@ export const approvalTools: Tool[] = [
   }),
 ]
 
-export const buildTools = (transactional: boolean): Tool[] => [
+export const buildTools = (transactional: boolean, pace: boolean): Tool[] => [
   ...setupTools,
-  ...channelTools,
+  ...channelTools(pace),
   ...ruleTools(transactional),
   ...peopleTools(transactional),
 ]
