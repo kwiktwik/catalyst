@@ -71,6 +71,7 @@ export type SuppressionRow = {
   user_id: string
   source: string
   created_at: number
+  reach: string | null
 }
 
 /** The product's rows in D1 `suppressions`, read directly. */

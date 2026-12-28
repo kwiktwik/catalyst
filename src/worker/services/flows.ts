@@ -35,6 +35,7 @@ import {
   stopRule,
 } from '../pipeline/converted'
 import { settleFinishing } from '../pipeline/flow-runs'
+import { previewOn } from '../preview'
 import { parseObject } from '../rule-check'
 import {
   type Actor,
@@ -44,7 +45,7 @@ import {
 } from './changes'
 import { type ChannelRow, listChannels } from './channels'
 import { invalid, notFound, Refusal } from './refusal'
-import { compareWithTemplate } from './rule-writes'
+import { compareWithTemplate, transactionalOff } from './rule-writes'
 
 /**
  * Flows (docs/FLOWS.md): list, read, create, edit, check, test, publish, turn
@@ -338,6 +339,34 @@ async function madeBefore(
   return withStanding(env, row)
 }
 
+/** The transactional messages among these steps. */
+export function transactionalSteps(steps: DraftStep[]): string[] {
+  return [...allSteps(steps)].flatMap((step) =>
+    step.type === 'message' && step.transactional ? [step.id] : [],
+  )
+}
+
+/** With the part switched off no message becomes transactional. One that is, in the draft or as published, stays so. */
+async function checkKinds(
+  env: Bindings,
+  draft: FlowDraft,
+  row: FlowRow | null,
+): Promise<void> {
+  if (previewOn(env, 'transactional')) return
+  const marked = transactionalSteps(draft.steps)
+  if (marked.length === 0) return
+  const published = row && (await lastPublished(env, row))
+  const before = new Set([
+    ...(row ? transactionalSteps(draftOf(row).steps) : []),
+    ...(published
+      ? transactionalSteps(published.definition.steps as DraftStep[])
+      : []),
+  ])
+  const step_id = marked.find((id) => !before.has(id))
+  if (step_id === undefined) return
+  throw new Refusal(400, 'invalid_transactional', transactionalOff, { step_id })
+}
+
 export async function createFlow(
   env: Bindings,
   productId: string,
@@ -346,22 +375,27 @@ export async function createFlow(
   {
     sourceRuleId = null,
     requestId = null,
+    keepsKind = false,
   }: {
     /** The rule it is made from (`convert.ts`), which has at most one flow. */
     sourceRuleId?: string | null
     /** An agent's own id for the call: the same one again answers with the flow it made first. */
     requestId?: string | null
+    /** The messages come from a rule or flow, each with the kind it has there. */
+    keepsKind?: boolean
   } = {},
 ) {
   const first = await madeBefore(env, productId, requestId)
   if (first) return first
+  const draft = readDraft(body.draft ?? {})
+  if (!keepsKind) await checkKinds(env, draft, null)
   const now = Date.now()
   const row: FlowRow = {
     id: `flow_${crypto.randomUUID()}`,
     productId,
     name: checkName(body.name),
     status: 'draft',
-    draft: JSON.stringify(readDraft(body.draft ?? {})),
+    draft: JSON.stringify(draft),
     draftRevision: 1,
     liveVersionId: null,
     sourceRuleId,
@@ -451,10 +485,16 @@ export async function copyFlow(
     throw invalid('product_id', 'Choose another product of this account.')
   }
   const draft = draftOf(row)
-  const flow = await createFlow(env, target.id, actor, {
-    name: row.name,
-    draft: { ...draft, steps: withoutChannels(draft.steps) },
-  })
+  const flow = await createFlow(
+    env,
+    target.id,
+    actor,
+    {
+      name: row.name,
+      draft: { ...draft, steps: withoutChannels(draft.steps) },
+    },
+    { keepsKind: true },
+  )
   return { flow, product: target }
 }
 
@@ -474,8 +514,9 @@ export async function updateFlow(
     throw await changedFlow(env, row)
   }
   const name = body.name === undefined ? row.name : checkName(body.name)
-  const draft =
-    body.draft === undefined ? row.draft : JSON.stringify(readDraft(body.draft))
+  const read = body.draft === undefined ? null : readDraft(body.draft)
+  if (read) await checkKinds(env, read, row)
+  const draft = read ? JSON.stringify(read) : row.draft
   const fields = [
     ...(name === row.name ? [] : ['name']),
     ...(draft === row.draft ? [] : ['draft']),
@@ -746,9 +787,15 @@ export async function checkWhole(
     // A draft with more messages than a flow has steps is refused as it is.
     messages
       .slice(0, limits.stepsPerFlow)
-      .map(async ({ stepId, channel, adapter, message }) => ({
+      .map(async ({ stepId, channel, adapter, message, transactional }) => ({
         stepId,
-        ...(await compareWithTemplate(env, channel, adapter, message)),
+        ...(await compareWithTemplate(
+          env,
+          channel,
+          adapter,
+          message,
+          transactional,
+        )),
       })),
   )
   return {
@@ -901,6 +948,7 @@ export async function publishFlow(
     throw unfinished(problems, 'publish it')
   }
   const definition = JSON.stringify(flow)
+  const transactional = transactionalSteps(draftOf(row).steps).length
   const wasOn = row.status === 'on'
   // Where the live version is kept; an older Worker looks in the first only.
   const [column, other] =
@@ -946,6 +994,7 @@ export async function publishFlow(
           details: {
             name: row.name,
             ...(wasOn ? { fields: ['published version'] } : {}),
+            ...(transactional > 0 ? { transactional } : {}),
           },
           now,
         }),

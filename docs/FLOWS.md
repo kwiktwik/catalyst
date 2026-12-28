@@ -74,6 +74,7 @@ The var `PREVIEW_FEATURES` in `wrangler.jsonc` has `flows` in it. Taking it out 
 - `no_reentry_seconds` keeps someone who entered from entering again for so long ([below](#not-again-for-a-while)). Left out, they can enter again at once.
 - `message` holds the message fields of the channel's kind (docs/CHANNELS.md). A message step may also have `retry_hours`, like `[3, 6, 12]`: when to try again after the provider said "not now for this person" (docs/RULES.md, "Not now"). Left out, it is not tried again.
 - A message step may have `send_hours`: the hours of the day it may go out ([below](#allowed-hours)). Left out, any hour.
+- A message step may have `transactional: true`: an unsubscribe from marketing does not stop it, and the message cap leaves it out (docs/UNSUBSCRIBE.md, "Kind of message"). Left out, it is marketing.
 - `not_counted: true` on the flow leaves its messages out of the product's message cap: they do not count for it, and it does not stop them (docs/RULES.md, "Message cap"). Left out, they count like all others.
 
 ## Not again for a while
@@ -149,7 +150,7 @@ All under `/api/products/:id`, with the session cookie.
 
 Test takes one stored event of the trigger's name and walks the draft as if every wait were over. It sends nothing and makes no run and no delivery; it writes only `flows.tested_at`, which an edit of the draft clears.
 
-- `path` lists the steps the person passes, in order. A condition says which side it `took` and, per entry, whether it `holds` and why not. A message has its filled-in `fields` and its `stops`: no address, unsubscribed, a missing value, the message cap. `held_until` is when its allowed hours open, or `null` when it could go out now, and `cap` is `{ messages, days, sent }`, where the person stands under the cap, or `null`. A message that would be skipped does not end the flow.
+- `path` lists the steps the person passes, in order. A condition says which side it `took` and, per entry, whether it `holds` and why not. A message has its filled-in `fields` and its `stops`: no address, unsubscribed, a missing value, the message cap. `held_until` is when its allowed hours open, or `null` when it could go out now, and `cap` is `{ messages, days, sent }`, where the person stands under the cap, or `null`. A message that would be skipped does not end the flow. `transactional` is its kind, and `note` says that it would still send although the person unsubscribed from marketing, or is `null`.
 - `stops` beside it says what would keep the event from starting the flow (too old, a trigger condition, `no_reentry_seconds`) or has ended it since (an exit event). The path is shown all the same.
 - A draft with problems answers `409 flow_has_problems` with the `problems` of the check. The provider's template is not looked at here.
 
@@ -281,7 +282,7 @@ Before every send, retries included, `dispatch` looks at the run, not at the flo
 | Active, or came to its end       | Goes out, unless an exit event has happened since (`exit_event_happened`)                                              |
 | Ended by an exit event or a stop | Skipped with that reason: `exit_event_happened`, `flow_off`, `held_too_long`, `removed_from_flow` or `version_stopped` |
 
-Then come its allowed hours, and the checks of a rule's message: channel, address, unsubscribed, missing value, message cap. A skipped message does not end the flow.
+Then come its allowed hours, and the checks of a rule's message: channel, address, unsubscribed, missing value, message cap. A transactional one goes by its kind in two of them (docs/UNSUBSCRIBE.md, "Kind of message"). A skipped message does not end the flow.
 
 Exit events are looked for when they arrive, when a run goes on, and before a send, so the order in which events arrive does not matter.
 

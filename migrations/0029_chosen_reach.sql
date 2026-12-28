@@ -1,0 +1,1 @@
+ALTER TABLE `suppressions` ADD `chosen_at` integer;

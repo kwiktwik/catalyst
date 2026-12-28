@@ -37,6 +37,10 @@ export type ChangeDetails = {
   /** Which parts were edited, like `message`. */
   fields?: string[]
   medium?: string
+  /** What a person then does not get any more, when it is not everything. */
+  reach?: 'marketing'
+  /** How many of its messages are transactional, when it is turned on or published. */
+  transactional?: number
   /** The agent that asked for what this person approved. */
   asked_by?: string
 }

@@ -15,3 +15,7 @@ export function labelOf(
 ): string {
   return fields?.find((field) => field.key === key)?.label ?? key
 }
+
+/** The kind of a message (docs/UNSUBSCRIBE.md). */
+export const kindWords = (transactional: boolean | undefined): string =>
+  transactional ? 'Transactional' : 'Marketing'

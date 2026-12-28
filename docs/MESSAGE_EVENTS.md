@@ -33,7 +33,7 @@ X-Catalyst-Signature: sha256=<hex HMAC-SHA256(secret, timestamp + "." + body)>
   "product_id": "prod_…", "delivery_id": "dlv_…",
   "rule": { "id": "rule_…", "name": "Welcome" }, "flow": null, "step_id": null,
   "event_id": "order_paid:o_1", "user_id": "u_1",
-  "provider_message_id": "wamid.…", "reason": null }
+  "provider_message_id": "wamid.…", "reason": null, "transactional": false }
 ```
 
 | `type`                              | When                                                                                                                                  |
@@ -47,6 +47,7 @@ X-Catalyst-Signature: sha256=<hex HMAC-SHA256(secret, timestamp + "." + body)>
 - `rule` is `null` for a flow's message, `flow` and `step_id` are `null` for a rule's. The name is the one it had at that time.
 - `reason` is set for failed and skipped: the code or sentence that Messages shows (`unsubscribed`, `no_address`, `rule_off`, …).
 - `provider_message_id` is `null` when the provider gave none.
+- `transactional` says which kind of message it is: `true` for transactional, `false` for marketing (docs/UNSUBSCRIBE.md, "Kind of message").
 - A message on the slow ladder (docs/RULES.md, "Not now for this person") is no failure until the last try, so it can give more than one `message.sent`, each with its own `provider_message_id`.
 - Only what happens after the URL was set is posted. A test message and **Send test** give no event.
 
@@ -58,11 +59,11 @@ X-Catalyst-Signature: sha256=<hex HMAC-SHA256(secret, timestamp + "." + body)>
   "user_ids": ["u_1"], "address": "919800000000" }
 ```
 
-`subscription.unsubscribed` when a person will get no more messages on a medium, `subscription.resubscribed` when they will again.
+`subscription.unsubscribed` when a person will get no more messages, or no more marketing, on a medium, `subscription.resubscribed` when they get everything again.
 
 - `source` is how: `link` (the page in a message, or the mail app's button), `reply` (`STOP` and `START`), `provider` (in the messaging app), `dashboard` (a person on the user's page, also when they approved what an agent asked for) or `agent` (an agent unsubscribed them).
 - **Not for your own calls** to `/v1/unsubscribe` and `/v1/resubscribe`: your server knows of those.
-- `reach` is what the change is about. Today it is always `everything`: all messages on the medium. Read it, because a narrower one may come.
+- `reach` is what the person unsubscribed from: `marketing`, and transactional messages still go out, or `everything` (docs/UNSUBSCRIBE.md, "Kind of message"). Someone who goes from one to the other gives another `subscription.unsubscribed` with the new reach. A `resubscribed` always says `everything`, and so does every event while `transactional` is switched off (docs/DEPLOY.md).
 - `user_ids` are the users whose subscription changed, more than one when they share the address a reply came from. It is empty when a `START` took back the unsubscribe of an address no user has.
 - `address` is the one the reply came from, else the one the user has now, in the one spelling of the medium. `null` when there is none, or the users have different ones.
 - `at` is when Catalyst made the change, so sorting by it gives the state that counts now, also when a reply arrived late.

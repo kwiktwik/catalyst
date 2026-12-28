@@ -329,6 +329,9 @@ export function readTemplate(raw: unknown): ChannelTemplate | null {
     name,
     language: language || null,
     category: sentence(text(source.category)) || null,
+    ...(text(source.category).toUpperCase() === 'MARKETING'
+      ? { marketing: true as const }
+      : {}),
     status: { label: status.label, tone: status.tone },
     problem:
       status.problem ??

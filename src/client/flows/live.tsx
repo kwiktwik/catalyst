@@ -1,7 +1,9 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { type ReactNode, useState } from 'react'
+import { transactionalSentence } from '../../worker/explain'
 import { ApiError, api, unwrap } from '../api'
 import { useAskOnConflict, useReadAgain } from '../changes'
+import { useTransactionalOn } from '../pages/Product'
 import { ConfirmDialog, type Question, useConfirm, useToast } from '../ui'
 import type { Autosave } from './autosave'
 import {
@@ -13,6 +15,7 @@ import {
   people,
   ruleMessages,
 } from './model'
+import { allSteps } from './tree'
 
 /** Turn on, Publish changes, Turn off and Delete: each reads who is inside, asks, and then does it. */
 
@@ -114,7 +117,13 @@ function askTurnOff(flow: Flow): Ask {
   }
 }
 
-function askPublish(flow: Flow): Ask {
+function askPublish(flow: Flow, transactionalOn: boolean): Ask {
+  const marked = transactionalOn
+    ? allSteps(flow.draft.steps).filter(
+        (step) => step.type === 'message' && step.transactional,
+      ).length
+    : 0
+  const kinds = marked > 0 ? ` ${transactionalSentence(marked)}` : ''
   const isOn = flow.status === 'on'
   const { replaces } = flow
   const takesOver =
@@ -132,12 +141,12 @@ function askPublish(flow: Flow): Ask {
     question: isOn
       ? {
           title: `Publish the changes to "${flow.name}"?`,
-          body: `${insideNow(flow)} New people get the new version.`,
+          body: `${insideNow(flow)} New people get the new version.${kinds}`,
           confirm: 'Publish changes',
         }
       : {
           title: `Turn on "${flow.name}"?`,
-          body: `From now on ${event} starts it, and real messages go out.${takesOver} ${insideNow(flow)}`,
+          body: `From now on ${event} starts it, and real messages go out.${takesOver}${kinds} ${insideNow(flow)}`,
           confirm: 'Turn on',
         },
     usual: 'finish',
@@ -179,6 +188,7 @@ export function useLive({
   const readAgain = useReadAgain()
   const confirm = useConfirm()
   const askOnConflict = useAskOnConflict()
+  const transactionalOn = useTransactionalOn()
   const toast = useToast()
   const [asked, setAsked] = useState<{
     ask: Ask
@@ -218,7 +228,7 @@ export function useLive({
       }
       const fresh = await readAgain(query)
       const isOn = fresh.status === 'on'
-      const then = await choose(askPublish(fresh))
+      const then = await choose(askPublish(fresh, transactionalOn))
       if (!then) return null
       let warnings: string[] = []
       await auto.act(async () => {

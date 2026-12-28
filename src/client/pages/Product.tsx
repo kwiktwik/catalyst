@@ -46,6 +46,12 @@ export function useFlowsOn(): boolean | undefined {
   return product.data?.preview.includes('flows')
 }
 
+/** Whether messages can be marked transactional here. */
+export function useTransactionalOn(): boolean {
+  const product = useQuery(productQuery(useProductId()))
+  return product.data?.preview.includes('transactional') ?? false
+}
+
 /** Where the rules are listed: among the flows, or alone with those switched off. */
 export function useRuleList(): { name: string; path: string } {
   const productId = useProductId()

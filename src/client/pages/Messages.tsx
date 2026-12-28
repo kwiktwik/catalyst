@@ -6,6 +6,7 @@ import {
   useSearchParams,
 } from 'react-router'
 import { api, live, unwrap } from '../api'
+import { kindWords } from '../differences'
 import { flowsQuery } from '../flows/model'
 import {
   type Delivery,
@@ -29,7 +30,12 @@ import {
   SkeletonRows,
   Table,
 } from '../ui'
-import { useFlowsOn, useProductId, useRuleList } from './Product'
+import {
+  useFlowsOn,
+  useProductId,
+  useRuleList,
+  useTransactionalOn,
+} from './Product'
 
 /**
  * The Messages screen: every delivery, newest first, with its status and one
@@ -37,7 +43,14 @@ import { useFlowsOn, useProductId, useRuleList } from './Product'
  * message open, so a message has a link of its own.
  */
 
-const filterKeys = ['user_id', 'status', 'rule_id', 'from', 'to'] as const
+const filterKeys = [
+  'user_id',
+  'status',
+  'rule_id',
+  'transactional',
+  'from',
+  'to',
+] as const
 
 type FilterKey = (typeof filterKeys)[number]
 
@@ -84,6 +97,7 @@ function Filters({
   filters: ReturnType<typeof useFilters>
 }) {
   const { status, rule_id: ruleId } = values
+  const hasKinds = useTransactionalOn()
   return (
     <div className="flex flex-wrap items-end gap-3">
       <SearchField
@@ -130,6 +144,21 @@ function Filters({
           ))}
         </select>
       </label>
+      {hasKinds || values.transactional ? (
+        <label className="w-full sm:w-40">
+          <span className={labelLook}>Kind</span>
+          <select
+            name="transactional"
+            value={values.transactional}
+            onChange={(event) => set('transactional', event.target.value)}
+            className={inputLook}
+          >
+            <option value="">All kinds</option>
+            <option value="false">{kindWords(false)}</option>
+            <option value="true">{kindWords(true)}</option>
+          </select>
+        </label>
+      ) : null}
       {(['from', 'to'] as const).map((key) => (
         <label key={key} className="w-full sm:w-40">
           <span className={labelLook}>
@@ -198,6 +227,7 @@ export function MessagesPage() {
         status: values.status as Status | '',
         rule_id: values.rule_id,
         user_id: values.user_id,
+        transactional: values.transactional as 'true' | 'false' | '',
         from: dayStart(values.from),
         // The whole last day counts.
         to: dayStart(values.to, 1),

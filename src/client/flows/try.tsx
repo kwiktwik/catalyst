@@ -79,6 +79,7 @@ function TriedMessage({
           {at.cap.days === 1 ? '1 day' : `${at.cap.days} days`} so far.
         </p>
       ) : null}
+      {at.note ? <p className="text-muted">{at.note}</p> : null}
       {at.stops.map((stop) => (
         <div key={`${stop.code} ${stop.sentence}`}>
           <p className="text-bad">Would be skipped. {stop.sentence}</p>

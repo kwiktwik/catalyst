@@ -47,7 +47,7 @@ import {
 } from '../services/rules'
 import { listWriteKeys } from '../services/write-keys'
 import { productStatus, stepIds } from '../status'
-import { approvalTools, buildTools } from './build-tools'
+import { approvalTools, buildTools, onlyIf } from './build-tools'
 import { flowReadTools, flowTools } from './flow-tools'
 import { flowGuide, guideFor } from './guide'
 import { dataKey, maskAnyAddress } from './redact'
@@ -91,6 +91,7 @@ function messageJson(
     channel_id: delivery.channel_id,
     channel_name: delivery.channel_name,
     channel_removed: delivery.channel_removed,
+    transactional: delivery.transactional,
     attempts: delivery.attempts,
     not_now: delivery.not_now,
     sent_through: delivery.route_label,
@@ -500,7 +501,9 @@ const ruleTools: Tool[] = [
   }),
 ]
 
-const whyTools: Tool[] = [
+const { transactional: _, ...messageShape } = messageFilters.shape
+
+const whyTools = (transactional: boolean): Tool[] => [
   tool({
     name: 'list_events',
     title: 'List events',
@@ -557,7 +560,7 @@ const whyTools: Tool[] = [
     description:
       'Messages Catalyst sent, skipped, failed or still has to send, newest first, 50 a page, each with why and what to do. Filter by status, rule or flow, person and time.',
     input: z.strictObject({
-      ...messageFilters.shape,
+      ...messageShape,
       rule_id: messageFilters.shape.rule_id.describe(
         'Only messages of this rule or this flow.',
       ),
@@ -569,6 +572,14 @@ const whyTools: Tool[] = [
         'Made at or after this time, ISO 8601 with Z or an offset.',
       ),
       to: messageFilters.shape.to.describe('Made before this time.'),
+      ...onlyIf(transactional, {
+        transactional: z
+          .boolean()
+          .optional()
+          .describe(
+            'true: only transactional messages. false: only marketing ones.',
+          ),
+      }),
       before,
     }),
     list: true,
@@ -581,7 +592,15 @@ const whyTools: Tool[] = [
       ) {
         throw notFound('There is no rule or flow with this id.')
       }
-      const page = await listMessages(env, productId, input)
+      const page = await listMessages(env, productId, {
+        ...input,
+        transactional:
+          input.transactional === undefined
+            ? undefined
+            : input.transactional
+              ? 'true'
+              : 'false',
+      })
       if (
         page.deliveries.length === 0 &&
         input.before === undefined &&
@@ -735,24 +754,31 @@ const peopleTools: Tool[] = [
   }),
 ]
 
-const toolsWith = (flows: boolean): Tool[] => [
+const toolsWith = (flows: boolean, transactional: boolean): Tool[] => [
   ...setupTools(flows),
   ...channelTools,
   ...ruleTools,
   ...flowReadTools,
-  ...whyTools,
+  ...whyTools(transactional),
   ...peopleTools,
   ...approvalTools,
-  ...buildTools,
+  ...buildTools(transactional),
   ...flowTools,
 ]
 
-const withFlows = toolsWith(true)
-const withoutFlows = toolsWith(false)
+/** Made once for each way the parts can be switched. */
+const made = new Map<string, Tool[]>()
 
 /** Those of parts that are switched off are not there at all. */
 export function toolsOn(env: Pick<Bindings, 'PREVIEW_FEATURES'>): Tool[] {
-  return (previewOn(env, 'flows') ? withFlows : withoutFlows).filter(
-    ({ preview }) => !preview || previewOn(env, preview),
-  )
+  const flows = previewOn(env, 'flows')
+  const transactional = previewOn(env, 'transactional')
+  const key = `${flows} ${transactional}`
+  const tools =
+    made.get(key) ??
+    toolsWith(flows, transactional).filter(
+      ({ preview }) => !preview || previewOn(env, preview),
+    )
+  made.set(key, tools)
+  return tools
 }

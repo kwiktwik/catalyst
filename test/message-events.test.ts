@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { queueMessageEvents } from '../src/worker/pipeline/message-events'
 import { applyReceipts } from '../src/worker/pipeline/receipts'
 import { call, login } from './api'
-import { clearRuns, flowsOn, liveFlow, message, pump } from './flows'
+import { clearRuns, message, publishOk, pump } from './flows'
 import { mcpFor } from './mcp'
 import { productRows } from './retention'
 import {
@@ -112,6 +112,7 @@ it('posts one signed event for sent, delivered and read, with the ids of the mes
     user_id: 'u_1',
     provider_message_id: null,
     reason: null,
+    transactional: false,
   })
   // Checked as docs/CHANNELS.md tells a server to, with no product code.
   const { headers, body } = sent?.request ?? {
@@ -206,16 +207,26 @@ it('posts skipped and failed with the reason, also a failure the provider report
   ])
 })
 
-it("names the flow and the step of a flow's message", async () => {
+it("names the flow, the step and the kind of a flow's message", async () => {
   const { setup: made } = await withUrl()
   const setup = {
     ...made,
-    env: { ...made.env, ...{ PREVIEW_FEATURES: flowsOn.PREVIEW_FEATURES } },
+    env: { ...made.env, PREVIEW_FEATURES: 'flows,transactional' },
   }
-  const flow = await liveFlow(setup, {
-    trigger: { event: 'cart_abandoned' },
-    steps: [message('first', setup.channelId)],
+  const first = message('first', setup.channelId)
+  const created = await call('POST', `/api/products/${setup.productId}/flows`, {
+    session: setup.session,
+    env: setup.env,
+    body: {
+      name: 'Cart reminder',
+      draft: {
+        trigger: { event: 'cart_abandoned' },
+        steps: [{ ...first, transactional: true }],
+      },
+    },
   })
+  const { flow: draft } = (await created.json()) as { flow: { id: string } }
+  const flow = await publishOk(setup, draft.id)
   await trackOk(setup, { event: 'cart_abandoned', user_id: 'u_1' })
   await pump(setup)
   await run(setup)
@@ -225,6 +236,7 @@ it("names the flow and the step of a flow's message", async () => {
       rule: null,
       flow: { id: flow.id, name: flow.name },
       step_id: 'first',
+      transactional: true,
     },
   ])
 })

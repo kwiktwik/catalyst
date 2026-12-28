@@ -41,6 +41,8 @@ export function ruleJson(
     /** Hours after the first try. `null`: a "not now" of the provider is final. */
     retry_hours:
       row.retryHours === null ? null : (JSON.parse(row.retryHours) as number[]),
+    /** An unsubscribe from marketing does not stop its message. `false`: a marketing message. */
+    transactional: row.transactional,
     enabled: row.enabled,
     /** When Test was last run on the rule as it is now; `null` after an edit. */
     tested_at: isoTime(row.testedAt),

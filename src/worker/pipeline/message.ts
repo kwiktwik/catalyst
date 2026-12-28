@@ -32,6 +32,31 @@ export function messageTemplateProblem(
   return null
 }
 
+/** The first field of a transactional message that uses the unsubscribe link, which it does not have, or `null`. */
+export function unsubscribeLinkProblem(
+  fields: Field[],
+  message: Message,
+): { key: string; message: string } | null {
+  for (const field of fields) {
+    if (!field.templated) continue
+    const uses = textsOf(message[field.key]).some((text) => {
+      const parsed = parse(text)
+      return (
+        parsed.ok &&
+        parsed.parts.some(
+          (part) => part.type === 'var' && part.path === 'unsubscribe_url',
+        )
+      )
+    })
+    if (!uses) continue
+    return {
+      key: field.key,
+      message: `${field.label}: a transactional message has no unsubscribe link. Take {{ unsubscribe_url }} out, or make this a marketing message.`,
+    }
+  }
+  return null
+}
+
 function textsOf(value: unknown): string[] {
   if (typeof value === 'string') return [value]
   if (Array.isArray(value)) {

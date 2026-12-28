@@ -70,6 +70,16 @@ function at(place: Place, label: string, text: string): Fix {
   return { text, link: { place, label } }
 }
 
+/** What a person is asked before messages of this kind go out. */
+export const transactionalSentence = (count: number) =>
+  count === 1
+    ? '1 message is transactional. An unsubscribe from marketing will not stop it.'
+    : `${count} messages are transactional. An unsubscribe from marketing will not stop them.`
+
+/** For Test: a transactional message to someone who does not get marketing. */
+export const stillSendsSentence = (medium: string) =>
+  `Unsubscribed from marketing on ${medium}, would still send: this message is transactional.`
+
 /** Every code a delivery's `reason` may hold. */
 export const reasons = {
   rule_off: {
@@ -114,7 +124,7 @@ export const reasons = {
       at(
         'person',
         'Open person',
-        'Nothing is wrong. Only if the person asks for messages again, turn their switch back on.',
+        'Nothing is wrong. Only if the person asks for messages again, change it on their page.',
       ),
   },
   missing_variable: {

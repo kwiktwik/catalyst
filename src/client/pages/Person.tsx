@@ -22,6 +22,7 @@ import {
   ErrorLine,
   ErrorState,
   formatTime,
+  inputBase,
   linkLook,
   PageHeader,
   SkeletonRows,
@@ -30,14 +31,25 @@ import {
   useToast,
 } from '../ui'
 import { EventDrawer, type EventItem, JsonBlock } from './Events'
-import { useFlowsOn, useProductId } from './Product'
+import { useFlowsOn, useProductId, useTransactionalOn } from './Product'
 
 type Suppression = {
   medium: string
   source: 'link' | 'api' | 'dashboard' | 'reply' | 'provider'
+  /** `marketing`: transactional messages still go out. */
+  reach: 'marketing' | 'everything'
   by_address: boolean
   created_at: string
 }
+
+/** What a person gets on one medium. */
+const states = {
+  all: 'Gets everything',
+  marketing: 'No marketing',
+  everything: 'Nothing',
+} as const
+
+type State = keyof typeof states
 
 const sourceWords: Record<Suppression['source'], string> = {
   link: 'with the link in a message',
@@ -62,21 +74,23 @@ function MediumRow({
 }) {
   const queryClient = useQueryClient()
   const change = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (to: State) => {
       const route = api.products[':id'].users[':userId'].suppressions[':medium']
       const param = {
         id: productId,
         userId: encodeURIComponent(userId),
         medium,
       }
-      return suppression
+      return to === 'all'
         ? unwrap(route.$delete({ param }))
-        : unwrap(route.$post({ param }))
+        : unwrap(route.$post({ param, query: { reach: to } }))
     },
     onSuccess: () =>
       queryClient.invalidateQueries({ queryKey: ['user', productId, userId] }),
   })
   const on = suppression === undefined
+  const hasKinds = useTransactionalOn()
+  const state: State = suppression?.reach ?? 'all'
   return (
     <li className="px-4 py-3">
       <div className="flex items-center justify-between gap-4">
@@ -84,18 +98,32 @@ function MediumRow({
           <p className="font-medium">{medium}</p>
           <p className="text-muted">
             {suppression
-              ? `${suppression.by_address ? 'Address unsubscribed' : 'Unsubscribed'} ${formatTime(suppression.created_at)}, ${sourceWords[suppression.source]}`
+              ? `${suppression.by_address ? 'Address unsubscribed' : 'Unsubscribed'}${suppression.reach === 'marketing' ? ' from marketing' : ''} ${formatTime(suppression.created_at)}, ${sourceWords[suppression.source]}`
               : 'Gets messages'}
           </p>
         </div>
-        {hasSwitch ? (
+        {hasSwitch && hasKinds ? (
+          <select
+            aria-label={`What they get on ${medium}`}
+            value={change.isPending ? change.variables : state}
+            disabled={change.isPending}
+            onChange={(event) => change.mutate(event.target.value as State)}
+            className={`${inputBase} shrink-0`}
+          >
+            {Object.entries(states).map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </select>
+        ) : hasSwitch ? (
           <button
             type="button"
             role="switch"
             aria-checked={on}
             aria-label={`Gets ${medium} messages`}
             disabled={change.isPending}
-            onClick={() => change.mutate()}
+            onClick={() => change.mutate(on ? 'everything' : 'all')}
             className={`relative h-6 w-11 shrink-0 rounded-full disabled:opacity-50 ${on ? 'bg-accent' : 'bg-line-strong'}`}
           >
             <span
@@ -121,6 +149,7 @@ function Subscriptions({
   mediums: string[]
   suppressions: Suppression[]
 }) {
+  const hasKinds = useTransactionalOn()
   const all = [
     ...new Set([...mediums, ...suppressions.map((row) => row.medium)]),
   ]
@@ -128,7 +157,9 @@ function Subscriptions({
     <section>
       <h2 className="text-base font-semibold">Subscriptions</h2>
       <p className="mt-1 text-muted">
-        On: this person gets messages there. Turn a switch off to stop them all.
+        {hasKinds
+          ? 'No marketing: only transactional messages, like an order confirmation, still go out there.'
+          : 'On: this person gets messages there. Turn a switch off to stop them all.'}
       </p>
       <ul className={`${cardLook} mt-3 divide-y divide-line`}>
         {all.map((medium) => (
@@ -306,7 +337,12 @@ type TimelineItem = { at: string } & (
       flow_deleted: boolean
       moment: FlowMoment
     }
-  | { type: 'unsubscribe'; medium: string; source: Suppression['source'] }
+  | {
+      type: 'unsubscribe'
+      medium: string
+      source: Suppression['source']
+      reach: Suppression['reach']
+    }
 )
 
 function itemKey(item: TimelineItem): string {
@@ -355,7 +391,8 @@ const timelineColumns: Column<TimelineItem>[] = [
           <p className="text-muted">{flowMomentSentence(item.moment)}</p>
         ) : (
           <p className="text-muted">
-            From {item.medium}, {sourceWords[item.source]}
+            From {item.reach === 'marketing' ? 'marketing on ' : ''}
+            {item.medium}, {sourceWords[item.source]}
           </p>
         )}
         <p className="mt-1 text-xs text-muted md:hidden">

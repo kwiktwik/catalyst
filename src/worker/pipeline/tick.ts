@@ -97,7 +97,8 @@ export async function repairStuck(
  * them again once their lease runs out.
  *
  * The messages of rules and of flows are claimed apart, 1000 of each, so a
- * pile of flow messages never makes a rule's message wait.
+ * pile of flow messages never makes a rule's message wait. Within each the
+ * transactional ones go first, also before a marketing one that is due longer.
  */
 export async function claimDue(
   env: Bindings,
@@ -107,6 +108,7 @@ export async function claimDue(
   const kind = `flow_run_id IS ${of === 'rules' ? 'NULL' : 'NOT NULL'}`
   const page = limits.dueRowsPerPage
   let published = 0
+  let transactional = true
   while (published < limits.dueRowsPerTick) {
     const size = Math.min(page, limits.dueRowsPerTick - published)
     const { results } = await env.DB.prepare(
@@ -114,6 +116,7 @@ export async function claimDue(
        WHERE status = 'scheduled' AND id IN (
          SELECT id FROM deliveries
          WHERE status = 'scheduled' AND due_at <= ?1 AND ${kind}
+           ${transactional ? 'AND transactional = 1' : ''}
          ORDER BY due_at, id
          LIMIT ?3
        )
@@ -130,7 +133,9 @@ export async function claimDue(
       )
     }
     published += results.length
-    if (results.length < size) break
+    if (results.length === size) continue
+    if (!transactional) break
+    transactional = false
   }
   return published
 }

@@ -88,6 +88,8 @@ export function deliveryJson(row: Joined) {
     /** Slow retries planned so far, after a "not now for this person". `attempts` counts from the last one. */
     not_now: d.notNow,
     to_address: d.toAddress,
+    /** Only an unsubscribe from everything stops it. `false`: a marketing message. */
+    transactional: d.transactional,
     rendered: parseObject(d.rendered),
     provider_message_id: d.providerMessageId,
     /** Which way the kind sent it, as a key and in words. `null` when its channel uses only one. */
@@ -135,6 +137,7 @@ export const messageFilters = z.object({
   /** The id of a rule or of a flow. */
   rule_id: z.string().max(200).optional(),
   user_id: z.string().max(limits.userId.max).optional(),
+  transactional: z.enum(['true', 'false']).or(z.literal('')).optional(),
   from: z.iso.datetime({ offset: true }).optional(),
   to: z.iso.datetime({ offset: true }).optional(),
 })
@@ -165,6 +168,9 @@ export async function listMessages(
   if (query.status) where.push(eq(deliveries.status, query.status))
   if (query.rule_id) where.push(eq(deliveries.ruleId, query.rule_id))
   if (query.user_id) where.push(eq(deliveries.userId, query.user_id))
+  if (query.transactional) {
+    where.push(eq(deliveries.transactional, query.transactional === 'true'))
+  }
   // The `+` keeps SQLite off the index on `created_at`, which would read the
   // messages of everybody; it takes the user's and sorts those.
   const at = query.user_id

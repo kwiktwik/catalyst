@@ -183,6 +183,27 @@
       "when": 1798454521556,
       "tag": "0026_subscription_events",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "6",
+      "when": 1798464241023,
+      "tag": "0027_cap_by_address",
+      "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "6",
+      "when": 1798464735209,
+      "tag": "0028_transactional",
+      "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "6",
+      "when": 1798474434346,
+      "tag": "0029_chosen_reach",
+      "breakpoints": true
     }
   ]
 }

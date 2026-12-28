@@ -293,6 +293,10 @@ export const rules = sqliteTable(
     retiredAt: integer('retired_at', { mode: 'number' }),
     /** JSON array of hours (`retry-hours.ts`): when to try again after the provider said "not now for this person". `null`: never. */
     retryHours: text('retry_hours'),
+    /** Only an unsubscribe from everything stops its message (`suppressions.ts`). */
+    transactional: integer('transactional', { mode: 'boolean' })
+      .notNull()
+      .default(false),
   },
   (table) => [
     index('rules_product_event').on(table.productId, table.eventName),
@@ -403,6 +407,10 @@ export const flowRuns = sqliteTable(
     exitReason: text('exit_reason'),
     createdAt: integer('created_at', { mode: 'number' }).notNull(),
     updatedAt: integer('updated_at', { mode: 'number' }).notNull(),
+    /** A transactional message may come right after the wait, so the cron takes this one first. */
+    transactional: integer('transactional', { mode: 'boolean' })
+      .notNull()
+      .default(false),
   },
   (table) => [
     // Of two events at the same moment only one starts a `once_at_a_time` run.
@@ -415,6 +423,9 @@ export const flowRuns = sqliteTable(
     index('flow_runs_product_event').on(table.productId, table.eventId),
     // The cron (`flow-runs.ts`).
     index('flow_runs_due').on(table.dueAt).where(sql`status = 'active'`),
+    index('flow_runs_transactional_due')
+      .on(table.dueAt)
+      .where(sql`transactional = 1 AND status = 'active'`),
     // The people inside one flow.
     index('flow_runs_flow_active')
       .on(table.flowId)
@@ -591,7 +602,12 @@ export const suppressionSources = [
 
 export type SuppressionSource = (typeof suppressionSources)[number]
 
-/** A row stops every later send to this user on this medium of this product (`src/worker/suppressions.ts`). */
+/** What an unsubscribe stops: `marketing` leaves transactional messages, `everything` leaves none. */
+export const reaches = ['marketing', 'everything'] as const
+
+export type Reach = (typeof reaches)[number]
+
+/** A row stops later sends to this user on this medium of this product (`src/worker/suppressions.ts`). */
 export const suppressions = sqliteTable(
   'suppressions',
   {
@@ -604,6 +620,10 @@ export const suppressions = sqliteTable(
     /** How the person unsubscribed: the link in a message, `/v1/unsubscribe`, the person's page, a `STOP` reply, or at the provider. */
     source: text('source', { enum: suppressionSources }).notNull(),
     createdAt: integer('created_at', { mode: 'number' }).notNull(),
+    /** `null` on a row from before there was one: `everythingIn` in `suppressions.ts` reads it from the source. */
+    reach: text('reach', { enum: reaches }),
+    /** When "no marketing" was last chosen on the person's page: an older unsubscribe of their address then stops them from no more than that. */
+    chosenAt: integer('chosen_at', { mode: 'number' }),
   },
   (table) => [
     primaryKey({ columns: [table.productId, table.medium, table.userId] }),
@@ -611,7 +631,7 @@ export const suppressions = sqliteTable(
 )
 
 /**
- * A row stops every later send to this address on this medium of this product,
+ * A row stops later sends to this address on this medium of this product,
  * whoever has it, also a user who comes later. No foreign key, as in `agent_keys`.
  */
 export const addressSuppressions = sqliteTable(
@@ -622,6 +642,8 @@ export const addressSuppressions = sqliteTable(
     /** In the kind's one spelling (`addressSpelling`). */
     address: text('address').notNull(),
     createdAt: integer('created_at', { mode: 'number' }).notNull(),
+    /** `null` on a row from before there was one: `marketing`. */
+    reach: text('reach', { enum: reaches }),
   },
   (table) => [
     primaryKey({ columns: [table.productId, table.medium, table.address] }),
@@ -667,7 +689,7 @@ export const messageEventUrls = sqliteTable('message_event_urls', {
 
 /**
  * The message events that still have to be posted; a posted one is deleted. The
- * trigger `deliveries_message_events` (migration 0023) adds the ones about a
+ * trigger `deliveries_message_events` (migration 0028) adds the ones about a
  * message, in the same write that changes a delivery. The ones about a
  * subscription come from `suppressions.ts` and have a `body`. A migration that
  * makes the table `deliveries` again has to make the trigger again too.
@@ -693,6 +715,8 @@ export const messageEvents = sqliteTable(
     reason: text('reason'),
     /** The rest of a subscription event as JSON. The columns about a message are empty then, and `user_id` too unless it is about one user. */
     body: text('body'),
+    /** Of the message. `null` on an event about a subscription. */
+    transactional: integer('transactional', { mode: 'boolean' }),
     /** Tries that failed. */
     attempts: integer('attempts', { mode: 'number' }).notNull().default(0),
     /** When the next try is due. */
@@ -787,9 +811,23 @@ export const deliveries = sqliteTable(
     /** The medium whose cap it counts for since its last try, and when that was (`message-cap.ts`). `null`: for none. */
     countedOn: text('counted_on'),
     countedAt: integer('counted_at', { mode: 'number' }),
+    /** The address it counts for, in its one spelling. `null` when the kind has none, and on a message from before there was one: it counts for its user. */
+    countedTo: text('counted_to'),
+    /** The kind of its rule or step (`rules.transactional`). */
+    transactional: integer('transactional', { mode: 'boolean' })
+      .notNull()
+      .default(false),
   },
   (table) => [
     index('deliveries_status_due').on(table.status, table.dueAt),
+    // The transactional ones that are due go out first (`pipeline/tick.ts`).
+    index('deliveries_transactional_due')
+      .on(table.dueAt)
+      .where(sql`transactional = 1 AND status = 'scheduled'`),
+    // What counts for the cap of one address (`message-cap.ts`).
+    index('deliveries_counted_to')
+      .on(table.productId, table.countedTo, table.countedAt)
+      .where(sql`counted_to IS NOT NULL`),
     index('deliveries_product_created').on(table.productId, table.createdAt),
     index('deliveries_product_event').on(table.productId, table.eventId),
     // Deleting one user (`user-data.ts`).

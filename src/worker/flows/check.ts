@@ -1,7 +1,10 @@
 import { type ChannelAdapter, getChannel } from '../channels'
 import { limits } from '../limits'
 import type { Condition } from '../pipeline/match'
-import { messageTemplateProblem } from '../pipeline/message'
+import {
+  messageTemplateProblem,
+  unsubscribeLinkProblem,
+} from '../pipeline/message'
 import { retryHoursProblem } from '../retry-hours'
 import { sendHoursProblem } from '../send-hours'
 import { checkFields } from '../services/channel-fields'
@@ -40,6 +43,7 @@ export type CheckedMessage = {
   channel: ChannelRow
   adapter: ChannelAdapter
   message: Record<string, unknown>
+  transactional: boolean
 }
 
 export type CheckedFlow = {
@@ -193,6 +197,7 @@ export function checkFlow(
       return {}
     }
     const message: Record<string, unknown> = {}
+    const transactional = step.transactional === true
     const before = problems.length
     // A field at a time, so each can have its own problem.
     for (const field of adapter.messageFields) {
@@ -202,11 +207,21 @@ export function checkFlow(
             message,
             checkFields('message', [field], step.message, null),
           ),
-        ) ?? messageTemplateProblem([field], message)?.message
+        ) ??
+        messageTemplateProblem([field], message)?.message ??
+        (transactional
+          ? unsubscribeLinkProblem([field], message)?.message
+          : undefined)
       if (problem) add(step.id, `message.${field.key}`, problem)
     }
     if (problems.length === before) {
-      messages.push({ stepId: step.id, channel, adapter, message })
+      messages.push({
+        stepId: step.id,
+        channel,
+        adapter,
+        message,
+        transactional,
+      })
     }
     return message
   }

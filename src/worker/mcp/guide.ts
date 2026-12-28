@@ -5,6 +5,7 @@ import { getDb } from '../db/client'
 import { products } from '../db/schema'
 import type { Flow } from '../flows/definition'
 import { limits } from '../limits'
+import { previewOn } from '../preview'
 import {
   channelSummary,
   listChannelKinds,
@@ -37,6 +38,15 @@ const templateHelp = [
   '- {{ product.name }}, {{ user.id }}, {{ event.name }}.',
   '- {{ unsubscribe_url }}: the person’s own unsubscribe link, on channels that send to a person.',
 ]
+
+/** When a message may be transactional. Nothing while that part is switched off. */
+function kindHelp({ env }: ToolContext, where: string): string[] {
+  if (!previewOn(env, 'transactional')) return []
+  return [
+    `A message is marketing unless it is marked with "transactional": true ${where}. Mark it only when the person did something and waits for exactly this message: an order or booking confirmation, a receipt, a delivery update, a login code, a change to their account. A reminder, an offer, news or "we miss you" is marketing, also when it names an order. When in doubt, leave it marketing, and ask the person.`,
+    'An unsubscribe from marketing does not stop a transactional message, and the message cap neither counts nor stops it. It has no unsubscribe link: {{ unsubscribe_url }} in it is refused, and so is a template the provider lists as marketing. The person who approves it sees how many there are.',
+  ]
+}
 
 /** The text for a step, and how to see that it is done. */
 export async function guideFor(
@@ -95,6 +105,7 @@ export async function guideFor(
                   .join(', ')}.`
               : 'No event has been received yet.',
             ...templateHelp,
+            ...kindHelp(context, 'in create_rule'),
             '1. Write the message for the channel’s message fields (list_channel_kinds has them).',
             '2. Call preview_message to see it filled in with the latest event. It sends and stores nothing.',
             builds
@@ -240,6 +251,7 @@ export async function flowGuide(
       'A condition looks at a value: { "path": "properties.total" or "traits.plan", "op": eq, neq, gt, gte, lt, lte, contains, exists or not_exists, "value" }. Inside a condition step it may also ask what the person did since they came in: { "event", "op": "happened" or "not_happened" }.',
       '',
       ...templateHelp.map((line) => line.replace('the rule', 'the flow')),
+      ...kindHelp(context, 'on its step'),
       '',
       'A full example, a cart reminder. Use event names from list_event_names, or ones this app will really send:',
       JSON.stringify(await exampleFlow(context), null, 2),

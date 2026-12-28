@@ -287,7 +287,14 @@ function SourcesPage({ withFlows }: { withFlows: boolean }) {
     if (!list || list.problem || !fields) return null
     const template = templateOf(list.templates, rule.message)
     if (!template && list.truncated) return null
-    return templateProblem(template, fields, rule.message)?.message ?? null
+    const broken = templateProblem(template, fields, rule.message)
+    if (broken) return `This rule's messages will fail. ${broken.message}`
+    // The provider moved the template to marketing: it still goes out.
+    const { transactional } = rule
+    return (
+      templateProblem(template, fields, rule.message, transactional)?.message ??
+      null
+    )
   }
   const askDelete = async (rule: Rule) => {
     const yes = await confirm({
@@ -397,7 +404,7 @@ function SourcesPage({ withFlows }: { withFlows: boolean }) {
     const problem = problemOf(rule)
     return problem ? (
       <Callout tone="bad" role="alert">
-        This rule's messages will fail. {problem}
+        {problem}
       </Callout>
     ) : null
   }

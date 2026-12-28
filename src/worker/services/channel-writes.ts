@@ -12,7 +12,7 @@ import { getDb } from '../db/client'
 import { channels, products } from '../db/schema'
 import type { Bindings } from '../env'
 import { limits } from '../limits'
-import { unsubscribedAt } from '../suppressions'
+import { stopsMessage, unsubscribedAt } from '../suppressions'
 import { unsubscribeUrlFor } from '../unsubscribe/token'
 import {
   type Actor,
@@ -345,6 +345,7 @@ export async function checkTestSend(
   productId: string,
   channelId: string,
   body: z.output<typeof channelTestBody>,
+  transactional = false,
 ) {
   const { row, adapter } = await openChannel(env, productId, channelId)
   const message = checkFields(
@@ -364,7 +365,10 @@ export async function checkTestSend(
   const unsubscribed = to
     ? await unsubscribedAt(env, productId, adapter, to)
     : null
-  if (unsubscribed !== null) {
+  if (
+    unsubscribed !== null &&
+    stopsMessage(env, unsubscribed.reach, transactional)
+  ) {
     throw new Refusal(
       409,
       'unsubscribed',
@@ -389,12 +393,15 @@ export async function testChannel(
   body: z.output<typeof channelTestBody>,
   /** Of the channel as a person approved it. With another one now, nothing is sent. */
   revision?: number,
+  /** It then has no unsubscribe link, and only an unsubscribe from everything refuses it. */
+  transactional = false,
 ) {
   const { row, adapter, message, to } = await checkTestSend(
     env,
     productId,
     channelId,
     body,
+    transactional,
   )
   // `row` is also what the message goes out with.
   if (revision !== undefined && row.revision !== revision) {
@@ -438,13 +445,14 @@ export async function testChannel(
       to,
       message,
       // The test user's own link, so a test message looks like a real one.
-      unsubscribeUrl: adapter.recipientTrait
-        ? await unsubscribeUrlFor(env, {
-            productId,
-            medium: adapter.medium,
-            userId,
-          })
-        : null,
+      unsubscribeUrl:
+        adapter.recipientTrait && !transactional
+          ? await unsubscribeUrlFor(env, {
+              productId,
+              medium: adapter.medium,
+              userId,
+            })
+          : null,
       context: {
         product: { id: productId, name: product?.name ?? '' },
         rule: { id: 'rule_test', name: 'Test send' },
