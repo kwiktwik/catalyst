@@ -212,7 +212,7 @@ export function buildSetupPrompt({
       ? '1. Save the write key above in CATALYST_WRITE_KEY on the server (never commit it or expose it to clients).'
       : '1. Ensure CATALYST_WRITE_KEY is set in this server environment (never commit it or expose it to clients).',
     `2. Verify the key with GET ${origin}/v1/ping. A live key answers 200 and product_id is ${productId}.`,
-    "3. Inspect this codebase and find the real server-side moments that matter (such as sign-up, onboarding, and payment). Send each one with POST /v1/track using snake_case names, this app's user id, and a deterministic event_id.",
+    '3. Inspect this codebase and find the real server-side moments that matter (such as sign-up, onboarding, and payment). Send each one with POST /v1/track using snake_case names, this app\'s user id, and a deterministic event_id. A job that has many at once can send up to 100 in one call: POST /v1/track/batch with {"events": [...]}, and each is answered by itself in "results".',
     '4. Send user traits with POST /v1/identify before events that depend on them (especially any traits listed below).',
     '5. Send one real test event and confirm it returns 202 so it shows up on the Events screen.',
     '',

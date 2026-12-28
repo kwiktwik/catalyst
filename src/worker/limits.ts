@@ -3,6 +3,8 @@ export const limits = {
   requestBodyBytes: 32 * 1024,
   /** `/v1/unsubscribe` and `/v1/resubscribe`: a batch of addresses is larger than one event. */
   addressBatch: { items: 1000, bodyBytes: 256 * 1024 },
+  /** `/v1/track/batch`: each event is at most `requestBodyBytes`. A queue takes `queueBytes` in one call. */
+  eventBatch: { items: 100, bodyBytes: 1024 * 1024, queueBytes: 240 * 1024 },
   sessionTtlMs: 30 * 24 * 60 * 60 * 1000,
   productName: { min: 1, max: 100 },
   writeKeyName: { min: 1, max: 100 },

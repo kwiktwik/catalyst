@@ -185,6 +185,122 @@ const upTo = (maxSize: number) =>
 
 const sizeLimit = upTo(limits.requestBodyBytes)
 const batchSizeLimit = upTo(limits.addressBatch.bodyBytes)
+const eventBatchSizeLimit = upTo(limits.eventBatch.bodyBytes)
+
+const eventsSentence = `"events" must be a list of 1 to ${limits.eventBatch.items} events.`
+
+/** Only the list: each event is read by itself (`readEvent`). */
+const batchBody = z.object(
+  {
+    events: z
+      .array(z.unknown(), { error: eventsSentence })
+      .min(1, { error: eventsSentence })
+      .max(limits.eventBatch.items, { error: eventsSentence }),
+  },
+  { error: 'Send the body as one JSON object.' },
+)
+
+const sendAgain =
+  'Catalyst could not take the event just now. Send it again with the same event_id.'
+
+function logRefused(productId: string, error: unknown) {
+  console.log(
+    JSON.stringify({
+      event: 'track_queue_refused',
+      product_id: productId,
+      message: error instanceof Error ? error.message : 'unknown',
+    }),
+  )
+}
+
+/** The queue message of an event that was checked. */
+function messageOf(
+  productId: string,
+  input: z.output<typeof trackBody>,
+  now: number,
+): EventMessage {
+  const times = eventTimes(
+    input.occurred_at == null ? null : Date.parse(input.occurred_at),
+    now,
+  )
+  return {
+    type: 'event',
+    product_id: productId,
+    event_id: input.event_id ?? crypto.randomUUID(),
+    name: input.event,
+    user_id: input.user_id,
+    occurred_at: times.occurredAt,
+    received_at: times.receivedAt,
+    properties: input.properties ?? {},
+    traits: input.traits ?? null,
+  }
+}
+
+const bytesOf = (value: unknown) =>
+  new TextEncoder().encode(JSON.stringify(value)).length
+
+type Refused = { event_id?: string; error: { code: string; message: string } }
+
+/** One event of a batch: its queue message, or why it is refused, with its own id when it has one. */
+function readEvent(
+  productId: string,
+  value: unknown,
+  now: number,
+): { message: EventMessage } | Refused {
+  const refuse = (code: string, message: string): Refused => {
+    const { data } = z.object({ event_id: z.string() }).safeParse(value)
+    return { ...data, error: { code, message } }
+  }
+  if (bytesOf(value) > limits.requestBodyBytes) {
+    return refuse(
+      'body_too_large',
+      `Send an event of at most ${limits.requestBodyBytes / 1024} KB.`,
+    )
+  }
+  const parsed = trackBody.safeParse(value)
+  if (parsed.success) {
+    return { message: messageOf(productId, parsed.data, now) }
+  }
+  const [issue] = parsed.error.issues
+  return refuse(
+    'invalid_body',
+    issue && issue.path.length > 0
+      ? issue.message
+      : 'Send each event as one JSON object.',
+  )
+}
+
+/** Puts them on the queue, in as few calls as it takes. Returns those it refused. */
+async function sendAll(
+  env: AppEnv['Bindings'],
+  messages: EventMessage[],
+): Promise<Set<EventMessage>> {
+  const refused = new Set<EventMessage>()
+  const parts: EventMessage[][] = []
+  let room = 0
+  for (const message of messages) {
+    const bytes = bytesOf(message)
+    const last = parts.at(-1)
+    if (last && bytes <= room) last.push(message)
+    else {
+      parts.push([message])
+      room = limits.eventBatch.queueBytes
+    }
+    room -= bytes
+  }
+  // One after the other: the queue then has them in the order of the list.
+  for (const part of parts) {
+    try {
+      await env.EVENTS.sendBatch(
+        part.map((body) => ({ body, contentType: 'json' as const })),
+      )
+    } catch (error) {
+      logRefused(part[0]?.product_id ?? '', error)
+      for (const message of part) refused.add(message)
+    }
+  }
+  return refused
+}
 
 /** `/v1`: the customer's server, authenticated by a write key. */
 export const ingestRoutes = new Hono<AppEnv>()
@@ -196,40 +312,60 @@ export const ingestRoutes = new Hono<AppEnv>()
   )
   /** Accepts one event and puts it on `catalyst-events`; the consumer stores it. */
   .post('/track', sizeLimit, body(trackBody), async (c) => {
-    const input = c.var.body
-    const times = eventTimes(
-      input.occurred_at == null ? null : Date.parse(input.occurred_at),
-      Date.now(),
-    )
-    const message: EventMessage = {
-      type: 'event',
-      product_id: c.var.productId,
-      event_id: input.event_id ?? crypto.randomUUID(),
-      name: input.event,
-      user_id: input.user_id,
-      occurred_at: times.occurredAt,
-      received_at: times.receivedAt,
-      properties: input.properties ?? {},
-      traits: input.traits ?? null,
-    }
+    const message = messageOf(c.var.productId, c.var.body, Date.now())
     try {
       await c.env.EVENTS.send(message, { contentType: 'json' })
     } catch (error) {
-      console.log(
-        JSON.stringify({
-          event: 'track_queue_refused',
-          product_id: message.product_id,
-          message: error instanceof Error ? error.message : 'unknown',
-        }),
-      )
+      logRefused(message.product_id, error)
+      return apiError(c, 503, 'queue_unavailable', sendAgain)
+    }
+    return c.json({ ok: true as const, event_id: message.event_id }, 202)
+  })
+  /**
+   * Up to 100 events in one call. Each is checked and answered by itself, in
+   * the order of the list, so one bad event keeps no other out.
+   */
+  .post('/track/batch', eventBatchSizeLimit, body(batchBody), async (c) => {
+    const { productId } = c.var
+    const { events } = c.var.body
+    const now = Date.now()
+    const read = events.map((value, index) =>
+      // A millisecond apart, so without an `occurred_at` they happened in this order.
+      readEvent(productId, value, now - (events.length - 1 - index)),
+    )
+    const messages = read.flatMap((one) =>
+      'message' in one ? one.message : [],
+    )
+    const refused = await sendAll(c.env, messages)
+    if (messages.length > 0 && refused.size === messages.length) {
       return apiError(
         c,
         503,
         'queue_unavailable',
-        'Catalyst could not take the event just now. Send it again with the same event_id.',
+        'Catalyst could not take the events just now. Send them again with the same event_ids.',
       )
     }
-    return c.json({ ok: true as const, event_id: message.event_id }, 202)
+    const results = read.map((one) => {
+      if ('error' in one) return { ok: false as const, ...one }
+      const { event_id } = one.message
+      return refused.has(one.message)
+        ? {
+            ok: false as const,
+            event_id,
+            error: { code: 'queue_unavailable', message: sendAgain },
+          }
+        : { ok: true as const, event_id }
+    })
+    const accepted = results.filter((one) => one.ok).length
+    return c.json(
+      {
+        ok: true as const,
+        accepted,
+        refused: results.length - accepted,
+        results,
+      },
+      202,
+    )
   })
   /** Writes the profile in the request, not through the queue, so a `track` sent after it finds the address. */
   .post('/identify', sizeLimit, body(identifyBody), async (c) => {
