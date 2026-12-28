@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, lt, or, type SQL } from 'drizzle-orm'
+import { and, asc, desc, eq, lt, lte, or, type SQL, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { getDb } from '../db/client'
 import { type DeliveryStatus, eventNames, events } from '../db/schema'
@@ -94,10 +94,11 @@ export async function eventsJson(
     namesOf('flows', flowIds),
     matchedEvents.length === 0
       ? []
-      : env.DB.prepare(
+      : // `+`: sorted by an index on `created_at`, it would read every message of the product.
+        env.DB.prepare(
           `SELECT id, rule_id, event_id, status FROM deliveries
            WHERE product_id = ?1 AND event_id IN (SELECT value FROM json_each(?2)) AND ${isMessage}
-           ORDER BY created_at, rowid`,
+           ORDER BY +created_at, rowid`,
         )
           .bind(productId, JSON.stringify(matchedEvents))
           .all<{
@@ -154,6 +155,13 @@ export const eventFilters = z.object({
 
 export const eventsPerPage = 50
 
+/**
+ * `received_at` for the events of one user. The `+` keeps SQLite off the
+ * indexes on it, which would read the events of everybody; it takes the user's
+ * and sorts those.
+ */
+export const receivedAtOfUser = sql<number>`+${events.receivedAt}`
+
 /** Newest first by `received_at`, 50 a page; `next_before` fetches the next page. */
 export async function listEvents(
   env: Bindings,
@@ -165,19 +173,23 @@ export async function listEvents(
   if (query.name) where.push(eq(events.name, query.name))
   if (query.user_id) where.push(eq(events.userId, query.user_id))
   if (query.event_id) where.push(eq(events.eventId, query.event_id))
+  const at = query.user_id
+    ? receivedAtOfUser
+    : sql<number>`${events.receivedAt}`
   if (before) {
     const [receivedAt, eventId] = before
     const older = or(
-      lt(events.receivedAt, receivedAt),
-      and(eq(events.receivedAt, receivedAt), lt(events.eventId, eventId)),
+      lt(at, receivedAt),
+      and(eq(at, receivedAt), lt(events.eventId, eventId)),
     )
-    if (older) where.push(older)
+    // SQLite starts at the cursor only with a bound outside the OR. Without it, it reads every newer event again.
+    if (older) where.push(lte(at, receivedAt), older)
   }
   const rows = await getDb(env)
     .select()
     .from(events)
     .where(and(...where))
-    .orderBy(desc(events.receivedAt), desc(events.eventId))
+    .orderBy(desc(at), desc(events.eventId))
     .limit(eventsPerPage + 1)
   const page = rows.slice(0, eventsPerPage)
   const last = page.at(-1)
