@@ -67,7 +67,7 @@ export function stopRule(
   const over = deleted ? 'f.deleted_at IS NOT NULL' : "f.status <> 'on'"
   return [
     env.DB.prepare(
-      `UPDATE rules SET enabled = 0, updated_at = ?2, revision = revision + 1,
+      `UPDATE rules SET enabled = 0, paused_at = NULL, updated_at = ?2, revision = revision + 1,
          deleted_at = (SELECT f.deleted_at FROM flows f WHERE f.id = ?1)
        WHERE retired_at IS NOT NULL AND deleted_at IS NULL AND (enabled = 1 OR ?3)
          AND id = (SELECT f.source_rule_id FROM flows f WHERE f.id = ?1 AND ${over})`,
@@ -80,6 +80,18 @@ export function stopRule(
       now,
     ),
   ]
+}
+
+/** The rule behind a flow is paused with it, as long as it still has something to send. */
+export function pauseRetired(
+  env: Bindings,
+  flowId: string,
+): D1PreparedStatement {
+  return env.DB.prepare(
+    `UPDATE rules SET paused_at = (SELECT f.paused_at FROM flows f WHERE f.id = ?1)
+     WHERE retired_at IS NOT NULL AND deleted_at IS NULL
+       AND id = (SELECT f.source_rule_id FROM flows f WHERE f.id = ?1)`,
+  ).bind(flowId)
 }
 
 /**
@@ -123,5 +135,11 @@ export function retireRule(
          SELECT f.source_rule_id FROM flows f WHERE f.id = ?1 AND f.converted_version_id = ?3
        )`,
     ).bind(flowId, now, versionId),
+    // A pause of the rule goes over as well: nothing goes out that was held.
+    env.DB.prepare(
+      `UPDATE flows SET paused_at = (SELECT s.paused_at FROM rules s WHERE s.id = flows.source_rule_id AND s.deleted_at IS NULL)
+       WHERE id = ?1 AND converted_version_id = ?2 AND paused_at IS NULL`,
+    ).bind(flowId, versionId),
+    pauseRetired(env, flowId),
   ]
 }

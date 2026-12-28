@@ -174,24 +174,25 @@ Two messages with no wait between them, on any way through the flow, are a warni
 
 All under `/api/products/:id`, with the session cookie.
 
-| Route                                 | What it does                                                                                                                                                                     |
-| ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /flows`                          | Oldest first, without the drafts. `trigger_event`, `conditions`, `messages` and `channel_ids` are those of the live version, of the draft before the first publish               |
-| `POST /flows`                         | `{ name, draft? }`. Without a draft, an empty one                                                                                                                                |
-| `GET /flows/:flowId`                  | With the draft, and `last_change`: who changed the flow last, and when                                                                                                           |
-| `PATCH /flows/:flowId`                | `{ name?, draft?, revision? }`. The draft replaces the stored one whole. `409 changed` as for a rule (docs/CHANGES.md)                                                           |
-| `GET /flows/:flowId/check`            | The full check, `?templates=skip` without the providers. Stores nothing                                                                                                          |
-| `POST /flows/:flowId/test`            | `{ event_id }`: Test                                                                                                                                                             |
-| `POST /flows/:flowId/send`            | `{ event_id, trait, to, revision? }`: "Send to me"                                                                                                                               |
-| `POST /flows/:flowId/publish`         | `{ revision?, people? }`: the draft goes live and the flow is on. `people: "stop"` also stops everyone on an older version; `finish` when left out. Answers `{ flow, warnings }` |
-| `POST /flows/:flowId/turn-off`        | `{ people: "stop" \| "finish" }`, `stop` when left out                                                                                                                           |
-| `POST /flows/:flowId/copy`            | `{ product_id }`: the draft, as a new flow in another product of the same account, with every channel to choose again. Answers `{ flow, product }`                               |
-| `GET /flows/:flowId/people`           | Per step of the live version, who waits there and who passed it ([below](#people-in-a-flow))                                                                                     |
-| `GET /flows/:flowId/people/:stepId`   | The people at that step, 50 a page; `?after=` with the `next_after` of the page before                                                                                           |
-| `GET /users/:userId/flows`            | The flows a person is in now, each with the steps they are at                                                                                                                    |
-| `DELETE /users/:userId/flows/:flowId` | "Remove from flow". Answers `{ removed }`, `false` when they were not in it                                                                                                      |
-| `POST /rules/:ruleId/convert`         | The draft of a flow that does what the rule does ([below](#a-rule-becomes-a-flow)): `201`, or `200` with the one there is                                                        |
-| `DELETE /flows/:flowId`               | Sets `deleted_at` and stops everyone inside; `?revision=` as for a rule                                                                                                          |
+| Route                                   | What it does                                                                                                                                                                     |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /flows`                            | Oldest first, without the drafts. `trigger_event`, `conditions`, `messages` and `channel_ids` are those of the live version, of the draft before the first publish               |
+| `POST /flows`                           | `{ name, draft? }`. Without a draft, an empty one                                                                                                                                |
+| `GET /flows/:flowId`                    | With the draft, and `last_change`: who changed the flow last, and when                                                                                                           |
+| `PATCH /flows/:flowId`                  | `{ name?, draft?, revision? }`. The draft replaces the stored one whole. `409 changed` as for a rule (docs/CHANGES.md)                                                           |
+| `GET /flows/:flowId/check`              | The full check, `?templates=skip` without the providers. Stores nothing                                                                                                          |
+| `POST /flows/:flowId/test`              | `{ event_id }`: Test                                                                                                                                                             |
+| `POST /flows/:flowId/send`              | `{ event_id, trait, to, revision? }`: "Send to me"                                                                                                                               |
+| `POST /flows/:flowId/publish`           | `{ revision?, people? }`: the draft goes live and the flow is on. `people: "stop"` also stops everyone on an older version; `finish` when left out. Answers `{ flow, warnings }` |
+| `POST /flows/:flowId/turn-off`          | `{ people: "stop" \| "finish" }`, `stop` when left out                                                                                                                           |
+| `POST /flows/:flowId/pause`, `…/resume` | Holds its messages, or lets them go on (docs/RULES.md, \"Pause\"). `409 flow_off` when it is not on or finishing                                                                 |
+| `POST /flows/:flowId/copy`              | `{ product_id }`: the draft, as a new flow in another product of the same account, with every channel to choose again. Answers `{ flow, product }`                               |
+| `GET /flows/:flowId/people`             | Per step of the live version, who waits there and who passed it ([below](#people-in-a-flow))                                                                                     |
+| `GET /flows/:flowId/people/:stepId`     | The people at that step, 50 a page; `?after=` with the `next_after` of the page before                                                                                           |
+| `GET /users/:userId/flows`              | The flows a person is in now, each with the steps they are at                                                                                                                    |
+| `DELETE /users/:userId/flows/:flowId`   | "Remove from flow". Answers `{ removed }`, `false` when they were not in it                                                                                                      |
+| `POST /rules/:ruleId/convert`           | The draft of a flow that does what the rule does ([below](#a-rule-becomes-a-flow)): `201`, or `200` with the one there is                                                        |
+| `DELETE /flows/:flowId`                 | Sets `deleted_at` and stops everyone inside; `?revision=` as for a rule                                                                                                          |
 
 ## Test
 
@@ -219,6 +220,7 @@ Test takes one stored event of the trigger's name and walks the draft as if ever
 | Publish again, `stop` | Everyone on an older version stops now, and what they still had waiting is skipped as `version_stopped` |
 | Turn off, `stop`      | Everyone stops now, and what they still had waiting is skipped as `flow_off`                            |
 | Turn off, `finish`    | They go on to the end. The flow is `finishing` and takes nobody new                                     |
+| Pause                 | They go on, and new people enter. Its messages are held until Resume (docs/RULES.md, \"Pause\")         |
 | Delete                | Everyone stops                                                                                          |
 
 A flow is `finishing` until its runs **and their messages** are over; a message can be retried for about 8.6 hours, and with `retry_hours` for up to 72 and those 8.6. Allowed hours add the time until they open. A stop or a delete waits neither for the slow tries nor for a message held for its hours: they are skipped at once (`flow_off`, `version_stopped`), and one that was about to go out is no longer held for its hours but skipped the same way (`deliveries.stopped_as`), and a flow that is off starts no new one. The cron then sets it to `off`. Publish and turn off raise `revision`, as on and off do for a rule. Turning off takes no revision, because stopping must always work.

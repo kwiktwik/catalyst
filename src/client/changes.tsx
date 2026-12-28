@@ -207,6 +207,8 @@ const actionWords: Record<Change['action'], string> = {
   resubscribed: 'Resubscribed',
   removed: 'Removed',
   allowed: 'Allowed',
+  paused: 'Paused',
+  resumed: 'Resumed',
 }
 
 const fieldWords: Record<string, string> = {

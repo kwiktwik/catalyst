@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { plain } from '../db/client'
 import type { Bindings } from '../env'
 import type { Flow, FlowStep } from '../flows/definition'
 import { type RunKey, readRunKey } from '../flows/key'
@@ -7,7 +8,7 @@ import { isoTime } from '../http'
 import { limits } from '../limits'
 import { settleFinishing } from '../pipeline/flow-runs'
 import { type Actor, recordChange } from './changes'
-import { liveVersionId, plain, requireFlow } from './flows'
+import { liveVersionId, requireFlow } from './flows'
 import { timeCursor } from './refusal'
 
 /** Where people are in flows (docs/FLOWS.md, "People in a flow"): per step, per person, and taking one out. */

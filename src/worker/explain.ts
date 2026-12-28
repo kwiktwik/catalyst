@@ -233,7 +233,9 @@ export const reasons = {
     sentence: (what) =>
       what === 'pace'
         ? `It waited ${paceWaitHours} hours for the pace of its channel, so it was not sent.`
-        : 'Flows were paused, and this message was more than 24 hours late when they went on, so it was not sent.',
+        : what === 'pause'
+          ? 'It was held by a pause and more than 24 hours late when that ended, so it was not sent.'
+          : 'Flows were paused, and this message was more than 24 hours late when they went on, so it was not sent.',
     fix: (what) =>
       what === 'pace'
         ? at(
@@ -311,8 +313,8 @@ export const failures = {
   },
 } satisfies Record<string, { sentence: string; fix: Fix }>
 
-/** `pace`: it is in the line of its channel (docs/CHANNELS.md, "Pace"). */
-export type WaitsFor = 'pace'
+/** `pace`: it is in the line of its channel (docs/CHANNELS.md, "Pace"). `pause`: its rule or flow is paused (docs/RULES.md, "Pause"). */
+export type WaitsFor = 'pace' | 'pause'
 
 /** What is needed to explain a delivery: the names `/api` uses. */
 export type ExplainedDelivery = {
@@ -374,6 +376,9 @@ export function deliverySentence(
     case 'scheduled': {
       if (delivery.waits_for === 'pace') {
         return `Its channel sends as many messages as its pace allows, so it waits its turn, at most ${paceWaitHours} hours.${detail ? ` Last error: ${detail}` : ''}`
+      }
+      if (delivery.waits_for === 'pause') {
+        return `Held, because its ${delivery.flow_id === null ? 'rule' : 'flow'} is paused. It goes out on resume if it is at most 24 hours late then.${detail ? ` Last error: ${detail}` : ''}`
       }
       if (!delivery.due_at) return 'Waiting for its time to send.'
       const due = time(delivery.due_at)
@@ -528,6 +533,8 @@ export function deliverySteps(
         steps.push({ at: last, text: 'Held until its allowed hours' })
       } else if (delivery.waits_for === 'pace') {
         steps.push({ at: last, text: 'Waits for the pace of its channel' })
+      } else if (delivery.waits_for === 'pause') {
+        steps.push({ at: last, text: 'Held by a pause' })
       } else if (attempts === 0 && not_now > 0) {
         steps.push({ at: last, text: 'The provider said not now' })
       }

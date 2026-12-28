@@ -1,6 +1,6 @@
 import { and, asc, count, eq, isNull, ne, sql } from 'drizzle-orm'
 import { z } from 'zod'
-import { getDb } from '../db/client'
+import { getDb, plain } from '../db/client'
 import {
   events,
   flowRuns,
@@ -30,11 +30,13 @@ import { isoTime } from '../http'
 import { limits } from '../limits'
 import {
   liveVersionOf,
+  pauseRetired,
   retireRule,
   ruleWaiting,
   stopRule,
 } from '../pipeline/converted'
 import { settleFinishing } from '../pipeline/flow-runs'
+import { leaveLinePaused, letParkedGo } from '../pipeline/pause'
 import { previewOn } from '../preview'
 import { parseObject } from '../rule-check'
 import {
@@ -166,6 +168,8 @@ function flowJson(row: FlowRow, { version, inside, replaces }: Standing) {
     id: row.id,
     name: row.name,
     status: row.status,
+    /** Its messages are held since then; `null` when it is not paused. */
+    paused_at: isoTime(row.pausedAt),
     /** The number of the last published version, `null` before the first. */
     live_version: version?.number ?? null,
     /** The draft is not what was last published. `false` before the first time. */
@@ -258,6 +262,7 @@ export async function listFlows(env: Bindings, productId: string) {
       id: row.id,
       name: row.name,
       status: row.status,
+      paused_at: isoTime(row.pausedAt),
       unpublished_changes: live !== null && !isSame(draft, live),
       /** What starts it; `''` when no event is chosen yet. */
       trigger_event: trigger.event,
@@ -452,6 +457,7 @@ export async function createFlow(
     deletedAt: null,
     convertedVersionId: null,
     requestId,
+    pausedAt: null,
   }
   const db = getDb(env)
   const [inserted] = await db.batch([
@@ -460,7 +466,7 @@ export async function createFlow(
     db.insert(flows).select(sql`
       SELECT ${row.id}, ${productId}, ${row.name}, ${row.status}, ${row.draft},
         ${row.draftRevision}, NULL, ${sourceRuleId}, NULL, ${now}, ${now}, NULL, NULL,
-        ${requestId}
+        ${requestId}, NULL
       WHERE (
         SELECT count(*) FROM flows
         WHERE product_id = ${productId} AND deleted_at IS NULL
@@ -632,7 +638,7 @@ function stopEveryone(
 
 /**
  * Whoever came to the end of a flow may still have a message that waits days for
- * its next slow try, the night for its allowed hours, or the pace of its channel. Stopping means none goes
+ * its next slow try, the night for its allowed hours, the pace of its channel or the end of a pause. Stopping means none goes
  * out any more. One that is about to go out still does, but is not held from now
  * on (`hold` in `dispatch.ts`). In the same batch.
  */
@@ -649,7 +655,8 @@ function stopWaitingMessages(
   return [
     env.DB.prepare(
       `UPDATE deliveries AS d SET status = 'skipped', reason = ?3, lease_until = NULL, updated_at = ?2
-       WHERE d.status IN ('scheduled', 'queued') AND (d.not_now > 0 OR d.held_until IS NOT NULL OR d.paced_on IS NOT NULL) AND ${stopped}`,
+       WHERE d.status IN ('scheduled', 'queued') AND (d.not_now > 0 OR d.held_until IS NOT NULL OR d.paced_on IS NOT NULL
+         OR EXISTS (SELECT 1 FROM flows p WHERE p.id = ?1 AND p.paused_at IS NOT NULL)) AND ${stopped}`,
     ).bind(flowId, now, reason, ...values),
     env.DB.prepare(
       `UPDATE deliveries AS d SET stopped_as = ?3, updated_at = max(d.updated_at, ?2)
@@ -671,15 +678,6 @@ function stopOldVersions(
      WHERE flow_id = ?1 AND status = 'active' AND version_id <> ?2
        AND EXISTS (SELECT 1 FROM flows f WHERE f.id = ?1 AND ${liveVersionOf} = ?2)`,
   ).bind(flowId, versionId, now)
-}
-
-/** A D1 batch takes the Drizzle statements and the plain ones only apart. */
-export function plain(
-  env: Bindings,
-  query: { toSQL(): { sql: string; params: unknown[] } },
-): D1PreparedStatement {
-  const { sql: text, params } = query.toSQL()
-  return env.DB.prepare(text).bind(...params)
 }
 
 /**
@@ -725,6 +723,53 @@ export async function turnOffFlow(
         ]
       : []),
     ...settleFinishing(env, row.id, now),
+  ])
+  return readFlow(env, productId, flowId)
+}
+
+/**
+ * Holds what the flow would send, or lets it go on (`pipeline/pause.ts`).
+ * People still enter and go on. It takes no revision and changes none: pausing
+ * must always work.
+ */
+export async function pauseFlow(
+  env: Bindings,
+  productId: string,
+  actor: Actor,
+  flowId: string,
+  pause: boolean,
+  now = Date.now(),
+) {
+  const row = await requireFlow(env, productId, flowId)
+  if (pause && row.status !== 'on' && row.status !== 'finishing') {
+    throw new Refusal(
+      409,
+      'flow_off',
+      'This flow is not on, so there is nothing to pause.',
+    )
+  }
+  await env.DB.batch([
+    env.DB.prepare(
+      `UPDATE flows SET paused_at = ?2
+       WHERE id = ?1 AND deleted_at IS NULL
+         AND ${pause ? "status IN ('on', 'finishing') AND paused_at IS NULL" : 'paused_at IS NOT NULL'}`,
+    ).bind(row.id, pause ? now : null),
+    plain(
+      env,
+      recordChange(env, {
+        productId,
+        actor,
+        action: pause ? 'paused' : 'resumed',
+        target: 'flow',
+        targetId: row.id,
+        details: { name: row.name },
+        now,
+      }),
+    ),
+    pauseRetired(env, row.id),
+    ...(pause
+      ? [leaveLinePaused(env, row.id, now)]
+      : letParkedGo(env, row.id, now)),
   ])
   return readFlow(env, productId, flowId)
 }

@@ -327,6 +327,8 @@ export const rules = sqliteTable(
     transactional: integer('transactional', { mode: 'boolean' })
       .notNull()
       .default(false),
+    /** Its messages are held since then (`pipeline/pause.ts`). Only while it is on. */
+    pausedAt: integer('paused_at', { mode: 'number' }),
   },
   (table) => [
     index('rules_product_event').on(table.productId, table.eventName),
@@ -374,6 +376,8 @@ export const flows = sqliteTable(
     convertedVersionId: text('converted_version_id'),
     /** An agent's own id for the call that made the flow, as in `rules`. */
     requestId: text('request_id'),
+    /** As `rules.paused_at`. Only while it is on or finishing; its retired rule has the same. */
+    pausedAt: integer('paused_at', { mode: 'number' }),
   },
   (table) => [
     index('flows_product_id').on(table.productId),
@@ -509,6 +513,8 @@ export const changeActions = [
   'removed',
   /** The address of a person, after it bounced. */
   'allowed',
+  'paused',
+  'resumed',
 ] as const
 
 export const changeTargets = [
@@ -571,6 +577,8 @@ export const approvalActions = [
   /** `resubscribe_person` with `bounced_address`: its own step, never part of a resubscribe. */
   'allow_address',
   'delete_person',
+  'resume_rule',
+  'resume_flow',
 ] as const
 
 export type ApprovalAction = (typeof approvalActions)[number]
@@ -902,6 +910,8 @@ export const deliveries = sqliteTable(
     pacedSince: integer('paced_since', { mode: 'number' }),
     /** How long it had waited for the pace before something else held it. */
     pacedMs: integer('paced_ms', { mode: 'number' }),
+    /** When it was due, while a pause of its rule or flow holds it (`pipeline/pause.ts`). It then has no `due_at`. */
+    pausedFrom: integer('paused_from', { mode: 'number' }),
   },
   (table) => [
     index('deliveries_status_due').on(table.status, table.dueAt),
@@ -951,5 +961,9 @@ export const deliveries = sqliteTable(
     index('deliveries_paced_since')
       .on(table.pacedSince)
       .where(sql`paced_on IS NOT NULL AND status IN ('scheduled', 'queued')`),
+    // What a paused rule or flow holds (`pipeline/pause.ts`).
+    index('deliveries_paused')
+      .on(table.ruleId, table.pausedFrom)
+      .where(sql`paused_from IS NOT NULL AND status = 'scheduled'`),
   ],
 )

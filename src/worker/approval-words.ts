@@ -82,6 +82,16 @@ const words: Record<
     button: 'Delete person',
     done: 'The person is deleted.',
   },
+  resume_rule: {
+    ask: (name) => `resume the rule ${name}, which is paused`,
+    button: 'Resume',
+    done: 'The rule goes on, and what it held goes out.',
+  },
+  resume_flow: {
+    ask: (name) => `resume the flow ${name}, which is paused`,
+    button: 'Resume',
+    done: 'The flow goes on, and what it held goes out.',
+  },
 }
 
 /** `turn on "Cart reminder"`: what follows "Claude asks to". */

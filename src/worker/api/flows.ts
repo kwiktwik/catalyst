@@ -16,6 +16,7 @@ import {
   flowTurnOffBody,
   listFlows,
   newFlowBody,
+  pauseFlow,
   publishFlow,
   readFlow,
   testFlow,
@@ -156,6 +157,21 @@ export const flowRoutes = new Hono<AppEnv>()
         ),
       }),
   )
+  /** Holds its messages, and lets them go on. Neither changes the revision. */
+  .post('/flows/:flowId/pause', ownProduct, async (c) => {
+    const { productId } = c.var
+    const flowId = c.req.param('flowId')
+    return c.json({
+      flow: await pauseFlow(c.env, productId, actorOf(c), flowId, true),
+    })
+  })
+  .post('/flows/:flowId/resume', ownProduct, async (c) => {
+    const { productId } = c.var
+    const flowId = c.req.param('flowId')
+    return c.json({
+      flow: await pauseFlow(c.env, productId, actorOf(c), flowId, false),
+    })
+  })
   .delete('/flows/:flowId', ownProduct, filters(revisionQuery), async (c) => {
     const { revision } = c.req.valid('query')
     await deleteFlow(

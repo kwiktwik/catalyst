@@ -44,6 +44,8 @@ export function ruleJson(
     /** An unsubscribe from marketing does not stop its message. `false`: a marketing message. */
     transactional: row.transactional,
     enabled: row.enabled,
+    /** Its messages are held since then; `null` when it is not paused. */
+    paused_at: isoTime(row.pausedAt),
     /** When Test was last run on the rule as it is now; `null` after an edit. */
     tested_at: isoTime(row.testedAt),
     created_at: isoTime(row.createdAt),

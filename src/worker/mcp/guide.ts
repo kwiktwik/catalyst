@@ -159,7 +159,7 @@ export async function guideFor(
             : `Give them this link: ${url}`,
         ),
         check:
-          'get_rule returns "enabled": true. After the next event, list_messages shows the message, and explain says why one did not go out.',
+          'get_rule returns "enabled": true. After the next event, list_messages shows the message, and explain says why one did not go out. To hold its messages for a while, call pause_rule; resume_rule asks the person.',
       }),
     }
   const flow = step.next?.flow
@@ -297,6 +297,6 @@ export async function flowGuide(
           ]),
     ),
     check:
-      'get_flow returns the flow with an empty "problems" list. After a person approved publish_flow, its "status" is "on".',
+      'get_flow returns the flow with an empty "problems" list. After a person approved publish_flow, its "status" is "on". To hold its messages for a while, call pause_flow; resume_flow asks the person.',
   }
 }

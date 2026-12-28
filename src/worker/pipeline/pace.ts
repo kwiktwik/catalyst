@@ -237,14 +237,16 @@ async function lineUp(
   for (let moved = 0; moved < linePerTick; moved += linePage) {
     // A rule's message goes through the channel its rule has now. One of a rule
     // that is off, or of a flow that was stopped, waits for nothing: the claim
-    // takes it, and it ends.
+    // takes it, and it ends. One that is paused is held for that (`pause.ts`).
     const { meta } = await env.DB.prepare(
       `WITH due AS MATERIALIZED (
          SELECT d.id, coalesce(r.channel_id, d.channel_id) AS channel_id
          FROM deliveries d INDEXED BY deliveries_status_due
          LEFT JOIN rules r ON r.id = d.rule_id
+         LEFT JOIN flows f ON f.id = d.rule_id
          WHERE d.status = 'scheduled' AND d.due_at <= ?1 AND d.stopped_as IS NULL
            AND CASE WHEN d.flow_run_id IS NULL THEN r.enabled = 1 AND r.deleted_at IS NULL ELSE ?4 END
+           AND coalesce(r.paused_at, f.paused_at) IS NULL
            AND coalesce(r.channel_id, d.channel_id) IN (SELECT value FROM json_each(?2))
          ORDER BY d.due_at LIMIT ?3
        )

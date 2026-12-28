@@ -26,6 +26,7 @@ import {
   lastPublished,
   listFlows,
   newFlowBody,
+  pauseFlow,
   readFlow,
   requireFlow,
   requireStorable,
@@ -435,6 +436,46 @@ const writeTools: Tool[] = [
         action: 'publish_flow',
         target: { id: row.id, name: row.name, revision: row.draftRevision },
         input: { people: input.people, was_on: wasOn },
+      })
+    },
+  }),
+  tool({
+    name: 'pause_flow',
+    title: 'Pause a flow',
+    access: 'build',
+    description:
+      'Holds the messages of a flow that is on or finishing, at once and whatever its revision. People still enter and go on through it; nothing is sent and nothing is skipped until it is resumed. Then what is more than 24 hours late is skipped as held_too_long. To stop it for good, call turn_off_flow.',
+    input: z.strictObject({ flow_id: flowId }),
+    ifNotFound: flowIds,
+    async run(context, input) {
+      const { env, productId } = context
+      const actor = actorOf(context)
+      const flow = await pauseFlow(env, productId, actor, input.flow_id, true)
+      return { result: { status: 'done', flow: flowOut(context, flow) } }
+    },
+  }),
+  tool({
+    name: 'resume_flow',
+    title: 'Resume a flow',
+    access: 'build',
+    asks: true,
+    description:
+      'Lets a paused flow go on ("paused_at" in get_flow): what it held goes out, except what is more than 24 hours late by then.',
+    input: z.strictObject({ flow_id: flowId, revision }),
+    ifNotFound: flowIds,
+    async run(context, input) {
+      const { env, productId } = context
+      const row = await requireFlow(env, productId, input.flow_id)
+      if (row.draftRevision !== input.revision) {
+        throw await changedFlow(env, row)
+      }
+      if (row.pausedAt === null) {
+        const flow = await readFlow(env, productId, row.id)
+        return { result: { status: 'done', flow: flowOut(context, flow) } }
+      }
+      return ask(context, {
+        action: 'resume_flow',
+        target: { id: row.id, name: row.name, revision: row.draftRevision },
       })
     },
   }),

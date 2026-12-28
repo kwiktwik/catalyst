@@ -1,6 +1,12 @@
 import { Link } from 'react-router'
 import { Button, ButtonLink, Callout, ErrorLine, linkLook } from '../ui'
-import { type Rule, rulePath, useSwitchRule } from './model'
+import {
+  pausedNote,
+  type Rule,
+  rulePath,
+  usePauseRule,
+  useSwitchRule,
+} from './model'
 
 /** Whether the rule is on, what that means for a save, and the button that changes it. */
 export function OnOff({
@@ -15,16 +21,27 @@ export function OnOff({
   onSwitched: (from: number, to: number) => void
 }) {
   const turn = useSwitchRule(productId, onSwitched)
+  const pause = usePauseRule(productId)
+  const paused = rule.paused_at !== null
   return (
     <>
       <Callout
-        tone={rule.enabled ? 'good' : 'idle'}
+        tone={paused ? 'warn' : rule.enabled ? 'good' : 'idle'}
         role="status"
         action={
           <div className="flex flex-wrap gap-2">
             <ButtonLink to={`${rulePath(productId, rule.id)}/test`}>
               Test
             </ButtonLink>
+            {rule.enabled ? (
+              <Button
+                variant="quiet"
+                disabled={pause.isPending}
+                onClick={() => pause.mutate(rule)}
+              >
+                {paused ? 'Resume' : 'Pause'}
+              </Button>
+            ) : null}
             <Button
               // The next step for a rule that is off and saved; Save is it otherwise.
               variant={rule.enabled || dirty ? 'quiet' : 'primary'}
@@ -36,13 +53,16 @@ export function OnOff({
           </div>
         }
       >
-        {rule.enabled
-          ? 'This rule is on. What you save applies at once.'
-          : dirty
-            ? 'This rule is off. Save your changes, then turn it on.'
-            : 'This rule is off. It sends nothing until you turn it on.'}
+        {paused
+          ? `This rule is paused. ${pausedNote}`
+          : rule.enabled
+            ? 'This rule is on. What you save applies at once.'
+            : dirty
+              ? 'This rule is off. Save your changes, then turn it on.'
+              : 'This rule is off. It sends nothing until you turn it on.'}
       </Callout>
       <ErrorLine message={turn.error?.message} />
+      <ErrorLine message={pause.error?.message} />
       {turn.data?.warning ? (
         <Callout tone="warn" role="status">
           {turn.data.warning}

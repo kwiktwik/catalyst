@@ -6,7 +6,7 @@ import {
   templateOf,
   templateProblem,
 } from '../channels/templates'
-import { getDb } from '../db/client'
+import { getDb, plain } from '../db/client'
 import { deliveries, events, rules } from '../db/schema'
 import type { Bindings } from '../env'
 import { isoTime } from '../http'
@@ -17,6 +17,7 @@ import {
   unsubscribeLinkProblem,
 } from '../pipeline/message'
 import { endWaiting, leaveOldLine } from '../pipeline/pace'
+import { leaveLinePaused, letParkedGo } from '../pipeline/pause'
 import { previewOn } from '../preview'
 import { retryHoursProblem } from '../retry-hours'
 import { parseObject, ruleReach, tryRule } from '../rule-check'
@@ -39,6 +40,7 @@ import {
   findRule,
   flowFrom,
   type RuleRow,
+  readRule,
   ruleJson,
   withChannel,
 } from './rules'
@@ -451,6 +453,7 @@ export async function createRule(
     requestId,
     retiredAt: null,
     transactional,
+    pausedAt: null,
   }
   // One statement, so two saves at once cannot pass the limit together.
   // Every column, in the order of the schema.
@@ -460,7 +463,7 @@ export async function createRule(
       SELECT ${row.id}, ${productId}, ${row.name}, ${row.eventName}, ${row.conditions},
         ${row.waitSeconds}, ${row.unlessEvent}, ${row.channelId}, ${row.message},
         ${row.enabled ? 1 : 0}, NULL, ${now}, ${now}, NULL, ${row.revision},
-        ${requestId}, NULL, ${row.retryHours}, ${transactional ? 1 : 0}
+        ${requestId}, NULL, ${row.retryHours}, ${transactional ? 1 : 0}, NULL
       WHERE (
         SELECT count(*) FROM rules
         WHERE product_id = ${productId} AND deleted_at IS NULL AND retired_at IS NULL
@@ -609,6 +612,8 @@ export async function updateRule(
     .set({
       ...next,
       updatedAt: now,
+      // On again, it sends.
+      ...(next.enabled ? {} : { pausedAt: null }),
       // Test was run on the rule as it was.
       ...(fields.length > 0 ? { testedAt: null } : {}),
       // A save that changes nothing is no reason to refuse someone else's.
@@ -681,6 +686,51 @@ export async function updateRule(
     )
   }
   return { rule: await withChannel(env, productId, saved), warning }
+}
+
+/**
+ * Holds what the rule would send, or lets it go on (`pipeline/pause.ts`). It
+ * takes no revision and changes none: pausing must always work.
+ */
+export async function pauseRule(
+  env: Bindings,
+  productId: string,
+  actor: Actor,
+  ruleId: string,
+  pause: boolean,
+  now = Date.now(),
+) {
+  const row = await requireRule(env, productId, ruleId)
+  if (pause && !row.enabled) {
+    throw new Refusal(
+      409,
+      'rule_off',
+      'This rule is off, so there is nothing to pause.',
+    )
+  }
+  await env.DB.batch([
+    env.DB.prepare(
+      `UPDATE rules SET paused_at = ?2
+       WHERE id = ?1 AND deleted_at IS NULL AND retired_at IS NULL
+         AND ${pause ? 'enabled = 1 AND paused_at IS NULL' : 'paused_at IS NOT NULL'}`,
+    ).bind(row.id, pause ? now : null),
+    plain(
+      env,
+      recordChange(env, {
+        productId,
+        actor,
+        action: pause ? 'paused' : 'resumed',
+        target: 'rule',
+        targetId: row.id,
+        details: { name: row.name },
+        now,
+      }),
+    ),
+    ...(pause
+      ? [leaveLinePaused(env, row.id, now)]
+      : letParkedGo(env, row.id, now)),
+  ])
+  return readRule(env, productId, ruleId)
 }
 
 /** Sets `deleted_at`. Deliveries not yet sent end as `skipped: rule_off`. */

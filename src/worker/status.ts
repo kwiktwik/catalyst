@@ -422,6 +422,7 @@ function stoppedMessages(
     for (const row of rows) {
       if (row.status === 'sent' || row.reason === null) continue
       if (chosen.has(row.reason)) continue
+      if (row.reason === 'held_too_long' && row.detail === 'pause') continue
       const key = `${row.status} ${row.reason}`
       byReason.set(key, [...(byReason.get(key) ?? []), row])
     }

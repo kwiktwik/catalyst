@@ -13,6 +13,7 @@ import type { Bindings } from '../env'
 import { isoTime } from '../http'
 import { limits } from '../limits'
 import { isMessage, liveVersionOf } from '../pipeline/converted'
+import { countHeld } from '../pipeline/pause'
 import { previewOn } from '../preview'
 import { parseObject, peopleReached, ruleReach } from '../rule-check'
 import { lastUnsubscribed } from '../suppressions'
@@ -20,7 +21,7 @@ import type { Actor } from './changes'
 import { channelTestBody, removeChannel, testChannel } from './channel-writes'
 import { channelSummary, findChannel } from './channels'
 import { flowDetails } from './flow-details'
-import { deleteFlow, publishFlow } from './flows'
+import { deleteFlow, pauseFlow, publishFlow } from './flows'
 import {
   allowBounced,
   deletePerson,
@@ -30,6 +31,7 @@ import {
 import { notFound, Refusal } from './refusal'
 import {
   deleteRule,
+  pauseRule,
   planRuleEdit,
   ruleEditBody,
   updateRule,
@@ -143,7 +145,11 @@ export type ApprovalStatus = Stored['status'] | 'expired' | 'changed'
 const askAgain = 'The agent has to ask again.'
 
 function isAboutFlow({ action }: { action: ApprovalAction }): boolean {
-  return action === 'publish_flow' || action === 'delete_flow'
+  return (
+    action === 'publish_flow' ||
+    action === 'delete_flow' ||
+    action === 'resume_flow'
+  )
 }
 
 /** With flows switched off nothing may turn one on. The request waits until they are back, or expires. */
@@ -416,6 +422,14 @@ async function run(
     case 'delete_flow':
       await deleteFlow(env, productId, actor, target, revision)
       return { flow_id: target, deleted: true }
+    case 'resume_rule': {
+      const rule = await pauseRule(env, productId, actor, target, false)
+      return { rule_id: rule.id, paused_at: rule.paused_at }
+    }
+    case 'resume_flow': {
+      const flow = await pauseFlow(env, productId, actor, target, false)
+      return { flow_id: flow.id, paused_at: flow.paused_at }
+    }
     case 'resubscribe_person': {
       const { medium } = storedMedium.parse(parseObject(row.input))
       await setSubscription(
@@ -696,11 +710,11 @@ export async function approvalPage(
   const about = (...actions: ApprovalAction[]) =>
     open && actions.includes(row.action)
   const input = parseObject(row.input)
-  const [rule, flow, channel, person, writeKey] = await Promise.all([
-    about('turn_on_rule', 'update_rule', 'delete_rule')
+  const [rule, flow, channel, person, writeKey, held] = await Promise.all([
+    about('turn_on_rule', 'update_rule', 'delete_rule', 'resume_rule')
       ? ruleDetails(env, productId, row)
       : null,
-    about('publish_flow', 'delete_flow')
+    about('publish_flow', 'delete_flow', 'resume_flow')
       ? flowDetails(env, productId, row.target_id ?? '', {
           publish: row.action === 'publish_flow',
           people: input.people === 'stop' ? 'stop' : 'finish',
@@ -717,6 +731,9 @@ export async function approvalPage(
     about('revoke_write_key')
       ? writeKeyDetails(env, productId, row.target_id ?? '')
       : null,
+    about('resume_rule', 'resume_flow')
+      ? countHeld(env, row.target_id ?? '', Date.now())
+      : null,
   ])
   return {
     approval,
@@ -731,5 +748,7 @@ export async function approvalPage(
       : null,
     person,
     write_key: writeKey,
+    /** Of a resume: how many messages go out, and how many are too late. */
+    held,
   }
 }

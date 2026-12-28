@@ -73,6 +73,8 @@ export type Rule = {
   retry_hours: number[] | null
   transactional: boolean
   enabled: boolean
+  /** Its messages are held since then. */
+  paused_at: string | null
   created_at: string
   updated_at: string
   /** Sent back with an edit, so an edit made meanwhile is not lost. */
@@ -283,6 +285,57 @@ function reachSentence({ event_name, arrived, tried, matched }: Reach): string {
         : 'would not match'
       : 'would match'
   return `${event_name} arrived ${plural(arrived, 'time')} in the last ${limits.reachDays} days. ${latest} ${would} this rule. ${past}`
+}
+
+/** What a pause does, for a rule and a flow alike (docs/RULES.md, "Pause"). */
+export const pausedNote =
+  'Its messages are held: nothing is sent and nothing is skipped. Resume sends what is at most 24 hours late.'
+
+/** Asked before anything held goes out. */
+export function askResume(name: string) {
+  return {
+    title: `Resume "${name}"?`,
+    body: 'What it held goes out now, except what is more than 24 hours late: that is skipped.',
+    confirm: 'Resume',
+  }
+}
+
+/** Pauses a rule that is on, or lets a paused one go on once the person said yes. */
+export function usePauseRule(productId: string) {
+  const queryClient = useQueryClient()
+  const toast = useToast()
+  const confirm = useConfirm()
+  const keepRule = useKeepRule(productId)
+  const save = useMutation({
+    mutationFn: ({ id, paused_at }: Pick<Rule, 'id' | 'paused_at'>) => {
+      const rule = api.products[':id'].rules[':ruleId']
+      const param = { id: productId, ruleId: id }
+      return unwrap(
+        paused_at === null
+          ? rule.pause.$post({ param })
+          : rule.resume.$post({ param }),
+      )
+    },
+    onSuccess: ({ rule }) => {
+      keepRule(rule)
+      toast(`${rule.name} ${rule.paused_at === null ? 'goes on' : 'is paused'}`)
+    },
+    onSettled: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: rulesKey(productId) }),
+        queryClient.invalidateQueries({ queryKey: statusKey(productId) }),
+      ]),
+  })
+  return {
+    isPending: save.isPending,
+    error: save.error,
+    mutate: async (rule: Pick<Rule, 'id' | 'name' | 'paused_at'>) => {
+      if (rule.paused_at !== null && !(await confirm(askResume(rule.name)))) {
+        return
+      }
+      save.mutate(rule)
+    },
+  }
 }
 
 /**

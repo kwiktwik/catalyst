@@ -139,6 +139,7 @@ export function FlowDetails({
   details: FlowView
 }) {
   const deleting = action === 'delete_flow'
+  const resuming = action === 'resume_flow'
   // Stored without gaps, or a draft: one shape to read.
   const next = details.next as unknown as FlowDraft
   const live = details.live && {
@@ -162,7 +163,7 @@ export function FlowDetails({
     queries: withTemplates.map(({ id }) => templatesQuery(productId, id)),
   })
   const changes =
-    live && !deleting
+    live && !deleting && !resuming
       ? flowDifferences(live.definition, next, channels, kinds)
       : null
   const marked = messages.filter((step) => step.transactional).length
@@ -230,7 +231,7 @@ export function FlowDetails({
             channels={channels}
             kinds={kinds}
           />
-          <Inside deleting={deleting} details={details} />
+          {resuming ? null : <Inside deleting={deleting} details={details} />}
         </section>
         <section className={card}>
           <h2 className="text-base font-semibold">The messages</h2>

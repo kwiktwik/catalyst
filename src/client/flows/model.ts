@@ -16,6 +16,8 @@ export type Flow = {
   id: string
   name: string
   status: 'draft' | 'on' | 'finishing' | 'off'
+  /** Its messages are held since then. */
+  paused_at: string | null
   live_version: number | null
   unpublished_changes: boolean
   people_inside: number

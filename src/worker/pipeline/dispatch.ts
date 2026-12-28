@@ -30,6 +30,7 @@ import {
   takePlace,
   toLine,
 } from './pace'
+import { park } from './pause'
 import { applyReplies } from './replies'
 
 /**
@@ -83,6 +84,8 @@ type RuleRow = {
   transactional: number
   enabled: number
   deleted_at: number | null
+  /** Its messages are held (`pause.ts`). */
+  paused_at: number | null
   /** Only a flow's message has these. */
   send_hours?: SendHours
   not_counted?: true
@@ -323,7 +326,7 @@ async function flowMessage(
   now: number,
 ): Promise<RuleRow | { skip: SkipReason; detail: string | null } | 'gone'> {
   const run = await env.DB.prepare(
-    `SELECT f.id, f.name, r.status, r.exit_reason, v.definition, e.occurred_at AS entered_at
+    `SELECT f.id, f.name, f.paused_at, r.status, r.exit_reason, v.definition, e.occurred_at AS entered_at
      FROM flow_runs r
      JOIN products p ON p.id = r.product_id AND p.deleted_at IS NULL
      JOIN flows f ON f.id = r.flow_id
@@ -335,6 +338,7 @@ async function flowMessage(
     .first<{
       id: string
       name: string
+      paused_at: number | null
       status: 'active' | 'finished' | 'ended'
       exit_reason: RunEnd | null
       definition: string
@@ -343,6 +347,23 @@ async function flowMessage(
   if (!run) return { skip: 'flow_off', detail: null }
   if (run.entered_at === null || run.exit_reason === 'event_gone') return 'gone'
   const flow = JSON.parse(run.definition) as Flow
+  const step = findMessage(flow.steps, row.flow_step_id ?? '')
+  const message = step && {
+    id: run.id,
+    name: run.name,
+    unless_event: null,
+    channel_id: step.channel_id,
+    message: JSON.stringify(step.message),
+    retry_hours: step.retry_hours ? JSON.stringify(step.retry_hours) : null,
+    transactional: step.transactional ? 1 : 0,
+    enabled: 1,
+    deleted_at: null,
+    paused_at: run.paused_at,
+    send_hours: step.send_hours,
+    not_counted: flow.not_counted,
+  }
+  // Held whatever happened: it is checked when the flow goes on.
+  if (message && run.paused_at !== null) return message
 
   // Read now, so the order the events arrived in does not matter. Also for an
   // ended run: the reason then names the event.
@@ -361,21 +382,7 @@ async function flowMessage(
   }
   if (isLate(row.due_at, now)) return { skip: 'held_too_long', detail: null }
 
-  const step = findMessage(flow.steps, row.flow_step_id ?? '')
-  if (!step) return { skip: 'flow_off', detail: null }
-  return {
-    id: run.id,
-    name: run.name,
-    unless_event: null,
-    channel_id: step.channel_id,
-    message: JSON.stringify(step.message),
-    retry_hours: step.retry_hours ? JSON.stringify(step.retry_hours) : null,
-    transactional: step.transactional ? 1 : 0,
-    enabled: 1,
-    deleted_at: null,
-    send_hours: step.send_hours,
-    not_counted: flow.not_counted,
-  }
+  return message ?? { skip: 'flow_off', detail: null }
 }
 
 export async function dispatch(
@@ -411,7 +418,7 @@ export async function dispatch(
   } else {
     // A deleted product has no live rule: its waiting deliveries end here.
     rule = await env.DB.prepare(
-      `SELECT r.id, r.name, r.unless_event, r.channel_id, r.message, r.retry_hours, r.transactional, r.enabled, r.deleted_at
+      `SELECT r.id, r.name, r.unless_event, r.channel_id, r.message, r.retry_hours, r.transactional, r.enabled, r.deleted_at, r.paused_at
        FROM rules r JOIN products p ON p.id = r.product_id AND p.deleted_at IS NULL
        WHERE r.id = ?1 AND r.product_id = ?2`,
     )
@@ -420,6 +427,10 @@ export async function dispatch(
     if (!rule || rule.deleted_at !== null || rule.enabled !== 1) {
       return skip(writer, 'rule_off', null)
     }
+  }
+  if (rule.paused_at !== null) {
+    const held = await park(env, row, now)
+    return held === null ? skipStopped(writer) : undefined
   }
 
   // The rule's channel now, not when the event arrived.
