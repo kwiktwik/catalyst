@@ -276,6 +276,21 @@ export async function prune(
     await remove(table, ofMissingProducts(table))
   }
 
+  // Products that keep less, before what is old for everybody: a person was told
+  // how many rows go tonight, and the caps are shared. The log of changes and the
+  // approvals are not in it: they say what people did here, also that somebody
+  // set this.
+  for (const { id, ...own } of await productsThatKeepLess(env)) {
+    const days = productRetention(env, own)
+    const events = now - days.eventDays * dayMs
+    const messages = now - days.deliveryDays * dayMs
+    await remove('deliveries', oldOfProduct.deliveries, messages, id)
+    await remove('events', oldOfProduct.events, events, id)
+    await remove('flow_run_steps', stepsOf(oldOfProduct.runs), messages, id)
+    await remove('flow_runs', withoutSteps(oldOfProduct.runs), messages, id)
+    await remove('flow_holdouts', oldOfProduct.holdouts, messages, id)
+  }
+
   await remove('deliveries', oldDeliveries, now - deliveryDays * dayMs)
   await remove('changes', oldChanges, now - deliveryDays * dayMs)
   await remove('approvals', oldApprovals, now - deliveryDays * dayMs)
@@ -290,18 +305,6 @@ export async function prune(
   await remove('flow_run_steps', stepsOf(oldRuns), now - deliveryDays * dayMs)
   await remove('flow_runs', withoutSteps(oldRuns), now - deliveryDays * dayMs)
   await remove('flow_holdouts', oldHoldouts, now - deliveryDays * dayMs)
-  // Products that keep less. The log of changes and the approvals are not in it:
-  // they say what people did here, also that somebody set this.
-  for (const { id, ...own } of await productsThatKeepLess(env)) {
-    const days = productRetention(env, own)
-    const events = now - days.eventDays * dayMs
-    const messages = now - days.deliveryDays * dayMs
-    await remove('deliveries', oldOfProduct.deliveries, messages, id)
-    await remove('events', oldOfProduct.events, events, id)
-    await remove('flow_run_steps', stepsOf(oldOfProduct.runs), messages, id)
-    await remove('flow_runs', withoutSteps(oldOfProduct.runs), messages, id)
-    await remove('flow_holdouts', oldOfProduct.holdouts, messages, id)
-  }
   await remove('flow_run_steps', stepsWithoutEvent)
   await remove('flow_runs', withoutSteps(runsWithoutEvent))
   await remove('sessions', expiredSessions, now)

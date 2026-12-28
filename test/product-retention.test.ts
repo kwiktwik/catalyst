@@ -254,6 +254,24 @@ it('says how many rows go, removes exactly those in the night, and none of anoth
   })
 })
 
+it('removes them also in a night that has more to remove than its cap', async () => {
+  const other = await newOwner()
+  const less = await newOwner()
+  for (const id of ['a', 'b', 'c']) {
+    await seedEvent(other.productId, id, ago(100))
+    await seedDelivery(other.productId, `m_${id}`, 'sent', ago(200))
+  }
+  await seedEvent(less.productId, 'e_40', ago(40))
+  await seedDelivery(less.productId, 'm_40', 'sent', ago(40))
+  const { removes } = await removesOf(less, 31, 31)
+  expect((await save(less, 31, 31, removes)).status).toBe(200)
+  await prune(env, night, { batchRows: 1, rowsPerTable: 2 })
+  expect(await idsLeft('events', less.productId)).toEqual([])
+  expect(await idsLeft('deliveries', less.productId)).toEqual([])
+  // The others go on the next night.
+  expect(await idsLeft('events', other.productId)).toHaveLength(2)
+})
+
 it('saves nothing when more rows would go than the person saw', async () => {
   const owner = await newOwner()
   await seedEvent(owner.productId, 'e_1', ago(60))

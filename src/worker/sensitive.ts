@@ -21,8 +21,15 @@ export type Sensitive = {
   shows(path: string): boolean
   properties(properties: Json): Json
   traits(traits: Json): Json
-  /** A provider's own words, without the listed values of this event and person. */
-  words(text: string, from: { properties: Json; traits: Json }): string
+  /**
+   * A provider's own words, without the listed values of this event and person.
+   * `null` when they cannot be looked for: some are listed, and what the message
+   * was filled in with is not known any more (`null` in `from`).
+   */
+  words(
+    text: string,
+    from: { properties: Json | null; traits: Json | null },
+  ): string | null
 }
 
 /**
@@ -144,13 +151,16 @@ export function sensitiveFrom(keys: readonly string[]): Sensitive {
     },
     properties: (properties) => shown(properties, ['properties']) as Json,
     traits: (traits) => shown(traits, ['traits']) as Json,
-    words: (text, { properties, traits }) =>
-      listed.length === 0
-        ? text
-        : withoutValues(text, [
-            ...hiddenIn(properties, ['properties']),
-            ...hiddenIn(traits, ['traits']),
-          ]),
+    words: (text, from) => {
+      if (listed.length === 0) return text
+      const values: string[] = []
+      for (const part of ['properties', 'traits'] as const) {
+        if (!listed.some(([first]) => first === part)) continue
+        if (from[part] === null) return null
+        values.push(...hiddenIn(from[part], [part]))
+      }
+      return withoutValues(text, values)
+    },
   }
 }
 

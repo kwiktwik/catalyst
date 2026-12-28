@@ -19,10 +19,10 @@ Catalyst keeps its own database bounded, and a customer can remove one user or a
 The cron `0 3 * * *` (03:00 UTC) removes, in this order:
 
 1. every row of deleted products, then the product itself once no table holds a row of it;
-2. deliveries in `sent`, `skipped` or `failed` whose `updated_at` is older than `DELIVERY_RETENTION_DAYS`;
-3. events whose `received_at` is older than `EVENT_RETENTION_DAYS`, except one that a delivery in `scheduled`, `queued` or `sending` still points to, or that a person inside a flow entered with;
-4. runs of flows that finished or ended longer ago than `DELIVERY_RETENTION_DAYS`, and runs whose trigger event is gone, each after its steps, and `flow_holdouts` older than `DELIVERY_RETENTION_DAYS`;
-5. the same three (messages, events, and flows with their holdouts) of each product that keeps them for fewer days (below);
+2. messages, events, and flows with their holdouts of each product that keeps them for fewer days (below), by the rules of 3 to 5. Before the rest, because the cap is shared and a person was told how many rows go that night;
+3. deliveries in `sent`, `skipped` or `failed` whose `updated_at` is older than `DELIVERY_RETENTION_DAYS`;
+4. events whose `received_at` is older than `EVENT_RETENTION_DAYS`, except one that a delivery in `scheduled`, `queued` or `sending` still points to, or that a person inside a flow entered with;
+5. runs of flows that finished or ended longer ago than `DELIVERY_RETENTION_DAYS`, and runs whose trigger event is gone, each after its steps, and `flow_holdouts` older than `DELIVERY_RETENTION_DAYS`;
 6. the log of changes (docs/CHANGES.md) and approvals (docs/MCP.md), and when people resumed at a provider (`provider_resumes`, docs/UNSUBSCRIBE.md), rows older than `DELIVERY_RETENTION_DAYS`;
 7. message events that were stored more than 7 days ago (`message_event_log`, docs/MESSAGE_EVENTS.md);
 8. expired sessions.

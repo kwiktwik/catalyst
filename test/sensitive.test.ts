@@ -1,6 +1,8 @@
 import { env } from 'cloudflare:test'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { applyReceipts } from '../src/worker/pipeline/receipts'
+import { failures } from '../src/worker/explain'
+import { prune } from '../src/worker/pipeline/prune'
+import { applyReceipts, type Receipt } from '../src/worker/pipeline/receipts'
 import { sensitiveFrom } from '../src/worker/sensitive'
 import { call, createProduct } from './api'
 import { connectWebhookOk } from './channels'
@@ -14,7 +16,7 @@ import {
   identifyOk,
   newEmailSetup,
 } from './unsubscribe'
-import { trackOk } from './waits'
+import { day, trackOk } from './waits'
 
 /** KWIK-2551: a listed property or trait is dots wherever Catalyst shows it, and still works in conditions and is still sent (docs/EVENTS.md, "Sensitive values"). */
 
@@ -628,5 +630,158 @@ describe('what a provider quotes', () => {
     ['empty', 'got nothing', '', 'got nothing'],
   ])('%s', (_, text, value, expected) => {
     expect(words(text, value)).toBe(expected)
+  })
+})
+
+describe('a report that comes when the values it may quote are gone', () => {
+  const run = (sql: string, ...values: unknown[]) =>
+    env.DB.prepare(sql)
+      .bind(...values)
+      .run()
+  /** The event goes in the night, as for a product that keeps events for 31 days and messages longer. */
+  const pruneEvent = async ({ productId }: EmailSetup) => {
+    await run('UPDATE products SET event_days = 31 WHERE id = ?1', productId)
+    await run(
+      'UPDATE events SET received_at = received_at - ?2 WHERE product_id = ?1',
+      productId,
+      40 * day,
+    )
+    await prune(env, Date.now())
+    const { results } = await env.DB.prepare(
+      'SELECT 1 FROM events WHERE product_id = ?1',
+    )
+      .bind(productId)
+      .all()
+    expect(results).toEqual([])
+  }
+  const changeTrait = async (setup: EmailSetup) => {
+    await identifyOk(setup, 'u_1', { code: 'NEW-1' })
+    // Later than the send, also when both were in one millisecond.
+    await run(
+      'UPDATE profiles SET updated_at = updated_at + 1000 WHERE product_id = ?1',
+      setup.productId,
+    )
+  }
+  const deleteProfile = ({ productId }: EmailSetup) =>
+    run('DELETE FROM profiles WHERE product_id = ?1', productId)
+
+  const said = `Refused: ${secrets.card} ${secrets.code}`
+  const { sentence } = failures.wordsWithheld
+  const bounced = { status: 'bounced', reason: said } as const
+  const forNow = { ...bounced, temporary: true } as const
+  const failed = { status: 'failed', reason: said, detail: said } as const
+
+  it.each<
+    [
+      string,
+      string[],
+      (setup: EmailSetup) => Promise<unknown>,
+      Partial<Receipt>,
+      { reason: string | null; last_error: string | null },
+      /** Why the person's address bounced, where it did for good. */
+      string | null,
+    ]
+  >([
+    [
+      'the event, and it bounced for good',
+      ['properties.card'],
+      pruneEvent,
+      bounced,
+      { reason: 'bounced', last_error: sentence },
+      sentence,
+    ],
+    [
+      'the event, and it bounced for now',
+      ['properties.card'],
+      pruneEvent,
+      forNow,
+      { reason: null, last_error: sentence },
+      null,
+    ],
+    [
+      'the event, and it failed',
+      ['properties.card'],
+      pruneEvent,
+      failed,
+      { reason: sentence, last_error: null },
+      null,
+    ],
+    [
+      'the trait, for another value',
+      ['traits.code'],
+      changeTrait,
+      bounced,
+      { reason: 'bounced', last_error: sentence },
+      sentence,
+    ],
+    [
+      'the person',
+      ['traits.code'],
+      deleteProfile,
+      bounced,
+      { reason: 'bounced', last_error: sentence },
+      sentence,
+    ],
+    [
+      'only the event, with a trait listed: the words stay, without its value',
+      ['traits.code'],
+      pruneEvent,
+      bounced,
+      { reason: 'bounced', last_error: `Refused: ${secrets.card} ${dots}` },
+      `Refused: ${secrets.card} ${dots}`,
+    ],
+    [
+      'the event, with nothing listed: the words stay (R0)',
+      [],
+      pruneEvent,
+      bounced,
+      { reason: 'bounced', last_error: said },
+      said,
+    ],
+  ])('%s', async (_, listed, lose, receipt, message, address) => {
+    const setup = await newEmailSetup()
+    if (listed.length > 0) {
+      expect((await setKeys(setup, listed)).status).toBe(200)
+    }
+    await identifyOk(setup, 'u_1', { email: secrets.email, code: secrets.code })
+    await createRuleOk(setup, {
+      event_name: 'paid',
+      channel_id: setup.channelId,
+      message: { subject: 'Paid', html: 'x {{ event.properties.card }}' },
+      enabled: true,
+    })
+    await trackOk(setup, {
+      event: 'paid',
+      user_id: 'u_1',
+      event_id: 'e:1',
+      properties,
+    })
+    await pump(setup as unknown as Setup)
+    const [sent] = await deliveryRows(setup.productId)
+    expect(sent).toMatchObject({ status: 'sent' })
+    await lose(setup)
+
+    await applyReceipts(
+      setup.env,
+      {
+        type: 'receipts',
+        product_id: setup.productId,
+        receipts: [
+          {
+            id: String(sent?.provider_message_id),
+            at: Date.now(),
+            ...receipt,
+          } as Receipt,
+        ],
+      },
+      Date.now(),
+    )
+    expect(await deliveryRows(setup.productId)).toMatchObject([message])
+    const { results } = await env.DB.prepare(
+      'SELECT reason FROM bounced_addresses WHERE product_id = ?1',
+    )
+      .bind(setup.productId)
+      .all()
+    expect(results).toEqual(address === null ? [] : [{ reason: address }])
   })
 })

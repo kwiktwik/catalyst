@@ -695,7 +695,9 @@ export async function dispatch(
   })
 
   // The provider may quote what it was sent, and its words are shown.
-  const words = (text: string) => sensitive.words(text, { properties, traits })
+  const words = (text: string) =>
+    sensitive.words(text, { properties, traits }) ??
+    failures.wordsWithheld.sentence
   const result: SendResult = answer.ok
     ? answer
     : {
