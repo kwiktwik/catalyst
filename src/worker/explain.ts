@@ -1,6 +1,7 @@
 import type { MessageState, ReachState } from './flows/walk'
 import { durationLabel } from './flows/words'
 import { limits } from './limits'
+import { hidden } from './mask'
 import type { RunEnd } from './pipeline/flow-runs'
 import type { Outcome } from './pipeline/outcomes'
 
@@ -172,7 +173,7 @@ export const reasons = {
   },
   bounced: {
     sentence: (words) =>
-      `The message bounced: its address cannot be delivered to.${words ? ` The provider said: "${words}".` : ''}`,
+      `The message bounced: its address cannot be delivered to.${said(words)}`,
     fix: () => at('person', 'Open person', bouncedFix),
   },
   provider_rejected: {
@@ -311,6 +312,15 @@ export const failures = {
     sentence: 'The event or product behind this delivery no longer exists.',
     fix: { text: 'There is nothing left to send.', link: null },
   },
+  /** In place of a provider's words that may quote a sensitive value nobody can look for any more (`Sensitive.words`). */
+  wordsWithheld: {
+    sentence:
+      "The provider's words are not shown, because they may have a sensitive value in them.",
+    fix: {
+      text: 'Look the message up at the provider: it shows the reason there.',
+      link: null,
+    },
+  },
 } satisfies Record<string, { sentence: string; fix: Fix }>
 
 /** `pace`: it is in the line of its channel (docs/CHANNELS.md, "Pace"). `pause`: its rule or flow is paused (docs/RULES.md, "Pause"). */
@@ -342,6 +352,14 @@ export type ExplainedDelivery = {
   channel_removed: boolean
 }
 
+/** A provider's words at the end of a sentence of ours. */
+function said(words: string | null): string {
+  if (!words) return ''
+  return words === failures.wordsWithheld.sentence
+    ? ` ${words}`
+    : ` The provider said: "${words}".`
+}
+
 /** It waits for its allowed hours now. */
 function isHeld({ status, due_at, held_until }: ExplainedDelivery): boolean {
   return status === 'scheduled' && due_at !== null && due_at === held_until
@@ -370,7 +388,7 @@ export function deliverySentence(
         return `Delivered at ${time(delivery.delivered_at)}.`
       }
       if (delivery.bounced_at) {
-        return `Bounced for now at ${time(delivery.bounced_at)}. It may still arrive, and later messages are sent as usual.${detail ? ` The provider said: "${detail}".` : ''}`
+        return `Bounced for now at ${time(delivery.bounced_at)}. It may still arrive, and later messages are sent as usual.${said(detail)}`
       }
       return 'Accepted by the provider, no delivery report'
     case 'scheduled': {
@@ -605,7 +623,10 @@ export function conditionSentence(
       : `was ${valueWords(found, needed)}`
   const need = needWords(
     op,
-    needed === undefined ? '' : valueWords(needed, found),
+    needed === undefined
+      ? ''
+      : // Of a hidden value nothing is said, not even that it is no text.
+        valueWords(needed, found === hidden ? undefined : found),
   )
   return `${path} ${was}, ${need}.`
 }

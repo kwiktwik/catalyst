@@ -71,7 +71,7 @@ Two vars in `wrangler.jsonc` say how many days the nightly prune leaves rows in 
 | `EVENT_RETENTION_DAYS`    | `"90"`  | Events, unless a message still waiting needs one |
 | `DELIVERY_RETENTION_DAYS` | `"180"` | Messages that were sent, skipped or failed       |
 
-A missing or non-numeric value means the default; a value under 31 counts as 31. They apply to every product and are not on a screen: change `wrangler.jsonc` and deploy. A lower value deletes the older rows for good the next night. Details: docs/RETENTION.md.
+A missing or non-numeric value means the default; a value under 31 counts as 31. They are the most any product keeps: change `wrangler.jsonc` and deploy. A product may keep its own for fewer days, on **Settings**. A lower value deletes the older rows for good the next night. Details: docs/RETENTION.md.
 
 ### Browser sign-in for agents
 

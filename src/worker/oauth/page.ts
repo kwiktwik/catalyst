@@ -148,7 +148,7 @@ ${Object.entries(accessChoices).map(
 </label>`,
 )}
 </fieldset>
-<p class="muted">Email addresses, phone numbers and unsubscribe links are hidden from it. User ids and any other personal data in events and traits are not. You can revoke it on the Agents screen at any time.</p>
+<p class="muted">Email addresses, phone numbers and unsubscribe links are hidden from it. User ids and any other personal data in events and traits are not, unless you list them under Sensitive values in Settings. You can revoke it on the Agents screen at any time.</p>
 <div class="actions">
 <button type="submit" name="decision" value="allow">Allow</button>
 <button type="submit" name="decision" value="cancel" class="quiet" formnovalidate>Cancel</button>

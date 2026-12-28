@@ -6,7 +6,8 @@ import type { Bindings } from '../env'
 import { isoTime } from '../http'
 import { limits } from '../limits'
 import { isMessage } from '../pipeline/converted'
-import { type Outcome, readOutcomes } from '../pipeline/outcomes'
+import { type Outcome, readOutcomes, shownOutcome } from '../pipeline/outcomes'
+import { readSensitive, type Sensitive } from '../sensitive'
 import { notFound, timeCursor } from './refusal'
 
 /** Reading events, for `/api` and `/mcp`. */
@@ -42,14 +43,18 @@ type OutcomeJson<T = Outcome> = T extends { rule_id: string }
     ? T & ListenerFlow
     : T
 
-function eventJson(row: EventRow, outcomes: OutcomeJson[] | null) {
+function eventJson(
+  row: EventRow,
+  outcomes: OutcomeJson[] | null,
+  sensitive: Sensitive,
+) {
   return {
     event_id: row.eventId,
     name: row.name,
     user_id: row.userId,
     occurred_at: isoTime(row.occurredAt),
     received_at: isoTime(row.receivedAt),
-    properties: parseObject(row.properties),
+    properties: sensitive.properties(parseObject(row.properties)),
     /** Sent from Home to try things out. It started no rule and no flow. */
     sample: row.sample,
     /** What the event did, per rule and flow. `null`: not recorded. Empty: nothing listened. */
@@ -57,7 +62,7 @@ function eventJson(row: EventRow, outcomes: OutcomeJson[] | null) {
   }
 }
 
-/** Events with what each did: the names of the rules and flows, and the messages they made. */
+/** Events as they are shown, sensitive values as dots, with what each did: the names of the rules and flows, and the messages they made. */
 export async function eventsJson(
   env: Bindings,
   productId: string,
@@ -89,7 +94,8 @@ export async function eventsJson(
           .bind(productId, JSON.stringify([...ids]))
           .all<{ id: string; name: string }>()
           .then((answer) => answer.results)
-  const [ruleNames, flowNames, made] = await Promise.all([
+  const [sensitive, ruleNames, flowNames, made] = await Promise.all([
+    readSensitive(env, productId),
     namesOf('rules', ruleIds),
     namesOf('flows', flowIds),
     matchedEvents.length === 0
@@ -122,24 +128,27 @@ export async function eventsJson(
   return read.map(({ row, outcomes }) =>
     eventJson(
       row,
-      outcomes?.map(
-        (item): OutcomeJson =>
-          'rule_id' in item
-            ? {
-                ...item,
-                rule_name: nameOf.get(item.rule_id) ?? null,
-                delivery:
-                  messagesOf.get(key(item.rule_id, row.eventId))?.[0] ?? null,
-              }
-            : 'flow_id' in item
+      outcomes
+        ?.map((item) => shownOutcome(item, sensitive))
+        .map(
+          (item): OutcomeJson =>
+            'rule_id' in item
               ? {
                   ...item,
-                  flow_name: nameOf.get(item.flow_id) ?? null,
-                  deliveries:
-                    messagesOf.get(key(item.flow_id, row.eventId)) ?? [],
+                  rule_name: nameOf.get(item.rule_id) ?? null,
+                  delivery:
+                    messagesOf.get(key(item.rule_id, row.eventId))?.[0] ?? null,
                 }
-              : item,
-      ) ?? null,
+              : 'flow_id' in item
+                ? {
+                    ...item,
+                    flow_name: nameOf.get(item.flow_id) ?? null,
+                    deliveries:
+                      messagesOf.get(key(item.flow_id, row.eventId)) ?? [],
+                  }
+                : item,
+        ) ?? null,
+      sensitive,
     ),
   )
 }

@@ -47,7 +47,7 @@ ${toolsOn(env)
   .map((tool) => `- \`${tool.name}\`: ${toolText(tool)}`)
   .join('\n')}
 
-Start with \`check_setup\`. Addresses are masked and unsubscribe links are removed from every result.
+Start with \`check_setup\`. Addresses are masked and unsubscribe links are removed from every result, and a value the person listed as sensitive reads ••••.
 
 ## Errors
 

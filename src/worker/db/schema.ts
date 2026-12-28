@@ -69,6 +69,11 @@ export const products = sqliteTable(
     createdAt: integer('created_at', { mode: 'number' }).notNull(),
     updatedAt: integer('updated_at', { mode: 'number' }).notNull(),
     deletedAt: integer('deleted_at', { mode: 'number' }),
+    /** JSON array of the properties and traits that show as dots (`sensitive.ts`). `null`: none. */
+    sensitiveKeys: text('sensitive_keys'),
+    /** For how many days it keeps its events and its messages (`retention` in `limits.ts`). `null`: as long as the deployment does. */
+    eventDays: integer('event_days', { mode: 'number' }),
+    messageDays: integer('message_days', { mode: 'number' }),
   },
   (table) => [index('products_account_id').on(table.accountId)],
 )

@@ -8,6 +8,7 @@ Catalyst keeps its own database bounded, and a customer can remove one user or a
 | -------------------------------------------------- | ----------------------------------------------------------------------------------------- |
 | The nightly prune                                  | `src/worker/pipeline/prune.ts`, called from `src/worker/scheduled.ts`                     |
 | The two retention vars, batch size and cap         | `src/worker/limits.ts` (`retention`, `pruneBatchRows`, `pruneRowsPerTable`)               |
+| Fewer days for one product                         | `src/worker/services/retention.ts`, `productRetention` in `limits.ts`                     |
 | Delete a user                                      | `src/worker/user-data.ts`, called from `ingest/index.ts` (`/v1`) and `services/people.ts` |
 | Delete a product, `GET /api/products/:id/settings` | `src/worker/api/products.ts`                                                              |
 | Indexes for both                                   | `migrations/0008_deletion.sql`                                                            |
@@ -18,12 +19,13 @@ Catalyst keeps its own database bounded, and a customer can remove one user or a
 The cron `0 3 * * *` (03:00 UTC) removes, in this order:
 
 1. every row of deleted products, then the product itself once no table holds a row of it;
-2. deliveries in `sent`, `skipped` or `failed` whose `updated_at` is older than `DELIVERY_RETENTION_DAYS`;
-3. events whose `received_at` is older than `EVENT_RETENTION_DAYS`, except one that a delivery in `scheduled`, `queued` or `sending` still points to, or that a person inside a flow entered with;
-4. runs of flows that finished or ended longer ago than `DELIVERY_RETENTION_DAYS`, and runs whose trigger event is gone, each after its steps, and `flow_holdouts` older than `DELIVERY_RETENTION_DAYS`;
-5. the log of changes (docs/CHANGES.md) and approvals (docs/MCP.md), and when people resumed at a provider (`provider_resumes`, docs/UNSUBSCRIBE.md), rows older than `DELIVERY_RETENTION_DAYS`;
-6. message events that were stored more than 7 days ago (`message_event_log`, docs/MESSAGE_EVENTS.md);
-7. expired sessions.
+2. messages, events, and flows with their holdouts of each product that keeps them for fewer days (below), by the rules of 3 to 5. Before the rest, because the cap is shared and a person was told how many rows go that night;
+3. deliveries in `sent`, `skipped` or `failed` whose `updated_at` is older than `DELIVERY_RETENTION_DAYS`;
+4. events whose `received_at` is older than `EVENT_RETENTION_DAYS`, except one that a delivery in `scheduled`, `queued` or `sending` still points to, or that a person inside a flow entered with;
+5. runs of flows that finished or ended longer ago than `DELIVERY_RETENTION_DAYS`, and runs whose trigger event is gone, each after its steps, and `flow_holdouts` older than `DELIVERY_RETENTION_DAYS`;
+6. the log of changes (docs/CHANGES.md) and approvals (docs/MCP.md), and when people resumed at a provider (`provider_resumes`, docs/UNSUBSCRIBE.md), rows older than `DELIVERY_RETENTION_DAYS`;
+7. message events that were stored more than 7 days ago (`message_event_log`, docs/MESSAGE_EVENTS.md);
+8. expired sessions.
 
 It deletes 1000 rows at a time and at most 100,000 rows per table a run. What is left goes the next night. Profiles, event names, unsubscribes and bounced addresses of a live product are never pruned.
 
@@ -36,6 +38,19 @@ The five flow tables (docs/FLOWS.md) are in both lists, and so are the three of 
 The vars are read by `retention` in `limits.ts`: missing or not a number means 90 (events) and 180 (deliveries), and anything under 31 means 31, so an event always outlives the longest wait (30 days). How to change them: docs/DEPLOY.md.
 
 Once an event and its finished deliveries are gone, the same `event_id` sent again is a new event and can send again.
+
+## Fewer days for one product
+
+A person may set fewer days on **Settings**, "Keep for", for events and for messages: 31 up to the deployment's days, never more. Empty means the deployment's. They are `products.event_days` and `products.message_days`; when the deployment keeps less than a product set, the deployment's days count.
+
+- **Messages** are also who went through a flow, their steps and whom it held out. The log of changes, approvals and `provider_resumes` stay for `DELIVERY_RETENTION_DAYS`.
+- An event that a waiting message or a person inside a flow needs stays, as above.
+- **31 days is a day longer than anything looks back:** a wait, all waits on a path, "not again for", the goal, the message cap. `test/product-retention.test.ts` fails when one of those limits grows past it.
+- **The same `event_id` again** can send again once its message is gone, also while the event itself is still kept. So a product that repeats old events should not keep messages for less time than it repeats them.
+
+Before it is saved, the screen says how many rows the next clean-up removes. `GET /api/products/:id/retention/removes?event_days=&message_days=` counts them: `{ removes: { events, messages, flow_rows }, counted_to, at }`, with `at` the next 03:00 UTC. They are all the rows that go that night, also those that would go anyway. It counts to `pruneRowsPerTable` (100,000) and one more, which is more than one night removes.
+
+`PUT /api/products/:id/retention` takes `{ event_days, message_days, removes }`, with `null` for the deployment's days and `removes` as it was read. When the numbers are others by now it saves nothing and answers `409 count_changed` with the new ones. `GET` answers `{ event_days, message_days, own, most, least }`: what counts, what this product set, and the bounds. Only a person changes it; an agent reads the days in `check_setup`. It is in the log (docs/CHANGES.md).
 
 ## Delete a user
 

@@ -24,7 +24,9 @@ import { findStep, type MessageState, type ReachState } from '../flows/walk'
 import { conditionTextIn, messageName } from '../flows/words'
 import { isoTime } from '../http'
 import { limits } from '../limits'
+import { hidden } from '../mask'
 import { isMessage } from '../pipeline/converted'
+import { readSensitive, type Sensitive } from '../sensitive'
 import {
   hasComplaint,
   hasUnsubscribed,
@@ -48,13 +50,14 @@ import { invalid, invalidBefore, Refusal, timeCursor } from './refusal'
 
 /** People and what happened to them, for `/api` and `/mcp`. */
 
-/** A user's traits, the mediums they can be reached on, what they unsubscribed from, and whether their address bounced. An unknown user is `profile: null`, not an error. */
+/** A user's traits, the sensitive ones as dots, the mediums they can be reached on, what they unsubscribed from, and whether their address bounced. An unknown user is `profile: null`, not an error. */
 export async function readPerson(
   env: Bindings,
   productId: string,
   userId: string,
 ) {
-  const [[profile], unsubscribed, bounced] = await Promise.all([
+  const [sensitive, [profile], unsubscribed, bounced] = await Promise.all([
+    readSensitive(env, productId),
     getDb(env)
       .select()
       .from(profiles)
@@ -69,7 +72,7 @@ export async function readPerson(
     user_id: userId,
     profile: profile
       ? {
-          traits: parseObject(profile.traits),
+          traits: sensitive.traits(parseObject(profile.traits)),
           created_at: isoTime(profile.createdAt),
           updated_at: isoTime(profile.updatedAt),
         }
@@ -88,11 +91,17 @@ export async function readPerson(
     /** The addresses they have now that bounced for good: nothing goes there. */
     bounced: bounced.map((row) => ({
       medium: row.medium,
-      address: row.address,
+      address: addressShows(row.medium, sensitive) ? row.address : hidden,
       reason: row.reason,
       bounced_at: isoTime(row.bouncedAt),
     })),
   }
+}
+
+/** Whether the trait that holds the addresses of a medium is shown. */
+function addressShows(medium: string, sensitive: Sensitive): boolean {
+  const trait = addressKind(medium)?.recipientTrait
+  return trait ? sensitive.shows(`traits.${trait}`) : true
 }
 
 /** A user's latest 50 events, newest first. */
@@ -169,18 +178,21 @@ export async function listPeople(
     if (search === '') where.push(lte(profiles.updatedAt, updatedAt))
   }
   const perPage = limits.peoplePerPage
-  const rows = await getDb(env)
-    .select()
-    .from(profiles)
-    .where(and(...where))
-    .orderBy(desc(profiles.updatedAt), desc(profiles.userId))
-    .limit(perPage + 1)
+  const [sensitive, rows] = await Promise.all([
+    readSensitive(env, productId),
+    getDb(env)
+      .select()
+      .from(profiles)
+      .where(and(...where))
+      .orderBy(desc(profiles.updatedAt), desc(profiles.userId))
+      .limit(perPage + 1),
+  ])
   const page = rows.slice(0, perPage)
   const last = page.at(-1)
   return {
     users: page.map((row) => ({
       user_id: row.userId,
-      traits: JSON.parse(row.traits) as Record<string, unknown>,
+      traits: sensitive.traits(parseObject(row.traits)),
       created_at: isoTime(row.createdAt),
       updated_at: isoTime(row.updatedAt),
     })),
@@ -273,6 +285,7 @@ async function flowItems(
   env: Bindings,
   productId: string,
   rows: TimelineRow[],
+  sensitive: Sensitive,
 ): Promise<Map<string, TimelineItem>> {
   const idsOf = (...types: TimelineRow['type'][]) =>
     JSON.stringify(
@@ -355,7 +368,7 @@ async function flowItems(
       flow_id: from.flow_id,
       flow_name: from.flow_name,
       flow_deleted: from.flow_name === null || from.deleted_at !== null,
-      key: readRunKey(from.run_key),
+      key: readRunKey(from.run_key, sensitive),
       moment,
     })
   }
@@ -446,6 +459,7 @@ export async function readTimeline(
   const page = results.slice(0, perPage)
   const idsOf = (type: TimelineRow['type']) =>
     page.filter((row) => row.type === type).map((row) => row.id)
+  const sensitive = await readSensitive(env, productId)
   const [eventRows, messageRows, flowItemOf] = await Promise.all([
     getDb(env)
       .select()
@@ -464,11 +478,11 @@ export async function readTimeline(
         inArray(deliveries.id, idsOf('message')),
       ),
     ),
-    flowItems(env, productId, page),
+    flowItems(env, productId, page, sensitive),
   ])
   const eventOf = new Map(eventRows.map((row) => [row.event_id, row]))
   const messageOf = new Map(
-    messageRows.map((row) => [row.delivery.id, deliveryJson(row)]),
+    messageRows.map((row) => [row.delivery.id, deliveryJson(row, sensitive)]),
   )
   const items = page.flatMap((row): TimelineItem[] => {
     const at = isoTime(row.at)

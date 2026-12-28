@@ -102,7 +102,7 @@ Every step is safe to run twice. The same `event_id` posted twice makes one deli
 
    The message of a paused rule or flow is held before any of these ("Pause"). A flow's message is also held outside its allowed hours, after its run was looked at (docs/FLOWS.md, "Allowed hours").
 
-3. `to_address` and `rendered` (the rendered fields as JSON, longest values cut until it fits 4 KB) are written, then the adapter's `send` is called once with a 10 second timeout. A throw or a timeout is a retryable failure.
+3. `to_address` and `rendered` (the rendered fields as JSON, with dots for sensitive values (docs/EVENTS.md), longest values cut until it fits 4 KB) are written, then the adapter's `send` is called once with a 10 second timeout. A throw or a timeout is a retryable failure.
 4. **Result** (`resultUpdate`):
    - success: `sent` with `provider_message_id` and `sent_at`;
    - not retryable: `failed` with the adapter's sentence in `reason` and its `detail` in `last_error`;
@@ -233,7 +233,7 @@ For a channel with provider templates the message is a picker with one input per
 
 ### Test
 
-`tryRule` in `src/worker/rule-check.ts` reads what a send reads (the rule, its channel, the person's traits and unsubscribes, the "unless" event) and makes the same checks, but goes on after the first that fails, so a person sees all of them: a removed channel, an event too old to start a rule, each condition that does not hold, the "unless" event, no address, an address that bounced, unsubscribed, each variable without a value, the message cap. When the person unsubscribed from marketing and the message is transactional, it says "would still send". It calls no provider, makes no delivery and publishes nothing. The one thing it stores is `rules.tested_at`. A new check in `dispatch` belongs in `tryRule` too.
+`tryRule` in `src/worker/rule-check.ts` reads what a send reads (the rule, its channel, the person's traits and unsubscribes, the "unless" event) and makes the same checks, but goes on after the first that fails, so a person sees all of them: a removed channel, an event too old to start a rule, each condition that does not hold, the "unless" event, no address, an address that bounced, unsubscribed, each variable without a value, the message cap. When the person unsubscribed from marketing and the message is transactional, it says "would still send". It calls no provider, makes no delivery and publishes nothing. The one thing it stores is `rules.tested_at`. A new check in `dispatch` belongs in `tryRule` too. Sensitive values (docs/EVENTS.md) are dots in what it shows, and count in the checks as they are.
 
 ### Reasons and fixes
 

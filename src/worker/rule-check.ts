@@ -20,7 +20,8 @@ import {
   tooOld,
 } from './pipeline/match'
 import { type PreviewField, previewMessage } from './pipeline/message'
-import { ruleOutcome } from './pipeline/outcomes'
+import { ruleOutcome, shownOutcome } from './pipeline/outcomes'
+import { type Sensitive, sensitiveOf } from './sensitive'
 import { stopsMessage, unsubscribedReach } from './suppressions'
 import { unsubscribeUrlFor } from './unsubscribe/token'
 
@@ -62,23 +63,32 @@ export type TriedEvent = {
   properties: string
 }
 
-/** The message as this event and its user would fill it in now. */
+/**
+ * The message as this event and its user would fill it in now. `fields` has dots
+ * for the sensitive values. `properties` and `traits` are as they are, for the
+ * checks: show them through `sensitive` only.
+ */
 export async function fillMessage(
   env: Bindings,
   productId: string,
   adapter: ChannelAdapter,
   message: Json,
   event: TriedEvent,
-): Promise<{ properties: Json; traits: Json; fields: PreviewField[] }> {
+): Promise<{
+  properties: Json
+  traits: Json
+  fields: PreviewField[]
+  sensitive: Sensitive
+}> {
   const [profile, product, unsubscribeUrl] = await Promise.all([
     env.DB.prepare(
       'SELECT traits FROM profiles WHERE product_id = ?1 AND user_id = ?2',
     )
       .bind(productId, event.userId)
       .first<{ traits: string }>(),
-    env.DB.prepare('SELECT name FROM products WHERE id = ?1')
+    env.DB.prepare('SELECT name, sensitive_keys FROM products WHERE id = ?1')
       .bind(productId)
-      .first<{ name: string }>(),
+      .first<{ name: string; sensitive_keys: string | null }>(),
     adapter.recipientTrait
       ? unsubscribeUrlFor(env, {
           productId,
@@ -89,14 +99,17 @@ export async function fillMessage(
   ])
   const traits = parseObject(profile?.traits)
   const properties = parseObject(event.properties)
+  const sensitive = sensitiveOf(product?.sensitive_keys)
   return {
     properties,
     traits,
+    sensitive,
     fields: previewMessage(adapter.messageFields, message, {
       event: { name: event.name, properties },
       user: { id: event.userId, traits },
       product: { name: product?.name ?? '' },
       unsubscribe_url: unsubscribeUrl,
+      shown: sensitive.shown,
     }),
   }
 }
@@ -190,7 +203,7 @@ export async function tryRule(
       note: null,
     }
   }
-  const { properties, traits, fields } = await fillMessage(
+  const { properties, traits, fields, sensitive } = await fillMessage(
     env,
     productId,
     adapter,
@@ -209,7 +222,7 @@ export async function tryRule(
     if (outcome.result !== 'condition_failed') continue
     stops.push({
       code: 'condition_failed',
-      sentence: conditionSentence(outcome),
+      sentence: conditionSentence(shownOutcome(outcome, sensitive)),
       fix: {
         text: 'The rule asks for this. Change its conditions if this event should send.',
         link: { place: 'rule', label: 'Edit rule' },
@@ -257,7 +270,13 @@ export async function tryRule(
       },
     })
   }
-  return { traits, fields, stops, note: found.note }
+  return {
+    /** For the screen, with dots for the sensitive ones. */
+    traits: sensitive.traits(traits),
+    fields,
+    stops,
+    note: found.note,
+  }
 }
 
 export type Reach = {

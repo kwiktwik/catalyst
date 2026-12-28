@@ -82,6 +82,62 @@ test('message cap: a wrong number is refused beside its input, then a cap is set
   await expect(form.getByText('no cap')).toBeVisible()
 })
 
+test('keep for: the rows the next clean-up removes are asked about before the days are saved', async ({
+  page,
+}) => {
+  await logIn(page)
+  const id = await createProduct(page, 'Shop')
+  // The next clean-up is a day away at most, so this is over 31 days old then.
+  const old = Date.now() - 40 * 24 * 60 * 60 * 1000
+  d1(`INSERT INTO events (product_id, event_id, name, user_id, occurred_at, received_at, properties)
+      VALUES ('${id}', 'old', 'paid', 'u_1', ${old}, ${old}, '{}')`)
+  await page.goto(`/products/${id}/settings`)
+  const form = page.getByRole('form', { name: 'Keep for' })
+  await form.getByLabel(/^Events, days/).fill('30')
+  await form.getByRole('button', { name: 'Save days' }).click()
+  await expect(form.getByText(/^Keep events for 31 to 90 days/)).toBeVisible()
+  await form.getByLabel(/^Events, days/).fill('31')
+  await form.getByRole('button', { name: 'Save days' }).click()
+  const asked = page.getByRole('alertdialog')
+  await expect(asked).toContainText(
+    'removes 1 event, 0 messages and 0 records of flows of this product',
+  )
+  for (const { name, width, height } of sizes) {
+    await page.setViewportSize({ width, height })
+    await check(page, 'settings keep for asked', name)
+  }
+  await asked.getByRole('button', { name: 'Cancel' }).click()
+  await expect(valueBeside(page, 'Events')).toHaveText('90 days')
+  await form.getByRole('button', { name: 'Save days' }).click()
+  await asked.getByRole('button', { name: 'Save' }).click()
+  await expect(valueBeside(page, 'Events')).toHaveText('31 days')
+})
+
+test('sensitive values: a wrong line is refused, and a saved one is dots on the person', async ({
+  page,
+}) => {
+  await logIn(page)
+  const id = await createProduct(page, 'Shop')
+  d1(`INSERT INTO profiles (product_id, user_id, traits, created_at, updated_at)
+      VALUES ('${id}', 'u_1', '{"code":"SECRET-1","city":"Pune"}', 1, 1)`)
+  await page.goto(`/products/${id}/settings`)
+  const list = page.getByLabel(/^One on each line/)
+  await list.fill('code')
+  await page.getByRole('button', { name: 'Save list' }).click()
+  await expect(page.getByText(/^Start each value with/)).toBeVisible()
+  await list.fill('traits.code')
+  for (const { name, width, height } of sizes) {
+    await page.setViewportSize({ width, height })
+    await check(page, 'settings sensitive values', name)
+  }
+  await page.getByRole('button', { name: 'Save list' }).click()
+  await expect(page.getByText('Saved', { exact: true })).toBeVisible()
+  await page.goto(`/products/${id}/people/u_1`)
+  await expect(page.getByText('••••')).toBeVisible()
+  await expect(page.getByText('Pune')).toBeVisible()
+  await expect(page.getByText('SECRET-1')).toHaveCount(0)
+})
+
 test('message events: a URL that cannot be used is refused beside the form, and nothing is stored', async ({
   page,
 }) => {

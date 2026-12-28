@@ -41,6 +41,12 @@ export type ChangeDetails = {
   reach?: 'marketing'
   /** How many of its messages are transactional, when it is turned on or published. */
   transactional?: number
+  /** Of the list of sensitive values: the names that were put on it or taken off. */
+  added?: string[]
+  removed?: string[]
+  /** For how many days the product keeps its events and messages from then on. */
+  event_days?: number
+  message_days?: number
   /** The agent that asked for what this person approved. */
   asked_by?: string
 }

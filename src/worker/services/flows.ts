@@ -1201,9 +1201,9 @@ export async function testFlow(
       event_id: event.eventId,
       user_id: event.userId,
       received_at: isoTime(event.receivedAt),
-      properties: parseObject(event.properties),
+      properties: tried.sensitive.properties(parseObject(event.properties)),
     },
-    user: { id: event.userId, traits: tried.traits },
+    user: { id: event.userId, traits: tried.sensitive.traits(tried.traits) },
     /** What would keep this event from starting the flow, or end it. Empty: the person goes the whole path. */
     stops: tried.stops,
     /** The steps the person passes, in order. */

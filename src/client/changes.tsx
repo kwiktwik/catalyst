@@ -243,6 +243,16 @@ function changeSentence({ action, target, user_id, details }: Change): string {
     if (details.fields?.includes('message_cap')) {
       return `Changed the message cap on ${details.medium}`
     }
+    if (details.fields?.includes('sensitive_keys')) {
+      const parts = [
+        ...(details.added ? [`added ${details.added.join(', ')}`] : []),
+        ...(details.removed ? [`took off ${details.removed.join(', ')}`] : []),
+      ]
+      return `Changed the sensitive values: ${parts.join('; ')}`
+    }
+    if (details.fields?.includes('retention')) {
+      return `Changed how long data is kept: events ${details.event_days} days, messages ${details.message_days} days`
+    }
     return action === 'edited'
       ? `Renamed the product to${name}`
       : `${actionWords[action]} the product${name}`

@@ -43,18 +43,19 @@ On the screens an editor keeps the revision its form was filled in from:
 
 ## The log
 
-| Column                     | What it holds                                                                                                                                                                                                                                                     |
-| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `actor_type`, `actor_id`   | `person` and the account's id, or `agent` and the agent's id in `agent_keys`. The email or the key's name is looked up when the log is read.                                                                                                                      |
-| `action`                   | `created`, `edited`, `turned_on`, `turned_off`, `deleted`, `revoked`, `unsubscribed`, `resubscribed`, `removed`, `allowed`, `paused`, `resumed`                                                                                                                   |
-| `target_type`, `target_id` | `product`, `rule`, `flow`, `channel`, `write_key`, `agent_key` or `user`. For a user the id is only in `user_id`.                                                                                                                                                 |
-| `user_id`                  | The customer's user the write is about, else `null`.                                                                                                                                                                                                              |
-| `details`                  | JSON: the `name`, the `fields` that were edited, the `medium`, the `reach` of an unsubscribe, `transactional`, and `asked_by`, the agent's name when a person approved its request (docs/MCP.md). Never a value, so no message text, setting or key can be in it. |
+| Column                     | What it holds                                                                                                                                                                                                                                                                                                                                                             |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `actor_type`, `actor_id`   | `person` and the account's id, or `agent` and the agent's id in `agent_keys`. The email or the key's name is looked up when the log is read.                                                                                                                                                                                                                              |
+| `action`                   | `created`, `edited`, `turned_on`, `turned_off`, `deleted`, `revoked`, `unsubscribed`, `resubscribed`, `removed`, `allowed`, `paused`, `resumed`                                                                                                                                                                                                                           |
+| `target_type`, `target_id` | `product`, `rule`, `flow`, `channel`, `write_key`, `agent_key` or `user`. For a user the id is only in `user_id`.                                                                                                                                                                                                                                                         |
+| `user_id`                  | The customer's user the write is about, else `null`.                                                                                                                                                                                                                                                                                                                      |
+| `details`                  | JSON: the `name`, the `fields` that were edited, the `medium`, the `reach` of an unsubscribe, `transactional`, the names `added` to and `removed` from the sensitive values, `event_days` and `message_days`, and `asked_by`, the agent's name when a person approved its request (docs/MCP.md). Never a value of a person, a message text, a channel's setting or a key. |
 
 - Publishing a flow is `turned_on`, or `edited` with the field `published version` when it was on already (docs/FLOWS.md). A rule that a flow takes over with that has no row of its own.
 - Turning on a rule or publishing a flow with transactional messages (docs/UNSUBSCRIBE.md, "Kind of message"), or marking the message of a rule that is on, has their number in `transactional`.
 - Setting or removing the URL for message events (docs/MESSAGE_EVENTS.md) is `edited` on the product with the field `message_events`, without the URL.
 - Setting or removing a message cap (docs/RULES.md) is `edited` on the product with the field `message_cap` and the medium.
+- The list of sensitive values (docs/EVENTS.md) is `edited` on the product with the field `sensitive_keys` and the names, never a value. How long data is kept (docs/RETENTION.md) is `edited` with the field `retention` and the days from then on.
 - "Allow this address again" is `allowed` on the user, with the medium (docs/UNSUBSCRIBE.md, "Bounced addresses").
 - "Remove from flow" is `removed` on the user, with the flow's name in `details`.
 - The row is written in the same D1 batch as the write, right after it, and only when that write changed a row (`changes() > 0`). A refused write or a second revoke leaves none.
@@ -67,7 +68,7 @@ On the screens an editor keeps the revision its form was filled in from:
 ## Add a write
 
 1. Write the function in `src/worker/services/`. It takes `(env, productId, actor, …)` and throws a `Refusal`; the route passes `actorOf(c)`.
-2. Put `recordChange` right after the write in one `db.batch`. `details` may name what changed, never its value.
+2. Put `recordChange` right after the write in one `db.batch`. `details` may name what changed, never the value a person, a message or a channel has.
 3. Add a line to "every write leaves exactly one row" in `test/changes.test.ts`.
 
 A new kind of target or action goes in `schema.ts`, and its words in `src/client/changes.tsx`.

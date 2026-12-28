@@ -3,7 +3,10 @@ import { addressSpelling } from '../addresses'
 import { bounceAddress } from '../bounces'
 import { getChannel } from '../channels'
 import type { Bindings } from '../env'
+import { failures } from '../explain'
 import { limits } from '../limits'
+import { parseObject } from '../rule-check'
+import { readSensitive } from '../sensitive'
 import { complain } from '../suppressions'
 import { notNow } from './not-now'
 import { applyReplies } from './replies'
@@ -63,9 +66,10 @@ export async function queueReceipts(
  */
 export async function applyReceipts(
   env: Bindings,
-  { product_id: productId, receipts }: ReceiptsMessage,
+  { product_id: productId, receipts: received }: ReceiptsMessage,
   now: number,
 ): Promise<void> {
+  const receipts = await withoutSensitive(env, productId, received)
   const aboutAddress = receipts.filter(
     ({ status }) => status === 'bounced' || status === 'complained',
   )
@@ -74,6 +78,58 @@ export async function applyReceipts(
   for (const item of aboutAddress) {
     await applyToAddress(env, productId, item, now)
   }
+}
+
+/**
+ * The receipts, with dots for the sensitive values of the message each is
+ * about: a provider may quote what it was sent, and its words are shown. The
+ * values may be gone by then: the event goes before the message does
+ * (`prune.ts`), and a trait may have changed since. Then a sentence of ours
+ * stands for the words.
+ */
+async function withoutSensitive(
+  env: Bindings,
+  productId: string,
+  receipts: Receipt[],
+): Promise<Receipt[]> {
+  const says = ({ reason, detail }: Receipt) => reason || detail
+  if (!receipts.some(says)) return receipts
+  const sensitive = await readSensitive(env, productId)
+  if (sensitive.keys.length === 0) return receipts
+  const { results } = await env.DB.prepare(
+    `SELECT d.provider_message_id AS id, e.properties,
+       CASE WHEN u.updated_at <= d.sent_at THEN u.traits END AS traits
+     FROM json_each(?2) one
+     CROSS JOIN deliveries d ON d.product_id = ?1 AND d.provider_message_id = one.value
+     LEFT JOIN events e ON e.product_id = d.product_id AND e.event_id = d.event_id
+     LEFT JOIN profiles u ON u.product_id = d.product_id AND u.user_id = d.user_id`,
+  )
+    .bind(
+      productId,
+      JSON.stringify([...new Set(receipts.filter(says).map(({ id }) => id))]),
+    )
+    .all<{ id: string; properties: string | null; traits: string | null }>()
+  const known = (json: string | null | undefined) =>
+    json ? parseObject(json) : null
+  const fromOf = new Map(results.map((row) => [row.id, row]))
+  return receipts.map((item) => {
+    if (!says(item)) return item
+    const row = fromOf.get(item.id)
+    const from = {
+      properties: known(row?.properties),
+      traits: known(row?.traits),
+    }
+    const reason = item.reason && sensitive.words(item.reason, from)
+    const detail = item.detail && sensitive.words(item.detail, from)
+    if (reason === null || detail === null) {
+      return {
+        ...item,
+        reason: failures.wordsWithheld.sentence,
+        detail: undefined,
+      }
+    }
+    return { ...item, reason, detail }
+  })
 }
 
 async function applyStates(

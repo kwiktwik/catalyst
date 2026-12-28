@@ -49,10 +49,11 @@ type Sent = {
  * The messages on the way of one stored event through the draft, filled in with
  * that event and its person, all to one typed address. Waits are skipped.
  *
- * Only channels that send to such an address take part: another one would reach
- * the customer's own server as if this were real. Each
- * message is a test send of its channel, so it is no delivery, is not retried,
- * and is refused when the address belongs to someone who unsubscribed.
+ * Sensitive values are dots in them. Only channels that send to such an address
+ * take part: another one would reach the customer's own server as if this were
+ * real. Each message is a test send of its channel, so it is no delivery, is
+ * not retried, and is refused when the address belongs to someone who
+ * unsubscribed.
  */
 export async function sendFlowMessages(
   env: Bindings,
@@ -71,7 +72,7 @@ export async function sendFlowMessages(
   )
   if (!flow || problems.length > 0) throw unfinished(problems, 'send it')
   const event = await triggerEvent(env, productId, flow, event_id)
-  const { path, traits } = await tryFlow(
+  const { path, traits, sensitive } = await tryFlow(
     env,
     productId,
     flowId,
@@ -104,6 +105,8 @@ export async function sendFlowMessages(
             medium: adapter.medium,
             userId: testUserId,
           }),
+      // As in Test: nobody gets to see a sensitive value by sending it to themselves.
+      shown: sensitive.shown,
     })
     messages.push({
       step_id,

@@ -16,6 +16,7 @@ import { countedBy, countedTo } from '../message-cap'
 import { hoursFor } from '../person-hours'
 import { previewOn } from '../preview'
 import { opensAt, type SendHours } from '../send-hours'
+import { sensitiveOf } from '../sensitive'
 import { stopsMessage, unsubscribedReach } from '../suppressions'
 import type { TemplateValues } from '../template'
 import { unsubscribeUrlFor } from '../unsubscribe/token'
@@ -474,9 +475,11 @@ export async function dispatch(
     )
       .bind(row.product_id, row.user_id)
       .first<{ traits: string }>(),
-    env.DB.prepare('SELECT id, name FROM products WHERE id = ?1')
+    env.DB.prepare(
+      'SELECT id, name, sensitive_keys FROM products WHERE id = ?1',
+    )
       .bind(row.product_id)
-      .first<{ id: string; name: string }>(),
+      .first<{ id: string; name: string; sensitive_keys: string | null }>(),
   ])
   if (!event || !product) {
     return fail(writer, failures.sourceGone.sentence, null, channel.id)
@@ -548,13 +551,20 @@ export async function dispatch(
     product: { name: product.name },
     unsubscribe_url: unsubscribeUrl,
   }
+  const sensitive = sensitiveOf(product.sensitive_keys)
   let rendered: ReturnType<typeof renderMessage>
+  /** The copy that is kept, with dots for the sensitive values. */
+  let kept: ReturnType<typeof renderMessage>
   try {
-    rendered = renderMessage(
-      adapter.messageFields,
-      parseObject(rule.message),
-      values,
-    )
+    const message = parseObject(rule.message)
+    rendered = renderMessage(adapter.messageFields, message, values)
+    kept =
+      sensitive.keys.length === 0
+        ? rendered
+        : renderMessage(adapter.messageFields, message, {
+            ...values,
+            shown: sensitive.shown,
+          })
   } catch (error) {
     return fail(
       writer,
@@ -563,8 +573,9 @@ export async function dispatch(
       channel.id,
     )
   }
-  if (!rendered.ok) {
-    return skip(writer, 'missing_variable', rendered.missing, {
+  if (!rendered.ok || !kept.ok) {
+    const missing = rendered.ok ? null : rendered.missing
+    return skip(writer, 'missing_variable', missing, {
       channelId: channel.id,
       toAddress: to,
     })
@@ -622,7 +633,7 @@ export async function dispatch(
     row.id,
     channel.id,
     to,
-    cappedJson(rendered.message, limits.renderedBytes),
+    cappedJson(kept.message, limits.renderedBytes),
     now,
     rule.retry_hours,
     countedOn,
@@ -669,7 +680,7 @@ export async function dispatch(
     received_at: new Date(event.received_at).toISOString(),
     properties,
   }
-  const result = await sendWithTimeout(adapter, {
+  const answer = await sendWithTimeout(adapter, {
     deliveryId: row.id,
     config,
     to,
@@ -682,6 +693,18 @@ export async function dispatch(
       user: { id: row.user_id, traits },
     },
   })
+
+  // The provider may quote what it was sent, and its words are shown.
+  const words = (text: string) =>
+    sensitive.words(text, { properties, traits }) ??
+    failures.wordsWithheld.sentence
+  const result: SendResult = answer.ok
+    ? answer
+    : {
+        ...answer,
+        reason: words(answer.reason),
+        detail: answer.detail && words(answer.detail),
+      }
 
   // 4. The result, and a broken channel turned to `error`, together.
   const writes = [resultUpdate(env, row, rule.retry_hours, result, now)]

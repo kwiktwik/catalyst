@@ -81,6 +81,20 @@ Removes a user's profile, events and deliveries. See docs/RETENTION.md.
 
 Every stored event makes sure its user has a profile row, with `{}` when no traits were ever sent.
 
+## Sensitive values
+
+A product may list up to 50 properties and traits, on **Settings**, whose values nobody needs to see: `properties.card_number`, `traits.phone`. Nested keys are dotted as in a condition, and the places of a list may be left out: `properties.items.phone` is the phone of every item. A listed object or list is hidden whole.
+
+- **Shown as `••••`** on every screen and in every agent's tool: events, a person, People, the timeline, the messages, previews, Test, the approval page, the key of a flow's run, and what a condition found. A value that is missing, `null` or `""` stays as it is, so Test still says that it is missing.
+- **An address** is the trait its channel kind sends to. With that trait listed, `to_address` of a message and the address that bounced are dots too.
+- **Left out of the stored copy** of a message (`deliveries.rendered`), which is filled in a second time with dots. What a provider answers or reports is stored without the listed values of that event and person, as far as they are quoted. When a report comes after those are gone (the event was pruned, or the person's traits were written again since the send), nobody can tell what it quotes, so a fixed sentence is stored in place of the provider's words.
+- **It still works.** Conditions, the key of a flow, exit events and the address use the real value. It is in the message that is sent, and in what a webhook channel posts to the customer's server. **Send to me** sends dots: it would be a way to read the value.
+- **Not hidden:** user ids and event ids; what a rule or flow itself says, like the `value` a condition asks for, so who passes "is exactly" can be told; copies of messages and provider answers stored before the value was listed. The events and traits themselves are stored as they came, so a value taken off the list shows again.
+
+The code is `src/worker/sensitive.ts`. What shows a property, a trait, a filled-in message or a provider's words asks it (`shown`, `properties`, `traits`, `words`); what decides or sends never does. A new place that shows one belongs in `test/sensitive.test.ts`.
+
+`GET /api/products/:id/sensitive-keys` answers `{ keys }`. `PUT` takes `{ keys, before }`, with `before` the list that was read: `409 list_changed` when it is another one by now. Only a person changes it; an agent reads it in `check_setup`. The log has the names that were added and taken off (docs/CHANGES.md).
+
 ## The events consumer
 
 A message for a deleted product is dropped (docs/RETENTION.md). For every other `event` message, one `db.batch()`:

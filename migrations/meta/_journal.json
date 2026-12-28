@@ -253,6 +253,13 @@
       "when": 1798489560701,
       "tag": "0036_message_event_log",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "6",
+      "when": 1798493270692,
+      "tag": "0037_sensitive_and_retention",
+      "breakpoints": true
     }
   ]
 }

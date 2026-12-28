@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { readMeta } from '../db/meta'
 import type { Bindings } from '../env'
-import { limits, retention } from '../limits'
+import { limits, productRetention, retention } from '../limits'
 import { writeMeta } from './heartbeat'
 
 /**
@@ -133,9 +133,8 @@ const emptyDeletedProducts = `SELECT p.rowid FROM products p
     )
     .join(' ')}`
 
-/** `?2` is the cutoff. An event stays while an unfinished delivery or a person inside a flow still needs it. */
-const oldEvents = `SELECT e.rowid FROM products p CROSS JOIN events e ON e.product_id = p.id
-  WHERE e.received_at < ?2 AND NOT EXISTS (
+/** An event stays while an unfinished delivery or a person inside a flow still needs it. */
+const notNeeded = `NOT EXISTS (
     SELECT 1 FROM deliveries d
     WHERE d.product_id = e.product_id AND d.event_id = e.event_id
       AND d.status IN ('scheduled', 'queued', 'sending')
@@ -143,6 +142,10 @@ const oldEvents = `SELECT e.rowid FROM products p CROSS JOIN events e ON e.produ
     SELECT 1 FROM flow_runs r
     WHERE r.product_id = e.product_id AND r.event_id = e.event_id AND r.status = 'active'
   )`
+
+/** `?2` is the cutoff. */
+const oldEvents = `SELECT e.rowid FROM products p CROSS JOIN events e ON e.product_id = p.id
+  WHERE e.received_at < ?2 AND ${notNeeded}`
 
 /**
  * `?2` is the cutoff. Without `INDEXED BY`, SQLite picks the index on `status`
@@ -174,6 +177,28 @@ const oldRuns = `SELECT r.rowid FROM flow_runs r INDEXED BY flow_runs_over_updat
 /** `?2` is the cutoff. Kept as long as the runs they are compared with. */
 const oldHoldouts = 'SELECT rowid FROM flow_holdouts WHERE created_at < ?2'
 
+/**
+ * The same rows of one product, `?3`, that keeps them for fewer days than the
+ * deployment. Each goes through an index that starts with the product, or with
+ * its flows, so the rows of the others are not read. A delivery is made before
+ * it is finished, which is why its `created_at` may narrow the search.
+ */
+export const oldOfProduct = {
+  events: `SELECT e.rowid FROM events e
+    WHERE e.product_id = ?3 AND e.received_at < ?2 AND ${notNeeded}`,
+  deliveries: `SELECT rowid FROM deliveries INDEXED BY deliveries_product_created
+    WHERE product_id = ?3 AND created_at < ?2
+      AND status IN ('sent', 'skipped', 'failed') AND updated_at < ?2`,
+  runs: `SELECT r.rowid FROM flows f CROSS JOIN flow_runs r INDEXED BY flow_runs_flow_over ON r.flow_id = f.id
+    WHERE f.product_id = ?3 AND r.status IN ('finished', 'ended') AND r.updated_at < ?2`,
+  /** Those that go with their event, whose cutoff is `?4`. */
+  runsOfEvents: `SELECT r.rowid FROM events e
+    CROSS JOIN flow_runs r ON r.product_id = e.product_id AND r.event_id = e.event_id
+    WHERE e.product_id = ?3 AND e.received_at < ?4 AND ${notNeeded}`,
+  holdouts: `SELECT h.rowid FROM flows f CROSS JOIN flow_holdouts h ON h.flow_id = f.id
+    WHERE f.product_id = ?3 AND h.created_at < ?2`,
+} as const
+
 const eventIsGone = `NOT EXISTS (
     SELECT 1 FROM events e WHERE e.product_id = r.product_id AND e.event_id = r.event_id
   )`
@@ -189,7 +214,7 @@ const stepsWithoutEvent = `SELECT s.rowid FROM flow_runs r CROSS JOIN flow_run_s
   WHERE ${eventIsGone}`
 
 /** The steps of the runs `runs` finds. Steps go first, and a run only once it has none. */
-const stepsOf = (runs: string) =>
+export const stepsOf = (runs: string) =>
   `SELECT s.rowid FROM flow_runs run CROSS JOIN flow_run_steps s ON s.run_id = run.id
    WHERE run.rowid IN (${runs})`
 
@@ -198,6 +223,14 @@ const withoutSteps = (runs: string) =>
 
 /** `?2` is now. */
 const expiredSessions = 'SELECT rowid FROM sessions WHERE expires_at <= ?2'
+
+async function productsThatKeepLess(env: Bindings) {
+  const { results } = await env.DB.prepare(
+    `SELECT id, event_days AS eventDays, message_days AS messageDays FROM products
+     WHERE deleted_at IS NULL AND (event_days IS NOT NULL OR message_days IS NOT NULL)`,
+  ).all<{ id: string; eventDays: number | null; messageDays: number | null }>()
+  return results
+}
 
 /** Removes everything past its retention and the rows of deleted products. `now` is UTC milliseconds from the caller. */
 export async function prune(
@@ -211,13 +244,22 @@ export async function prune(
   ) as PruneCounts
 
   /** Deletes the rows `select` finds, a batch at a time, until none is left or the table's cap is reached. */
-  async function remove(table: PrunedTable, select: string, cutoff?: number) {
+  async function remove(
+    table: PrunedTable,
+    select: string,
+    cutoff?: number,
+    productId?: string,
+  ) {
     while (removed[table] < rowsPerTable) {
       const size = Math.min(batchRows, rowsPerTable - removed[table])
       const { meta } = await env.DB.prepare(
         `DELETE FROM ${table} WHERE rowid IN (${select} LIMIT ?1)`,
       )
-        .bind(...(cutoff === undefined ? [size] : [size, cutoff]))
+        .bind(
+          size,
+          ...(cutoff === undefined ? [] : [cutoff]),
+          ...(productId === undefined ? [] : [productId]),
+        )
         .run()
       removed[table] += meta.changes
       if (meta.changes < size) return
@@ -232,6 +274,21 @@ export async function prune(
   await remove('products', emptyDeletedProducts)
   for (const table of looseTables) {
     await remove(table, ofMissingProducts(table))
+  }
+
+  // Products that keep less, before what is old for everybody: a person was told
+  // how many rows go tonight, and the caps are shared. The log of changes and the
+  // approvals are not in it: they say what people did here, also that somebody
+  // set this.
+  for (const { id, ...own } of await productsThatKeepLess(env)) {
+    const days = productRetention(env, own)
+    const events = now - days.eventDays * dayMs
+    const messages = now - days.deliveryDays * dayMs
+    await remove('deliveries', oldOfProduct.deliveries, messages, id)
+    await remove('events', oldOfProduct.events, events, id)
+    await remove('flow_run_steps', stepsOf(oldOfProduct.runs), messages, id)
+    await remove('flow_runs', withoutSteps(oldOfProduct.runs), messages, id)
+    await remove('flow_holdouts', oldOfProduct.holdouts, messages, id)
   }
 
   await remove('deliveries', oldDeliveries, now - deliveryDays * dayMs)

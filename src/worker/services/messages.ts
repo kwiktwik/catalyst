@@ -11,7 +11,7 @@ import {
   sql,
 } from 'drizzle-orm'
 import { z } from 'zod'
-import { getChannel } from '../channels'
+import { type ChannelAdapter, getChannel } from '../channels'
 import { getDb } from '../db/client'
 import {
   channels,
@@ -26,7 +26,9 @@ import type { Bindings } from '../env'
 import { deliverySteps, type WaitsFor } from '../explain'
 import { isoTime } from '../http'
 import { limits } from '../limits'
+import { hidden } from '../mask'
 import { isMessage } from '../pipeline/converted'
+import { readSensitive, type Sensitive } from '../sensitive'
 import { notFound, timeCursor } from './refusal'
 
 /** Reading messages (rows of `deliveries`), for `/api` and `/mcp`. */
@@ -59,7 +61,8 @@ type Joined = {
   channelDeletedAt: number | null
 }
 
-export function deliveryJson(row: Joined) {
+/** What a message shows: `rendered` was stored with dots for the sensitive values of then. */
+export function deliveryJson(row: Joined, sensitive: Sensitive) {
   const d = row.delivery
   const kind = row.channelKind ? getChannel(row.channelKind) : null
   const [name, deletedAt] =
@@ -87,7 +90,7 @@ export function deliveryJson(row: Joined) {
     attempts: d.attempts,
     /** Slow retries planned so far, after a "not now for this person". `attempts` counts from the last one. */
     not_now: d.notNow,
-    to_address: d.toAddress,
+    to_address: shownAddress(d.toAddress, kind, sensitive),
     /** Only an unsubscribe from everything stops it. `false`: a marketing message. */
     transactional: d.transactional,
     rendered: parseObject(d.rendered),
@@ -111,6 +114,20 @@ export function deliveryJson(row: Joined) {
     created_at: isoTime(d.createdAt),
     updated_at: isoTime(d.updatedAt),
   }
+}
+
+/** An address is the trait its kind sends to, so it hides with that trait. */
+function shownAddress(
+  address: string | null,
+  kind: ChannelAdapter | null,
+  sensitive: Sensitive,
+): string | null {
+  if (address === null) return null
+  const shows = kind?.recipientTrait
+    ? sensitive.shows(`traits.${kind.recipientTrait}`)
+    : // Of a kind that is gone nobody knows the trait.
+      sensitive.keys.length === 0
+  return shows ? address : hidden
 }
 
 function waitsFor(d: typeof deliveries.$inferSelect): WaitsFor | null {
@@ -199,14 +216,17 @@ export async function listMessages(
     if (older) where.push(lte(at, createdAt), older)
   }
   const perPage = limits.deliveriesPerPage
-  const rows = await joinedSelect(env)
-    .where(and(...where))
-    .orderBy(desc(at), desc(deliveries.id))
-    .limit(perPage + 1)
+  const [sensitive, rows] = await Promise.all([
+    readSensitive(env, productId),
+    joinedSelect(env)
+      .where(and(...where))
+      .orderBy(desc(at), desc(deliveries.id))
+      .limit(perPage + 1),
+  ])
   const page = rows.slice(0, perPage)
   const last = page.at(-1)?.delivery
   return {
-    deliveries: page.map(deliveryJson),
+    deliveries: page.map((row) => deliveryJson(row, sensitive)),
     next_before:
       rows.length > perPage && last ? `${last.createdAt}.${last.id}` : null,
   }
@@ -214,11 +234,14 @@ export async function listMessages(
 
 /** The latest messages of a product, for Home. */
 export async function latestMessages(env: Bindings, productId: string) {
-  const rows = await joinedSelect(env)
-    .where(and(eq(deliveries.productId, productId), shown))
-    .orderBy(desc(deliveries.createdAt), desc(deliveries.id))
-    .limit(limits.latestMessages)
-  return rows.map(deliveryJson)
+  const [sensitive, rows] = await Promise.all([
+    readSensitive(env, productId),
+    joinedSelect(env)
+      .where(and(eq(deliveries.productId, productId), shown))
+      .orderBy(desc(deliveries.createdAt), desc(deliveries.id))
+      .limit(limits.latestMessages),
+  ])
+  return rows.map((row) => deliveryJson(row, sensitive))
 }
 
 /** One message, and `steps`: what happened to it, oldest first. */
@@ -238,7 +261,8 @@ export async function readMessage(
     .limit(1)
   if (!row) throw notFound('There is no delivery with this id.')
   const { eventId, flowRunId } = row.delivery
-  const [[event], [run]] = await Promise.all([
+  const [sensitive, [event], [run]] = await Promise.all([
+    readSensitive(env, productId),
     getDb(env)
       .select({ name: events.name, receivedAt: events.receivedAt })
       .from(events)
@@ -252,7 +276,7 @@ export async function readMessage(
           .where(eq(flowRuns.id, flowRunId))
           .limit(1),
   ])
-  const delivery = deliveryJson(row)
+  const delivery = deliveryJson(row, sensitive)
   return {
     delivery,
     steps: deliverySteps(

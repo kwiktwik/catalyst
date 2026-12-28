@@ -21,6 +21,7 @@ import { leaveLinePaused, letParkedGo } from '../pipeline/pause'
 import { previewOn } from '../preview'
 import { retryHoursProblem } from '../retry-hours'
 import { parseObject, ruleReach, tryRule } from '../rule-check'
+import { readSensitive } from '../sensitive'
 import {
   type Actor,
   changedRefusal,
@@ -808,6 +809,7 @@ export async function testRule(
     )
   }
   const now = Date.now()
+  const sensitive = await readSensitive(env, productId)
   const tried = await tryRule(
     env,
     productId,
@@ -833,7 +835,7 @@ export async function testRule(
       event_id: event.eventId,
       user_id: event.userId,
       received_at: isoTime(event.receivedAt),
-      properties: parseObject(event.properties),
+      properties: sensitive.properties(parseObject(event.properties)),
     },
     user: { id: event.userId, traits: tried.traits },
     fields: tried.fields,

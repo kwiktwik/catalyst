@@ -38,6 +38,7 @@ import {
 } from '../services/messages'
 import { readPerson, readTimeline } from '../services/people'
 import { notFound, Refusal } from '../services/refusal'
+import { readRetention } from '../services/retention'
 import { requireRule } from '../services/rule-writes'
 import {
   listRules,
@@ -45,6 +46,7 @@ import {
   previewMessage,
   withChannel,
 } from '../services/rules'
+import { readSensitiveKeys } from '../services/sensitive-keys'
 import { listWriteKeys } from '../services/write-keys'
 import { productStatus, stepIds } from '../status'
 import { approvalTools, buildTools, onlyIf } from './build-tools'
@@ -181,14 +183,22 @@ const setupTools = (flows: boolean): Tool[] => [
       'Where this product stands: the five steps to a first message with what is done and what to do next, what needs attention, and the last 7 days in numbers. Call it first, and again to check that a step is done.',
     input: z.strictObject({}),
     async run(context) {
-      const [status, writeKeys, messageEvents, messageCaps] = await Promise.all(
-        [
-          productStatus(context.env, context.productId, Date.now()),
-          listWriteKeys(context.env, context.productId),
-          readMessageEvents(context.env, context.productId),
-          listMessageCaps(context.env, context.productId),
-        ],
-      )
+      const { env, productId } = context
+      const [
+        status,
+        writeKeys,
+        messageEvents,
+        messageCaps,
+        sensitiveKeys,
+        kept,
+      ] = await Promise.all([
+        productStatus(env, productId, Date.now()),
+        listWriteKeys(env, productId),
+        readMessageEvents(env, productId),
+        listMessageCaps(env, productId),
+        readSensitiveKeys(env, productId),
+        readRetention(env, productId),
+      ])
       const done = (step: string) =>
         status.steps.some((one) => one.id === step && one.done)
       return {
@@ -226,6 +236,10 @@ const setupTools = (flows: boolean): Tool[] => [
           message_events: messageEvents,
           /** The most messages one person gets on each medium, "cap": null without one. A person sets it in Settings. */
           message_caps: messageCaps,
+          /** Properties and traits whose value every tool shows as dots. A person sets them in Settings; no tool can. */
+          sensitive_keys: sensitiveKeys,
+          /** For how many days events and messages are kept. As above. */
+          kept_days: { events: kept.event_days, messages: kept.message_days },
           /** The active keys of the app's servers. The keys themselves are stored nowhere. */
           write_keys: writeKeys
             .filter((key) => key.revoked_at === null)
