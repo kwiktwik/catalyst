@@ -124,11 +124,11 @@ Some providers hold a message back from one person who got many lately, and may 
 A product can have a cap per medium: at most N messages for one person in D days, all rules and flows together. No cap by default. A message over it is `skipped` with `frequency_cap` and is not sent later.
 
 - **Where**: **Settings → Message cap**, 1 to 100 messages in 1 to 30 days. `GET /api/products/:id/message-caps` lists every medium with its `cap` or `null`; `PUT …/message-caps/:medium` takes `{ messages, days }` and `DELETE` removes it. Each leaves a row in the log (docs/CHANGES.md). An agent sees the caps in `check_setup`; only a person sets them.
-- **A person is a user id.** Two users with one address count apart.
+- **A person is the address the message goes to** on that medium, in the one spelling an unsubscribe of it uses (docs/UNSUBSCRIBE.md). Two user ids with one phone share the cap; someone who changes their phone starts again. Only a kind with no address of its own, like a webhook, counts by user id.
 - **D days** are the last D times 24 hours, not calendar days.
 - **What counts**: a message that went out (`sent`), is going out (`sending`), or may have (`outcome_unknown`), from its last try. One that failed, was skipped or waits for another try does not, so a retry is checked again and may be skipped.
 - **The last place goes to one message.** The check and the note that this message counts are one `UPDATE`, so two that fall due at the same moment cannot both take it.
-- `deliveries.counted_on` (the medium) and `counted_at` are written at every try, cap or not, so a cap set today knows the days before. Messages from before this was built have neither and do not count.
+- `deliveries.counted_on` (the medium), `counted_at` and `counted_to` (the address) are written at every try, cap or not, so a cap set today knows the days before. Messages from before there was a cap have none and do not count. Those from before `counted_to` count for their user id, until they are older than the cap's days. This is not behind a switch; a product with no cap sees no change.
 - **A flow can be left out** with `not_counted` (docs/FLOWS.md): its messages do not count and are not stopped. A rule cannot; convert it to a flow.
 - "Send test" and "Send to me" neither count nor are stopped.
 

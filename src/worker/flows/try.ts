@@ -19,6 +19,7 @@ import {
   messageStops,
   parseObject,
   type Stop,
+  sendsTo,
   type TriedEvent,
 } from '../rule-check'
 import { opensAt, type SendHours } from '../send-hours'
@@ -186,7 +187,13 @@ export async function tryFlow(
     const { id, name, kind } = channel
     const cap = flow.not_counted
       ? null
-      : await readCap(env, productId, adapter.medium, event.userId, now)
+      : await readCap(
+          env,
+          productId,
+          adapter,
+          { userId: event.userId, to: sendsTo(adapter, filled.traits) },
+          now,
+        )
     const opens = step.send_hours ? opensAt(step.send_hours, now) : now
     return {
       step_id: step.id,

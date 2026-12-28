@@ -113,6 +113,10 @@ function stop(code: ReasonCode, detail: string | null = null): Stop {
   }
 }
 
+/** The address a message of this kind would go to, `null` without one. */
+export const sendsTo = (adapter: ChannelAdapter, traits: Json) =>
+  adapter.recipientTrait ? addressOf(traits, adapter.recipientTrait) : null
+
 /** What would keep one filled-in message from this person, in the order a send checks it. */
 export async function messageStops(
   env: Bindings,
@@ -125,7 +129,7 @@ export async function messageStops(
 ): Promise<Stop[]> {
   const stops: Stop[] = []
   if (adapter.recipientTrait) {
-    const to = addressOf(traits, adapter.recipientTrait)
+    const to = sendsTo(adapter, traits)
     if (to === null) {
       stops.push(stop('no_address', adapter.recipientTrait))
     }
@@ -216,7 +220,13 @@ export async function tryRule(
       adapter,
       event.userId,
       { traits, fields },
-      await readCap(env, productId, adapter.medium, event.userId, now),
+      await readCap(
+        env,
+        productId,
+        adapter,
+        { userId: event.userId, to: sendsTo(adapter, traits) },
+        now,
+      ),
     )),
   )
   for (const { error } of fields) {

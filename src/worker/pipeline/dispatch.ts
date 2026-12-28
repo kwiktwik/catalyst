@@ -11,7 +11,7 @@ import { failures, type ReasonCode } from '../explain'
 import type { Flow } from '../flows/definition'
 import { findMessage } from '../flows/walk'
 import { limits } from '../limits'
-import { countedBy } from '../message-cap'
+import { countedBy, countedTo } from '../message-cap'
 import { previewOn } from '../preview'
 import { opensAt, type SendHours } from '../send-hours'
 import { isSuppressed } from '../suppressions'
@@ -532,11 +532,12 @@ export async function dispatch(
   const going = await env.DB.prepare(
     `UPDATE deliveries SET channel_id = ?2, to_address = ?3, rendered = ?4, updated_at = ?5,
        retry_hours = ?6, first_tried_at = coalesce(first_tried_at, ?5),
-       counted_on = ?7, counted_at = CASE WHEN ?7 IS NULL THEN NULL ELSE ?5 END
+       counted_on = ?7, counted_at = CASE WHEN ?7 IS NULL THEN NULL ELSE ?5 END,
+       counted_to = CASE WHEN ?7 IS NULL THEN NULL ELSE ?8 END
      WHERE id = ?1 AND status = 'sending' AND NOT EXISTS (
        SELECT 1 FROM message_caps c
        WHERE c.product_id = deliveries.product_id AND c.medium = ?7
-         AND ${countedBy({ userId: 'deliveries.user_id', now: '?5', except: '?1' })} >= c.messages
+         AND ${countedBy({ userId: 'deliveries.user_id', address: '?8', now: '?5', except: '?1' })} >= c.messages
      )
      RETURNING id`,
   )
@@ -548,6 +549,7 @@ export async function dispatch(
       now,
       rule.retry_hours,
       rule.not_counted ? null : medium,
+      countedTo(adapter, to),
     )
     .first()
   if (going === null) {

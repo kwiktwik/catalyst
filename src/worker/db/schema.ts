@@ -787,9 +787,15 @@ export const deliveries = sqliteTable(
     /** The medium whose cap it counts for since its last try, and when that was (`message-cap.ts`). `null`: for none. */
     countedOn: text('counted_on'),
     countedAt: integer('counted_at', { mode: 'number' }),
+    /** The address it counts for, in its one spelling. `null` when the kind has none, and on a message from before there was one: it counts for its user. */
+    countedTo: text('counted_to'),
   },
   (table) => [
     index('deliveries_status_due').on(table.status, table.dueAt),
+    // What counts for the cap of one address (`message-cap.ts`).
+    index('deliveries_counted_to')
+      .on(table.productId, table.countedTo, table.countedAt)
+      .where(sql`counted_to IS NOT NULL`),
     index('deliveries_product_created').on(table.productId, table.createdAt),
     index('deliveries_product_event').on(table.productId, table.eventId),
     // Deleting one user (`user-data.ts`).
