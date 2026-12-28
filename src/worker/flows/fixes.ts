@@ -49,7 +49,7 @@ function fixOf({ step_id, field }: FlowProblem): string {
     case 'message':
       return `Correct ${part ? known : 'message'}. list_channel_kinds has the messageFields of the channel’s kind, and list_templates what a channel with templates may send.`
     case 'send_hours':
-      return `Set send_hours to { "from": "09:00", "to": "21:00", "time_zone": "Asia/Kolkata" }: two times of the day at least ${limits.sendHoursMinutes} minutes apart and an IANA time zone. Leave it out to send at any hour.`
+      return `Set send_hours to { "from": "09:00", "to": "21:00", "time_zone": "Asia/Kolkata" }: two times of the day at least ${limits.sendHoursMinutes} minutes apart and an IANA time zone. "time_zone_trait" like "traits.time_zone" is optional. Leave it out to send at any hour.`
     case 'transactional':
       return 'Set transactional to true or false, or leave it out for a marketing message.'
     case 'all':

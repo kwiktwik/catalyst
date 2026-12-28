@@ -185,7 +185,11 @@ export function agentTaskOf(
         ...draft.exit_events,
         ...conditions.map((one) => one.event ?? ''),
       ],
-      paths: [...conditions.map((one) => one.path ?? ''), draft.key ?? ''],
+      paths: [
+        ...conditions.map((one) => one.path ?? ''),
+        draft.key ?? '',
+        ...messages.map((step) => step.send_hours?.time_zone_trait ?? ''),
+      ],
       key: draft.key ?? null,
       messages: messages.map((step) => step.message),
       recipientTraits: [

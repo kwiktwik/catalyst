@@ -1062,10 +1062,16 @@ test('KWIK-2504: allowed hours on a message and a flow left out of the cap are s
   // Two hours that begin three hours from now, so Test says it would wait.
   const at = (hours: number) =>
     new Date(Date.now() + hours * 3_600_000).toISOString().slice(11, 16)
-  const send_hours = { from: at(3), to: at(5), time_zone: 'UTC' }
+  const send_hours = {
+    from: at(3),
+    to: at(5),
+    time_zone: 'UTC',
+    time_zone_trait: 'traits.time_zone',
+  }
   await page.getByLabel('From', { exact: true }).fill(send_hours.from)
   await page.getByLabel('Until', { exact: true }).fill(send_hours.to)
-  await page.getByLabel('Time zone').selectOption('UTC')
+  await page.getByLabel('Time zone', { exact: true }).selectOption('UTC')
+  await page.getByLabel(/^Trait with the person's own/).fill('traits.time_zone')
   await expect
     .poll(async () => (await readFlow(page, made, id)).draft.steps[0])
     .toMatchObject({ send_hours })

@@ -13,6 +13,7 @@ import type { Flow } from '../flows/definition'
 import { findMessage } from '../flows/walk'
 import { limits } from '../limits'
 import { countedBy, countedTo } from '../message-cap'
+import { hoursFor } from '../person-hours'
 import { previewOn } from '../preview'
 import { opensAt, type SendHours } from '../send-hours'
 import { stopsMessage, unsubscribedReach } from '../suppressions'
@@ -385,6 +386,21 @@ async function flowMessage(
   return message ?? { skip: 'flow_off', detail: null }
 }
 
+/** The allowed hours for the person of the message. Their traits are read only when the hours ask for one. */
+async function hoursOf(
+  env: Bindings,
+  row: DeliveryRow,
+  hours: SendHours,
+): Promise<SendHours> {
+  if (hours.time_zone_trait === undefined) return hours
+  const traits = await env.DB.prepare(
+    'SELECT traits FROM profiles WHERE product_id = ?1 AND user_id = ?2',
+  )
+    .bind(row.product_id, row.user_id)
+    .first<string>('traits')
+  return hoursFor(hours, parseObject(traits))
+}
+
 export async function dispatch(
   env: Bindings,
   id: string,
@@ -413,8 +429,11 @@ export async function dispatch(
     }
     if ('skip' in found) return skip(writer, found.skip, found.detail)
     rule = found
-    const opens = rule.send_hours ? opensAt(rule.send_hours, now) : now
-    if (opens > now) return hold(writer, opens)
+    if (rule.send_hours) {
+      const hours = await hoursOf(env, row, rule.send_hours)
+      const opens = opensAt(hours, now)
+      if (opens > now) return hold(writer, opens)
+    }
   } else {
     // A deleted product has no live rule: its waiting deliveries end here.
     rule = await env.DB.prepare(

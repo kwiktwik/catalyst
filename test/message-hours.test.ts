@@ -287,6 +287,10 @@ it('the check names hours that cannot be used, and a save refuses what are no ho
     [hours('09:00', '21:00', 'Mars/Base'), 'There is no time zone Mars/Base.'],
     [hours('09:00', '09:00'), 'Leave at least 60 minutes'],
     [hours('23:30', '00:29'), 'Leave at least 60 minutes'],
+    [
+      { ...hours('09:00', '21:00'), time_zone_trait: 'properties.zone' },
+      'as a path, like traits.time_zone',
+    ],
   ] as const) {
     expect(
       await problemsOf(setup, flowOf([held(setup, 's1', wrong)])),
@@ -348,4 +352,54 @@ it('Test says until when a message would wait', async () => {
     .bind(setup.productId)
     .all()
   expect(results).toEqual([])
+})
+
+it.each<[string, object | undefined, number]>([
+  // The step says 09:00 to 21:00 in Berlin (UTC+1 in January). Due at 07:00 UTC, opens at …
+  ['east of it: open already', { zone: 'Asia/Kolkata' }, 7],
+  ['west of it: opens later', { zone: ' America/New_York ' }, 14],
+  ['no time zone at all: the one of the step', { zone: 'Mars/Base' }, 8],
+  ['not even text: the one of the step', { zone: 330 }, 8],
+  ['nothing there: the one of the step', { zone: '' }, 8],
+  ['no such trait: the one of the step', undefined, 8],
+])("reads the hours in the person's own zone, %s", async (_, traits, opens) => {
+  const setup = await newFlowSetup()
+  const day = at('2027-01-20T00:00')
+  const own: SendHours = {
+    ...hours('09:00', '21:00', 'Europe/Berlin'),
+    time_zone_trait: 'traits.zone',
+  }
+  const { id } = await liveFlow(
+    setup,
+    flowOf([
+      held(setup, 's1', own),
+      wait('s2', 3600),
+      message('s3', setup.channelId),
+    ]),
+  )
+  await trackOk(setup, {
+    event: 'cart_abandoned',
+    event_id: 'e1',
+    user_id: 'u_1',
+    ...(traits ? { traits } : {}),
+  })
+  await pump(setup, day + 7 * hour)
+  if (opens > 7) {
+    await tickPump(setup, day + opens * hour - minute)
+    expect(textsSent(setup)).toEqual([])
+    await tickPump(setup, day + opens * hour)
+  }
+  expect(textsSent(setup)).toEqual(['s1'])
+  // The next wait counts from the same opening.
+  await tickPump(setup, day + (opens + 1) * hour - minute)
+  expect(textsSent(setup)).toEqual(['s1'])
+  await tickPump(setup, day + (opens + 1) * hour)
+  expect(textsSent(setup)).toEqual(['s1', 's3'])
+
+  // Test shows the zone it used.
+  const tried = await flowCall(setup, 'POST', `/${id}/test`, { event_id: 'e1' })
+  const { path } = (await tried.json()) as { path: { send_hours: SendHours }[] }
+  expect(path[0]?.send_hours.time_zone).toBe(
+    { 7: 'Asia/Kolkata', 14: 'America/New_York' }[opens] ?? 'Europe/Berlin',
+  )
 })

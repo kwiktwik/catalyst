@@ -246,16 +246,21 @@ function readRetryHours(raw: unknown, note: Note): { retry_hours?: number[] } {
 function readSendHours(raw: unknown, note: Note): { send_hours?: SendHours } {
   if (raw == null) return {}
   const problem = () =>
-    note('send_hours', 'send the allowed hours as { from, to, time_zone }.')
+    note(
+      'send_hours',
+      'send the allowed hours as { from, to, time_zone, time_zone_trait }.',
+    )
   if (!isObject(raw)) {
     problem()
     return {}
   }
+  const trait = readText(raw.time_zone_trait, problem)
   return {
     send_hours: {
       from: readText(raw.from, problem),
       to: readText(raw.to, problem),
       time_zone: readText(raw.time_zone, problem),
+      ...(trait === '' ? {} : { time_zone_trait: trait }),
     },
   }
 }

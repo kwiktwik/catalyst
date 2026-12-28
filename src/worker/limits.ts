@@ -103,6 +103,8 @@ export const limits = {
   retryHours: { max: 72, steps: 10 },
   /** The shortest allowed hours of a message (`send-hours.ts`). */
   sendHoursMinutes: 60,
+  /** The longest path of the trait that holds a person's time zone. */
+  zoneTraitChars: 200,
   /**
    * The cap on messages per person (`message-cap.ts`). A message is kept for
    * `minRetentionDays`, a day longer than the longest cap looks back.
