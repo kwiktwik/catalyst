@@ -1020,6 +1020,31 @@ test('KWIK-2326: the largest flow is readable on the canvas, a step is dragged i
   await check(page, 'canvas largest', 'phone')
 })
 
+test('KWIK-2545: the time before someone can enter again is saved, refused outside its limits, and off when empty', async ({
+  page,
+}) => {
+  const made = await shop(page)
+  const id = await openFlow(page, made, [email('m', made.channelId, 'Hi')])
+  const seconds = async () =>
+    ((await readFlow(page, made, id)).draft as { no_reentry_seconds?: number })
+      .no_reentry_seconds
+  const amount = page.getByLabel(/^Not again for \(optional\)/)
+  await page.getByLabel('Not again for, unit').selectOption('days')
+  await amount.fill('2')
+  await expect.poll(seconds).toBe(2 * 86_400)
+  for (const { name, width, height } of sizes) {
+    await page.setViewportSize({ width, height })
+    await check(page, 'flow not again for', name)
+  }
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await amount.fill('31')
+  await expect(
+    page.getByRole('alert').filter({ hasText: 'The time before someone can' }),
+  ).toBeVisible()
+  await amount.fill('')
+  await expect.poll(seconds).toBeUndefined()
+})
+
 test('KWIK-2504: allowed hours on a message and a flow left out of the cap are saved, and Test says both', async ({
   page,
 }) => {

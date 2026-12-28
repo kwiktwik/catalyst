@@ -46,6 +46,8 @@ export type FlowDraft = {
   trigger: { event: string; conditions: DraftCondition[] }
   entry: FlowEntry
   exit_events: string[]
+  /** Someone who entered cannot enter again for so long, however that ended. */
+  no_reentry_seconds?: number
   /** Its messages do not count for the cap of the product, and the cap does not stop them (`message-cap.ts`). */
   not_counted?: true
   steps: DraftStep[]
@@ -84,6 +86,7 @@ export type Flow = {
   trigger: { event: string; conditions: Condition[] }
   entry: FlowEntry
   exit_events: string[]
+  no_reentry_seconds?: number
   not_counted?: true
   steps: FlowStep[]
 }
@@ -348,6 +351,11 @@ export function readShape(raw: unknown): {
   draft.exit_events = readList(raw.exit_events, () =>
     refuse('exit_events', 'Send the exit events as a list of names.'),
   ).map((name, index) => eventText(name, `exit_events.${index}`))
+  const noReentry = raw.no_reentry_seconds ?? null
+  if (typeof noReentry === 'number') draft.no_reentry_seconds = noReentry
+  else if (noReentry !== null) {
+    refuse('no_reentry_seconds', 'Send no_reentry_seconds as a number.')
+  }
   const notCounted = raw.not_counted ?? false
   if (typeof notCounted !== 'boolean') {
     refuse('not_counted', 'Send not_counted as true or false.')

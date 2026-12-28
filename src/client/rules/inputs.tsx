@@ -320,18 +320,22 @@ export function WaitInputs({
   onWait,
   presets,
   invalid,
+  id = 'field-wait_seconds',
+  unitLabel = 'Wait unit',
 }: {
   amount: string
   unit: WaitUnit
   onWait: (amount: string, unit: WaitUnit) => void
   presets: typeof waitPresets
   invalid: boolean
+  id?: string
+  unitLabel?: string
 }) {
   return (
     <>
       <div className="mt-1 flex gap-2">
         <input
-          id="field-wait_seconds"
+          id={id}
           value={amount}
           inputMode="decimal"
           placeholder="0"
@@ -340,7 +344,7 @@ export function WaitInputs({
           className={`${inputBase} w-28`}
         />
         <select
-          aria-label="Wait unit"
+          aria-label={unitLabel}
           value={unit}
           onChange={(event) => onWait(amount, event.target.value as WaitUnit)}
           className={inputBase}

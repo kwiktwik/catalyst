@@ -229,6 +229,7 @@ export async function flowGuide(
       `- "trigger": { "event", "conditions" }. The event that starts the flow, and up to ${limits.conditionsPerRule} conditions that must all hold. Leave conditions empty to take every one.`,
       '- "entry": "once_at_a_time" takes nobody in who is inside already. "every_time" starts again for each event.',
       `- "exit_events": up to ${limits.exitEventsPerFlow} event names. When the person sends one, they leave at once and get nothing more. Use it for what the messages want them to do.`,
+      `- "no_reentry_seconds": ${limits.noReentrySeconds.min} to ${limits.noReentrySeconds.max}. Someone who entered cannot enter again for so long, counted from when they came in, however that ended. Use it so one person does not get the same messages twice in a day. Leave it out to take them again at once.`,
       '- "not_counted": true for a flow whose messages neither count for the message cap of the product nor are stopped by it, like an order update. Leave it out otherwise. check_setup has the caps.',
       `- "steps": up to ${limits.stepsPerFlow} in all, done in order. Each has an "id" of your own, different from all others in the flow, and a "type":`,
       `  - "wait": "seconds", 1 or more. All waits on one way through add up to at most ${days} days.`,

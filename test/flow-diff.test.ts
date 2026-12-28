@@ -96,7 +96,7 @@ it.each<[string, FlowDraft, string[]]>([
     ],
   ],
   [
-    'the message cap and the allowed hours',
+    'the time before entering again, the message cap and the allowed hours',
     flow(
       [
         wait('w'),
@@ -106,9 +106,10 @@ it.each<[string, FlowDraft, string[]]>([
         } as DraftStep,
         base[2] as DraftStep,
       ],
-      { not_counted: true },
+      { not_counted: true, no_reentry_seconds: 86_400 },
     ),
     [
+      'Can enter again: At once > After 1 day',
       'Message cap: Counted > Not counted, and not stopped by it',
       'Step 2, allowed hours: Any hour > 21:00 to 09:00, Asia/Kolkata',
     ],

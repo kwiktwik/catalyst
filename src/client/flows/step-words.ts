@@ -15,6 +15,10 @@ export const entryLabels: Record<FlowDraft['entry'], string> = {
   every_time: 'Every time',
 }
 
+/** How long someone who entered cannot enter again. */
+export const reentryWords = (seconds: number | undefined): string =>
+  seconds === undefined ? 'At once' : `After ${durationLabel(seconds)}`
+
 /** Whether the messages of a flow count for the cap of the product. */
 export const capWords = (notCounted: true | undefined): string =>
   notCounted ? 'Not counted, and not stopped by it' : 'Counted'

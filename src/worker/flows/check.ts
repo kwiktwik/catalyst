@@ -297,7 +297,7 @@ export function checkFlow(
     }
   }
 
-  const { trigger, entry, exit_events, not_counted } = draft
+  const { trigger, entry, exit_events, no_reentry_seconds, not_counted } = draft
   const triggerProblem = eventNameProblem(
     trigger.event,
     'Choose the event that starts the flow.',
@@ -336,6 +336,22 @@ export function checkFlow(
     if (problem) add(null, `exit_events.${index}`, problem)
   })
 
+  const { min, max } = limits.noReentrySeconds
+  if (
+    no_reentry_seconds !== undefined &&
+    !(
+      Number.isInteger(no_reentry_seconds) &&
+      no_reentry_seconds >= min &&
+      no_reentry_seconds <= max
+    )
+  ) {
+    add(
+      null,
+      'no_reentry_seconds',
+      `The time before someone can enter again is ${min / 60} minute to ${max / dayS} days. Leave it empty to let them in at once.`,
+    )
+  }
+
   return {
     problems,
     warnings: unorderedMessages(draft.steps).map((step_id) => ({
@@ -350,6 +366,7 @@ export function checkFlow(
             trigger: { event: trigger.event, conditions: triggerConditions },
             entry,
             exit_events,
+            ...(no_reentry_seconds === undefined ? {} : { no_reentry_seconds }),
             ...(not_counted ? { not_counted } : {}),
             steps,
           },

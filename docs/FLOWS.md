@@ -71,9 +71,19 @@ The var `PREVIEW_FEATURES` in `wrangler.jsonc` has `flows` in it. Taking it out 
 - Everything in `all` must hold. An entry is `{ path, op, value }` on the trigger event's properties or the person's traits now, exactly as in a rule (docs/RULES.md), or `{ event, op }` with `happened` or `not_happened`: whether the person did that event since entering.
 - "Since entering" and exit events compare `occurred_at` with the `occurred_at` of the trigger event, as a rule's "unless" does. An older event that arrives late does not count.
 - `entry` is `once_at_a_time` (the default) or `every_time`, how rules behave.
+- `no_reentry_seconds` keeps someone who entered from entering again for so long ([below](#not-again-for-a-while)). Left out, they can enter again at once.
 - `message` holds the message fields of the channel's kind (docs/CHANNELS.md). A message step may also have `retry_hours`, like `[3, 6, 12]`: when to try again after the provider said "not now for this person" (docs/RULES.md, "Not now"). Left out, it is not tried again.
 - A message step may have `send_hours`: the hours of the day it may go out ([below](#allowed-hours)). Left out, any hour.
 - `not_counted: true` on the flow leaves its messages out of the product's message cap: they do not count for it, and it does not stop them (docs/RULES.md, "Message cap"). Left out, they count like all others.
+
+## Not again for a while
+
+With `no_reentry_seconds` (60 to 2592000, 1 minute to 30 days) a person who entered cannot enter that flow again for that time, whatever `entry` says.
+
+- It counts from when they last came in, on any version, however that ended: finished, an exit event, removed by someone, or still inside. An event received exactly that long after it starts the flow again.
+- An event inside that time starts nothing and is recorded as `entered_recently` (docs/EVENTS.md), also for someone who is still inside. It does not make the time longer.
+- The live version's value counts, for people who came in before it was published too.
+- Test says it under `stops`, as if the event came in now. The run this very event started is not held against it.
 
 ## Saving and checking are two things
 
@@ -108,6 +118,7 @@ Two messages with no wait between them, on any way through the flow, are a warni
 | Steps, the ones inside conditions counted                | 20                                                |
 | Conditions inside conditions                             | 3                                                 |
 | Exit events                                              | 5                                                 |
+| `no_reentry_seconds`                                     | 60 to 2592000 (30 days), a whole number           |
 | Entries in one `all`, or on the trigger                  | 10                                                |
 | All waits on any one path                                | 30 days, a day less than events are kept at least |
 
@@ -139,7 +150,7 @@ All under `/api/products/:id`, with the session cookie.
 Test takes one stored event of the trigger's name and walks the draft as if every wait were over. It sends nothing and makes no run and no delivery; it writes only `flows.tested_at`, which an edit of the draft clears.
 
 - `path` lists the steps the person passes, in order. A condition says which side it `took` and, per entry, whether it `holds` and why not. A message has its filled-in `fields` and its `stops`: no address, unsubscribed, a missing value, the message cap. `held_until` is when its allowed hours open, or `null` when it could go out now, and `cap` is `{ messages, days, sent }`, where the person stands under the cap, or `null`. A message that would be skipped does not end the flow.
-- `stops` beside it says what would keep the event from starting the flow (too old, a trigger condition) or has ended it since (an exit event). The path is shown all the same.
+- `stops` beside it says what would keep the event from starting the flow (too old, a trigger condition, `no_reentry_seconds`) or has ended it since (an exit event). The path is shown all the same.
 - A draft with problems answers `409 flow_has_problems` with the `problems` of the check. The provider's template is not looked at here.
 
 **Send to me** (`POST …/send`) sends the messages on that path to one typed address, at once and without the waits, filled in with the event's person.
@@ -193,7 +204,7 @@ The switch above the steps shows one flow in two ways: **List**, the steps under
 - **Passed** counts the runs that passed the step in the last 30 days (`limits.flowPeopleDays`), also on every version. In a flow with `entry: every_time` one person counts once per run.
 - `earlier` holds the waits that only an older version has and where someone still is. They stand below the steps.
 
-A person's page lists the flows they are in, with the step and when the wait ends. **Remove from flow** ends all their runs in that flow as `removed_from_flow`; what it still had waiting for them is skipped with the same reason. It is in the log (docs/CHANGES.md). The next event that starts the flow takes them in again.
+A person's page lists the flows they are in, with the step and when the wait ends. **Remove from flow** ends all their runs in that flow as `removed_from_flow`; what it still had waiting for them is skipped with the same reason. It is in the log (docs/CHANGES.md). The next event that starts the flow takes them in again, unless its `no_reentry_seconds` is not over.
 
 ## A rule becomes a flow
 
@@ -251,7 +262,7 @@ The builder names no channel kind: the message editor, the template picker and t
 
 1. **An event: rules first, then flows.** `processEvent` stores and publishes the rules' messages before it looks at flows. An error in the flow part is caught and logged (`event_flows_failed`), and that part goes back on `catalyst-events` by itself as `{ "type": "flow_event", "product_id", "event_id" }`. So it never stops, delays or repeats a rule.
 2. **An event is decided once.** `decideFlows` ends the runs the event is an exit event of, then starts the live flows it is the trigger of, and sets `events.flows_decided_at`, all in one batch. Every statement in it applies only while that column is empty and each flow still has the live version that was read. If a publish came in between, nothing is written and the event is read again, so "Stop everyone on the old version" misses nobody. A crash before the batch loses nothing, and a replay never starts a flow its first copy did not start. An event stored while flows were off, by an older Worker, or as a sample is closed from the beginning.
-3. **A run** is one person in one flow. Its id comes from SHA-256 of `flow_id:event_id`. Starting it puts `{ "type": "run", "id" }` on `catalyst-events`. Of two events at the same moment the index `flow_runs_one_active` lets one start; the other is recorded as `already_in_flow` (docs/EVENTS.md).
+3. **A run** is one person in one flow. Its id comes from SHA-256 of `flow_id:event_id`. Starting it puts `{ "type": "run", "id" }` on `catalyst-events`. Of two events at the same moment the index `flow_runs_one_active` lets one start; the other is recorded as `already_in_flow` (docs/EVENTS.md). `no_reentry_seconds` is asked in the statement that starts the run, so two events at the same moment start one run there too.
 4. **`advanceRun`** reads the version the person entered, goes through the steps in memory up to the next wait, and stores the steps passed, the messages and the new place in one batch. Each statement applies only while the run still stands where it was read, so a message that comes twice moves the run once.
 5. **The cron** publishes the runs whose `due_at` has passed, up to 1000 a tick, and those whose lease (10 minutes) ran out because their message was lost.
 

@@ -74,6 +74,7 @@ export async function sendFlowMessages(
   const { path, traits } = await tryFlow(
     env,
     productId,
+    flowId,
     flow,
     channels,
     event,
