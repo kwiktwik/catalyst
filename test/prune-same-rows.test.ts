@@ -83,6 +83,13 @@ const looseRows: Record<string, (product: string, i: number) => Row | null> = {
     days: 1,
     updated_at: at,
   }),
+  channel_tries: (product, i) => ({
+    product_id: product,
+    channel_id: `ch_${i}`,
+    span: 60_000,
+    start: now,
+    tries: 1,
+  }),
   agent_keys: (product, i) => ({
     id: `key_${product}_${i}`,
     product_id: product,

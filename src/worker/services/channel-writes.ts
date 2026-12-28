@@ -13,6 +13,8 @@ import { getDb } from '../db/client'
 import { channels, products } from '../db/schema'
 import type { Bindings } from '../env'
 import { limits } from '../limits'
+import { countTheDay } from '../pipeline/pace'
+import { previewOn } from '../preview'
 import { stopsMessage, unsubscribedAt } from '../suppressions'
 import { unsubscribeUrlFor } from '../unsubscribe/token'
 import {
@@ -59,9 +61,29 @@ export const newChannelBody = z.object({
   config: valuesField,
 })
 
+const paceField = (
+  what: string,
+  { min, max }: { min: number; max: number },
+) => {
+  const error = `Enter the messages ${what} as a whole number from ${min} to ${max}, or leave it empty.`
+  return z
+    .number({ error })
+    .int({ error })
+    .min(min, { error })
+    .max(max, { error })
+    .nullable()
+}
+
 export const channelEditBody = z.object({
   name: nameField.optional(),
   config: valuesField.optional(),
+  /** Both limits, `null` for none (`pipeline/pace.ts`). Left out, the pace stays. */
+  pace: z
+    .object({
+      per_minute: paceField('in a minute', limits.pace.perMinute),
+      per_day: paceField('in 24 hours', limits.pace.perDay),
+    })
+    .optional(),
   /** The one the edit was made from. Without it the edit is saved whatever happened since. */
   revision: revisionField,
 })
@@ -166,6 +188,8 @@ export async function connectChannel(
     updatedAt: now,
     deletedAt: null,
     revision: 1,
+    pacePerMinute: null,
+    pacePerDay: null,
   }
   // One statement, so two connects at once cannot pass the limit together.
   // Every column, in the order of the schema.
@@ -173,7 +197,7 @@ export async function connectChannel(
     .insert(channels)
     .select(sql`
       SELECT ${id}, ${productId}, ${row.kind}, ${row.name}, ${row.configPublic},
-        ${row.configEnc}, 'ok', NULL, NULL, ${now}, ${now}, NULL, ${row.revision}
+        ${row.configEnc}, 'ok', NULL, NULL, ${now}, ${now}, NULL, ${row.revision}, NULL, NULL
       WHERE (
         SELECT count(*) FROM channels
         WHERE product_id = ${productId} AND deleted_at IS NULL
@@ -226,9 +250,29 @@ export async function updateChannel(
     configEnc: row.configEnc,
     status: row.status,
     statusReason: row.statusReason,
+    pacePerMinute: row.pacePerMinute,
+    pacePerDay: row.pacePerDay,
     updatedAt: now,
   }
   const fields = next.name === row.name ? [] : ['name']
+  if (body.pace !== undefined) {
+    next.pacePerMinute = body.pace.per_minute
+    next.pacePerDay = body.pace.per_day
+    if (
+      next.pacePerMinute !== row.pacePerMinute ||
+      next.pacePerDay !== row.pacePerDay
+    ) {
+      // Taking a limit away is always possible.
+      const sets =
+        (next.pacePerMinute !== null &&
+          next.pacePerMinute !== row.pacePerMinute) ||
+        (next.pacePerDay !== null && next.pacePerDay !== row.pacePerDay)
+      if (sets && !previewOn(env, 'channel_pace')) {
+        throw invalid('pace', 'A pace cannot be set here yet.')
+      }
+      fields.push('pace')
+    }
+  }
   let config: Config | null = null
   if (body.config !== undefined) {
     const adapter = adapterOf(row)
@@ -274,6 +318,9 @@ export async function updateChannel(
           details: { name: next.name, fields },
           now,
         }),
+        ...(row.pacePerDay === null && next.pacePerDay !== null
+          ? countTheDay(env, row, now)
+          : []),
       ])
     : [await update]
   if (!saved) {

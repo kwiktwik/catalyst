@@ -97,6 +97,8 @@ Every step is safe to run twice. The same `event_id` posted twice makes one deli
    6. every templated field renders, else `missing_variable` (the path is in `last_error`);
    7. the person is under the product's message cap, else `frequency_cap` (the medium is in `last_error`; below, "Message cap"). Not for a transactional message. This one is part of the write of step 3.
 
+   8. a place is left in the channel's pace, when it has one, else the message waits in the line and the attempt is given back (docs/CHANNELS.md, "Pace"). Part of the same write.
+
    A flow's message is also held outside its allowed hours, after its run was looked at (docs/FLOWS.md, "Allowed hours").
 
 3. `to_address` and `rendered` (the rendered fields as JSON, longest values cut until it fits 4 KB) are written, then the adapter's `send` is called once with a 10 second timeout. A throw or a timeout is a retryable failure.
@@ -153,7 +155,8 @@ The every-minute cron (`* * * * *`) writes its heartbeat, pings both queues, the
 1. **Repair**, one batch:
    - a `queued` row whose `lease_until` has passed was never attempted: back to `scheduled`, `due_at = now`;
    - a `sending` row whose `lease_until` has passed may have reached the provider. When its channel's kind is `idempotent` (the provider dedupes on the delivery id; `webhook` is) it goes back to `scheduled`, `due_at = now`, or ends `failed: retries_exhausted` when it already used all 6 attempts. For any other kind, or a kind no file registers any more, it ends `failed: outcome_unknown`: Catalyst prefers one missed message to a duplicate.
-2. **Claim due rows**: `status = 'scheduled' AND due_at <= now`, transactional messages first and then the others, each oldest `due_at` first, pages of 100, at most 1000 a tick for rules and as many for flows. The runs of flows that come to a transactional message next go before the others in the same way. Each page is one conditional `UPDATE … RETURNING` to `queued` with a 10 minute lease, then one `sendBatch` to `catalyst-sends`. Only rows the update returned are published, so two ticks at once never publish the same row, and a row published twice is still sent once by the claim in `dispatch`. If a `sendBatch` fails the rows stay `queued` and step 1 picks them up once their lease runs out.
+2. **The pace** (`tickPace`; docs/CHANNELS.md, "Pace"): on a channel with one, what is due goes in its line, what waited 72 hours ends, and as many go to `catalyst-sends` as there are places. One read when no channel has a pace.
+3. **Claim due rows**: `status = 'scheduled' AND due_at <= now`, transactional messages first and then the others, each oldest `due_at` first, pages of 100, at most 1000 a tick for rules and as many for flows. The runs of flows that come to a transactional message next go before the others in the same way. Each page is one conditional `UPDATE … RETURNING` to `queued` with a 10 minute lease, then one `sendBatch` to `catalyst-sends`. Only rows the update returned are published, so two ticks at once never publish the same row, and a row published twice is still sent once by the claim in `dispatch`. If a `sendBatch` fails the rows stay `queued` and step 1 picks them up once their lease runs out.
 
 Messages of flows are claimed after those of rules, with a 1000 of their own, and keep their `due_at` in a repair (docs/FLOWS.md). A tick that changed anything logs `cron_tick` with `requeued`, `retried`, `ended`, `published` and `runs`. Locally the cron does not fire by itself: `curl "http://localhost:5173/cdn-cgi/handler/scheduled?cron=*+*+*+*+*"` (docs/DEPLOY.md).
 
@@ -237,6 +240,7 @@ Every sentence and its fix are in `src/worker/explain.ts`, the one place: screen
 | `outcome_unknown`                                                                          | A send was cut off, and the kind cannot tell a repeat from a new message                                                | the person    |
 | `replaced`                                                                                 | Only on a flow's message: a condition found that it had not gone out, and the person went the other way (docs/FLOWS.md) | the person    |
 | `exit_event_happened`, `flow_off`, `held_too_long`, `removed_from_flow`, `version_stopped` | Only on a flow's message, or on one of a rule that a flow took over (docs/FLOWS.md)                                     | the person    |
+| `held_too_long` with `pace` in `last_error`                                                | The message waited 72 hours for the channel's pace (docs/CHANNELS.md)                                                   | the channel   |
 | anything else                                                                              | The provider's own answer                                                                                               | the channel   |
 
 A fix never points at something that is gone: a removed channel's fix opens the rule, and a deleted rule's fix offers a new one.
@@ -245,4 +249,4 @@ A fix never points at something that is gone: a removed channel's fix opens the 
 
 - **An event arrives but no delivery shows.** Open the event on Events: "What this event did" names the rule and the condition. If it says "Not recorded", check the rule is on, its event name is exactly the event's, its conditions hold for that event (a missing path fails every op but `neq` and `not_exists`), and the event is not more than 24 hours old. Worker logs: `queue_event_failed`.
 - **A delivery stays `queued` or `sending`.** The sends consumer failed: Worker logs `queue_delivery_failed`, and `/health` `queue_sends_age_seconds`. The cron repairs it once its lease runs out (10 minutes `queued`, 2 minutes `sending`).
-- **A delivery stays `scheduled` after its time.** The cron is not running or not keeping up: `/health` `cron_age_seconds` and `oldest_overdue_seconds` (both should stay under a minute or two). Worker logs `cron_tick` show what each tick did.
+- **A delivery stays `scheduled` after its time.** The message says what it waits for: allowed hours, or the channel's pace. Otherwise the cron is not running or not keeping up: `/health` `cron_age_seconds` and `oldest_overdue_seconds` (both should stay under a minute or two). Worker logs `cron_tick` show what each tick did.

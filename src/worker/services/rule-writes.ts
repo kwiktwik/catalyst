@@ -16,6 +16,7 @@ import {
   messageTemplateProblem,
   unsubscribeLinkProblem,
 } from '../pipeline/message'
+import { endWaiting, leaveOldLine } from '../pipeline/pace'
 import { previewOn } from '../preview'
 import { retryHoursProblem } from '../retry-hours'
 import { parseObject, ruleReach, tryRule } from '../rule-check'
@@ -647,6 +648,11 @@ export async function updateRule(
           },
           now,
         }),
+        // It waits for the pace of the channel it goes through now, or for none.
+        ...(fields.includes('channel_id')
+          ? [leaveOldLine(env, row.id, now)]
+          : []),
+        ...(switched && !next.enabled ? [endWaiting(env, row.id, now)] : []),
         // What it has waiting goes in the line of its new kind.
         ...(kindChanged
           ? [
@@ -714,6 +720,7 @@ export async function deleteRule(
       details: { name: row.name },
       now,
     }),
+    endWaiting(env, row.id, now),
   ])
   if (gone.length > 0) return
   const left = await findRule(env, productId, ruleId)

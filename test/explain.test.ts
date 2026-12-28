@@ -61,6 +61,7 @@ const failed: ExplainedDelivery = {
   attempts: 1,
   not_now: 0,
   held_until: null,
+  waits_for: null,
   due_at: null,
   delivered_at: null,
   read_at: null,

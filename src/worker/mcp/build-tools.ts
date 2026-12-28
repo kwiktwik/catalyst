@@ -5,6 +5,7 @@ import { limits } from '../limits'
 import { type ApprovalJson, readApproval } from '../services/approvals'
 import { changedRefusal } from '../services/changes'
 import {
+  channelEditBody,
   channelTestBody,
   checkTestSend,
   newChannelBody,
@@ -133,7 +134,15 @@ const setupTools: Tool[] = [
  */
 function formQuery(
   adapter: ChannelAdapter,
-  { name, config = {} }: { name?: string; config?: Record<string, unknown> },
+  {
+    name,
+    config = {},
+    pace = {},
+  }: {
+    name?: string
+    config?: Record<string, unknown>
+    pace?: Record<string, number | null>
+  },
 ): string {
   const query = new URLSearchParams()
   if (name !== undefined) query.set('name', name)
@@ -161,6 +170,9 @@ function formQuery(
     }
     query.set(`config.${key}`, text)
   }
+  for (const [key, value] of Object.entries(pace)) {
+    query.set(`pace.${key}`, value === null ? '' : String(value))
+  }
   const text = query.toString()
   return text ? `?${text}` : ''
 }
@@ -171,7 +183,10 @@ const configInput = newChannelBody.shape.config
     'The settings you know, by the "key" of configFields in list_channel_kinds. Never a field of type "secret".',
   )
 
-const channelTools: Tool[] = [
+const { per_minute: perMinute, per_day: perDay } =
+  channelEditBody.shape.pace.unwrap().shape
+
+const channelTools = (pace: boolean): Tool[] => [
   tool({
     name: 'rename_channel',
     title: 'Rename a channel',
@@ -230,6 +245,23 @@ const channelTools: Tool[] = [
       channel_id: id('the id of a channel'),
       name: newChannelBody.shape.name.optional(),
       config: configInput,
+      ...onlyIf(pace, {
+        pace: z
+          .strictObject({
+            per_minute: perMinute
+              .optional()
+              .describe(
+                'The most messages in one minute. null: no such limit.',
+              ),
+            per_day: perDay
+              .optional()
+              .describe('The most messages in 24 hours. null: no such limit.'),
+          })
+          .optional()
+          .describe(
+            `How fast the channel may send. Messages over it wait, transactional ones first; one that waited ${limits.pace.waitMs / 3_600_000} hours is skipped as held_too_long. What you leave out stays.`,
+          ),
+      }),
     }),
     ifNotFound: channelIds,
     async run(context, input) {
@@ -716,9 +748,9 @@ export const approvalTools: Tool[] = [
   }),
 ]
 
-export const buildTools = (transactional: boolean): Tool[] => [
+export const buildTools = (transactional: boolean, pace: boolean): Tool[] => [
   ...setupTools,
-  ...channelTools,
+  ...channelTools(pace),
   ...ruleTools(transactional),
   ...peopleTools(transactional),
 ]

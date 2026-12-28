@@ -1,5 +1,6 @@
 import type { Bindings } from '../env'
-import { limits, retriesMs } from '../limits'
+import { limits } from '../limits'
+import { ruleWaiting } from '../pipeline/converted'
 import { previewOn } from '../preview'
 
 /** What the list of flows and rules says about each: who is inside now, and what went out. */
@@ -25,16 +26,13 @@ export async function sourceCounts(
          AND sent_at >= ?2 AND status = 'sent'
        GROUP BY rule_id`,
     ).bind(productId, now - limits.totalsMs),
-    // The bound on created_at is the oldest one that can still be waiting.
+    // Only what still waits, however long ago it was made: a pace may hold it for days.
     env.DB.prepare(
-      `SELECT rule_id AS id, count(DISTINCT user_id) AS n FROM deliveries
-       WHERE product_id = ?1 AND flow_run_id IS NULL
-         AND created_at >= ?2 - 1000 * (
-           SELECT coalesce(max(wait_seconds), 0) FROM rules WHERE product_id = ?1
-         )
-         AND status IN ('scheduled', 'queued', 'sending')
-       GROUP BY rule_id`,
-    ).bind(productId, now - limits.attention.windowMs - retriesMs),
+      `SELECT r.id, count(DISTINCT d.user_id) AS n FROM rules r
+       JOIN deliveries d INDEXED BY deliveries_rule_waiting ON d.rule_id = r.id
+       WHERE r.product_id = ?1 AND ${ruleWaiting}
+       GROUP BY r.id`,
+    ).bind(productId),
     env.DB.prepare(
       `SELECT f.id, (
          SELECT count(*) FROM flow_runs r WHERE r.flow_id = f.id AND r.status = 'active'

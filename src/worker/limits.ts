@@ -107,6 +107,18 @@ export const limits = {
    */
   messageCap: { messages: { min: 1, max: 100 }, days: { min: 1, max: 30 } },
   /**
+   * The pace of a channel (`pipeline/pace.ts`): what it may be set to, how long
+   * a message waits for it at most, and how many due messages one statement of
+   * the cron puts in the line and one tick does at most.
+   */
+  pace: {
+    perMinute: { min: 1, max: 1000 },
+    perDay: { min: 1, max: 1_000_000 },
+    waitMs: 72 * 60 * 60 * 1000,
+    linePage: 1000,
+    linePerTick: 20_000,
+  },
+  /**
    * Message events (`pipeline/message-events.ts`): one page is claimed for
    * `leaseMs` and posted `atOnce` at a time. A failed one is tried again after
    * each delay, then given up.

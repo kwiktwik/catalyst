@@ -632,7 +632,7 @@ function stopEveryone(
 
 /**
  * Whoever came to the end of a flow may still have a message that waits days for
- * its next slow try, or the night for its allowed hours. Stopping means none goes
+ * its next slow try, the night for its allowed hours, or the pace of its channel. Stopping means none goes
  * out any more. One that is about to go out still does, but is not held from now
  * on (`hold` in `dispatch.ts`). In the same batch.
  */
@@ -649,7 +649,7 @@ function stopWaitingMessages(
   return [
     env.DB.prepare(
       `UPDATE deliveries AS d SET status = 'skipped', reason = ?3, lease_until = NULL, updated_at = ?2
-       WHERE d.status IN ('scheduled', 'queued') AND (d.not_now > 0 OR d.held_until IS NOT NULL) AND ${stopped}`,
+       WHERE d.status IN ('scheduled', 'queued') AND (d.not_now > 0 OR d.held_until IS NOT NULL OR d.paced_on IS NOT NULL) AND ${stopped}`,
     ).bind(flowId, now, reason, ...values),
     env.DB.prepare(
       `UPDATE deliveries AS d SET stopped_as = ?3, updated_at = max(d.updated_at, ?2)

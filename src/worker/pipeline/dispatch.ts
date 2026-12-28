@@ -21,6 +21,15 @@ import { unsubscribeUrlFor } from '../unsubscribe/token'
 import { eventsSince, isLate, type RunEnd } from './flow-runs'
 import { cappedJson, renderMessage } from './message'
 import { notNow } from './not-now'
+import {
+  type ChannelPace,
+  clearLine,
+  leaveLine,
+  paceOf,
+  placeLeft,
+  takePlace,
+  toLine,
+} from './pace'
 import { applyReplies } from './replies'
 
 /**
@@ -58,6 +67,9 @@ type DeliveryRow = {
   /** Both set on a flow's message. */
   flow_run_id: string | null
   flow_step_id: string | null
+  /** The cron let it go from the line of this channel (`pace.ts`), where it had this time. */
+  paced_on: string | null
+  paced_from: number | null
 }
 
 type RuleRow = {
@@ -76,8 +88,7 @@ type RuleRow = {
   not_counted?: true
 }
 
-type ChannelRow = {
-  id: string
+type ChannelRow = ChannelPace & {
   kind: string
   config_enc: string
 }
@@ -195,13 +206,19 @@ async function hold(writer: Writer, until: number): Promise<void> {
   const { env, row, now } = writer
   const held = await env.DB.prepare(
     `UPDATE deliveries SET status = 'scheduled', due_at = ?2, held_until = ?2,
-       attempts = attempts - 1, lease_until = NULL, updated_at = ?3
+       attempts = attempts - 1, lease_until = NULL, updated_at = ?3,
+       ${leaveLine('?3')}, paced_from = NULL
      WHERE id = ?1 AND status = 'sending' AND stopped_as IS NULL
      RETURNING id`,
   )
     .bind(row.id, until, now)
     .first()
-  if (held !== null) return
+  if (held === null) await skipStopped(writer)
+}
+
+/** Ends a message whose flow was stopped while it was about to go out, where it would have to wait. */
+async function skipStopped(writer: Writer): Promise<void> {
+  const { env, row } = writer
   const stopped = await env.DB.prepare(
     'SELECT stopped_as FROM deliveries WHERE id = ?1',
   )
@@ -372,7 +389,7 @@ export async function dispatch(
   const row = await env.DB.prepare(
     `UPDATE deliveries SET status = 'sending', attempts = attempts + 1, lease_until = ?2, updated_at = ?3
      WHERE id = ?1 AND status = 'queued' AND (flow_run_id IS NULL OR ?4)
-     RETURNING id, product_id, rule_id, event_id, user_id, channel_id, attempts, due_at, flow_run_id, flow_step_id`,
+     RETURNING id, product_id, rule_id, event_id, user_id, channel_id, attempts, due_at, flow_run_id, flow_step_id, paced_on, paced_from`,
   )
     .bind(id, now + limits.leaseSendingMs, now, previewOn(env, 'flows') ? 1 : 0)
     .first<DeliveryRow>()
@@ -407,7 +424,7 @@ export async function dispatch(
 
   // The rule's channel now, not when the event arrived.
   const channel = await env.DB.prepare(
-    `SELECT id, kind, config_enc FROM channels WHERE id = ?1 AND product_id = ?2 AND deleted_at IS NULL`,
+    `SELECT id, product_id, kind, config_enc, pace_per_minute, pace_per_day FROM channels WHERE id = ?1 AND product_id = ?2 AND deleted_at IS NULL`,
   )
     .bind(rule.channel_id, row.product_id)
     .first<ChannelRow>()
@@ -542,31 +559,71 @@ export async function dispatch(
   // The last check is part of it: of two messages for the last place under the
   // cap, whichever is written first takes it.
   const { medium } = adapter
-  const going = await env.DB.prepare(
-    `UPDATE deliveries SET channel_id = ?2, to_address = ?3, rendered = ?4, updated_at = ?5,
-       retry_hours = ?6, first_tried_at = coalesce(first_tried_at, ?5),
-       counted_on = ?7, counted_at = CASE WHEN ?7 IS NULL THEN NULL ELSE ?5 END,
-       counted_to = CASE WHEN ?7 IS NULL THEN NULL ELSE ?8 END, transactional = ?9
-     WHERE id = ?1 AND status = 'sending' AND NOT EXISTS (
+  const countedOn = rule.not_counted || transactional ? null : medium
+  const address = countedTo(adapter, to)
+  const underCap = `NOT EXISTS (
        SELECT 1 FROM message_caps c
        WHERE c.product_id = deliveries.product_id AND c.medium = ?7
          AND ${countedBy({ userId: 'deliveries.user_id', address: '?8', now: '?5', except: '?1' })} >= c.messages
-     )
+     )`
+  const pace = paceOf(channel)
+  const place = pace
+    ? placeLeft(
+        env,
+        channel,
+        pace,
+        {
+          transactional,
+          time: row.paced_from ?? row.due_at,
+          hadItsTurn: row.paced_on === channel.id,
+        },
+        now,
+        10,
+      )
+    : null
+  const start = env.DB.prepare(
+    `UPDATE deliveries SET channel_id = ?2, to_address = ?3, rendered = ?4, updated_at = ?5,
+       retry_hours = ?6, first_tried_at = coalesce(first_tried_at, ?5),
+       counted_on = ?7, counted_at = CASE WHEN ?7 IS NULL THEN NULL ELSE ?5 END,
+       counted_to = CASE WHEN ?7 IS NULL THEN NULL ELSE ?8 END, transactional = ?9, ${clearLine}
+     WHERE id = ?1 AND status = 'sending' AND ${underCap} ${place ? `AND ${place.sql}` : ''}
      RETURNING id`,
+  ).bind(
+    row.id,
+    channel.id,
+    to,
+    cappedJson(rendered.message, limits.renderedBytes),
+    now,
+    rule.retry_hours,
+    countedOn,
+    address,
+    rule.transactional,
+    ...(place?.values ?? []),
   )
-    .bind(
-      row.id,
-      channel.id,
-      to,
-      cappedJson(rendered.message, limits.renderedBytes),
-      now,
-      rule.retry_hours,
-      rule.not_counted || transactional ? null : medium,
-      countedTo(adapter, to),
-      rule.transactional,
-    )
-    .first()
-  if (going === null) {
+  // In one transaction with the place it takes, so nobody else counts it as free.
+  const [started] = await env.DB.batch<{ id: string }>([
+    start,
+    ...(pace ? takePlace(env, channel, pace, now) : []),
+  ])
+  if (started?.results.length !== 1) {
+    // Over the cap it ends here. Else a place was missing, and it waits for one.
+    const waits =
+      pace &&
+      (await env.DB.prepare(
+        `SELECT 1 FROM deliveries WHERE id = ?1 AND ${underCap}`,
+      )
+        .bind(row.id, null, null, null, now, null, countedOn, address)
+        .first())
+    if (waits) {
+      const inLine = await toLine(
+        env,
+        row.id,
+        channel.id,
+        rule.transactional,
+        now,
+      )
+      return inLine === null ? skipStopped(writer) : undefined
+    }
     return skip(writer, 'frequency_cap', medium, {
       channelId: channel.id,
       toAddress: to,

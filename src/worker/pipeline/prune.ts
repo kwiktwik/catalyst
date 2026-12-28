@@ -27,6 +27,7 @@ const productTables = [
   'message_event_urls',
   'message_events',
   'message_caps',
+  'channel_tries',
   'rules',
   'channels',
   'write_keys',
@@ -51,6 +52,7 @@ const looseTables = [
   'message_event_urls',
   'message_events',
   'message_caps',
+  'channel_tries',
   'agent_keys',
   'approvals',
   'changes',
@@ -151,6 +153,9 @@ const oldChanges = 'SELECT rowid FROM changes WHERE created_at < ?2'
 /** `?2` is the cutoff. A provider tries an update again for days, not for a month. */
 const oldResumes = 'SELECT rowid FROM provider_resumes WHERE at < ?2'
 
+/** `?2` is the cutoff. A pace looks back 24 hours. */
+const oldTries = 'SELECT rowid FROM channel_tries WHERE start < ?2'
+
 /** `?2` is the cutoff. Kept as long as the log. */
 const oldApprovals = 'SELECT rowid FROM approvals WHERE created_at < ?2'
 
@@ -222,6 +227,7 @@ export async function prune(
   await remove('changes', oldChanges, now - deliveryDays * dayMs)
   await remove('approvals', oldApprovals, now - deliveryDays * dayMs)
   await remove('provider_resumes', oldResumes, now - deliveryDays * dayMs)
+  await remove('channel_tries', oldTries, now - 2 * dayMs)
   await remove('events', oldEvents, now - eventDays * dayMs)
   await remove('flow_run_steps', stepsOf(oldRuns), now - deliveryDays * dayMs)
   await remove('flow_runs', withoutSteps(oldRuns), now - deliveryDays * dayMs)

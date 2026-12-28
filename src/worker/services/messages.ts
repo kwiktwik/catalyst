@@ -99,6 +99,9 @@ export function deliveryJson(row: Joined) {
     due_at: isoTime(d.dueAt),
     /** The end of the last time it was held for its allowed hours; while it is, also its `due_at`. */
     held_until: isoTime(d.heldUntil),
+    /** `pace`: in the line of its channel, and then `due_at` is `null`. */
+    waits_for:
+      d.status === 'scheduled' && d.pacedOn !== null ? ('pace' as const) : null,
     sent_at: isoTime(d.sentAt),
     /** From the provider's callback; `null` until it reports one. */
     delivered_at: isoTime(d.deliveredAt),
