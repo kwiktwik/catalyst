@@ -1,6 +1,7 @@
 import type { MessageState, ReachState } from './flows/walk'
 import { durationLabel } from './flows/words'
 import { limits } from './limits'
+import { hidden } from './mask'
 import type { RunEnd } from './pipeline/flow-runs'
 import type { Outcome } from './pipeline/outcomes'
 
@@ -605,7 +606,10 @@ export function conditionSentence(
       : `was ${valueWords(found, needed)}`
   const need = needWords(
     op,
-    needed === undefined ? '' : valueWords(needed, found),
+    needed === undefined
+      ? ''
+      : // Of a hidden value nothing is said, not even that it is no text.
+        valueWords(needed, found === hidden ? undefined : found),
   )
   return `${path} ${was}, ${need}.`
 }

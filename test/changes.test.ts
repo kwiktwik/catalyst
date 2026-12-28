@@ -31,7 +31,14 @@ type Change = {
   target: string
   target_id: string | null
   user_id: string | null
-  details: { name?: string; fields?: string[]; medium?: string }
+  details: {
+    name?: string
+    fields?: string[]
+    medium?: string
+    added?: string[]
+    event_days?: number
+    message_days?: number
+  }
   at: string
 }
 
@@ -287,6 +294,33 @@ it('6.3: every write leaves exactly one row with who, what and when, and none ho
     details: { name: 'New shop', fields: ['name'] },
   })
   await write(['PATCH', base, { name: 'New shop' }], 200)
+  const onProduct = { target: 'product', target_id: productId }
+  const listed = { keys: ['traits.first_name'], before: [] as string[] }
+  await write(['PUT', `${base}/sensitive-keys`, listed], 200, {
+    ...onProduct,
+    action: 'edited',
+    details: { fields: ['sensitive_keys'], added: listed.keys },
+  })
+  await write(
+    [
+      'PUT',
+      `${base}/sensitive-keys`,
+      { keys: listed.keys, before: listed.keys },
+    ],
+    200,
+  )
+  await write(['PUT', `${base}/sensitive-keys`, listed], 409)
+  const kept = {
+    event_days: 40,
+    message_days: null,
+    removes: { events: 0, messages: 0, flow_rows: 0 },
+  }
+  await write(['PUT', `${base}/retention`, kept], 200, {
+    ...onProduct,
+    action: 'edited',
+    details: { fields: ['retention'], event_days: 40, message_days: 180 },
+  })
+  await write(['PUT', `${base}/retention`, kept], 200)
 
   const medium = `${base}/users/u_1/suppressions/email`
   const onUser = { target: 'user', target_id: null, user_id: 'u_1' }

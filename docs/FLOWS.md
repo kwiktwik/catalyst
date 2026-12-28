@@ -92,7 +92,7 @@ The var `PREVIEW_FEATURES` in `wrangler.jsonc` has `flows` in it. Taking it out 
 - **The value** is text, a number, `true` or `false`, of 1 to 200 characters. It is compared as text, so `17` and `"17"` are the same; capitals and spaces count. Anything else is no value.
 - **`no_reentry_seconds` counts per value.** Someone who came in for one order can come in for another at once, and not again for the first until the time is over. The start panel says so.
 - **A version decides for its own people.** A run ends by the key of the version it is on. Who may come in is decided by the live version's key, compared with the events that started the runs still there, whatever version those are on. So after a key is published, or another one, nobody comes in twice for the same value, and a new value starts a run of its own, also beside a run that came in without a key. After the key is taken out, nobody who is still inside comes in again.
-- "Remove from flow", a stop and deleting a user take all runs of the person. `people_inside` counts runs, so someone with two orders counts twice. A step's list, a person's flows and their timeline say the value.
+- "Remove from flow", a stop and deleting a user take all runs of the person. `people_inside` counts runs, so someone with two orders counts twice. A step's list, a person's flows and their timeline say the value, or dots for a sensitive one (docs/EVENTS.md).
 
 `flow_runs.run_key` holds `properties.order_id=17`, or `''` without a key, and is part of the index `flow_runs_one_active`. The SQL that reads a value is in `src/worker/flows/key.ts`, in one place.
 
@@ -229,6 +229,7 @@ Test takes one stored event of the trigger's name and walks the draft as if ever
 
 - Only channels that send to `trait`, like `email`, take part. A kind with no address, like a webhook, never does.
 - It ignores allowed hours and the message cap, and counts for nothing.
+- Sensitive values (docs/EVENTS.md) are dots in it, as in Test.
 - Everything that can be refused is refused before the first message: a draft with problems, a wrong address, an address that unsubscribed or bounced.
 - The answer is `{ messages: [{ step_id, sent, reason }] }`. These messages are not rows in `deliveries`, and their unsubscribe link is the test user's.
 

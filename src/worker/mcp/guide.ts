@@ -37,6 +37,7 @@ const templateHelp = [
   '- {{ event.properties.order_id }}: a property of the event that started the rule.',
   '- {{ product.name }}, {{ user.id }}, {{ event.name }}.',
   '- {{ unsubscribe_url }}: the person’s own unsubscribe link, on channels that send to a person.',
+  'A value that reads •••• is a sensitive one: a person listed it in Settings ("sensitive_keys" in check_setup). It is there, works in conditions and is filled in when the message is sent. Do not look for its value another way, and do not take the dots for the value.',
 ]
 
 /** When a message may be transactional. Nothing while that part is switched off. */

@@ -19,7 +19,7 @@ import { hoursFor } from '../person-hours'
 import { eventsSince } from '../pipeline/flow-runs'
 import { type Condition, type MatchInput, tooOld } from '../pipeline/match'
 import type { PreviewField } from '../pipeline/message'
-import { ruleOutcome } from '../pipeline/outcomes'
+import { ruleOutcome, shownOutcome } from '../pipeline/outcomes'
 import { reachOn } from '../reach'
 import {
   fillMessage,
@@ -30,6 +30,7 @@ import {
   type TriedEvent,
 } from '../rule-check'
 import { opensAt, type SendHours } from '../send-hours'
+import { type Sensitive, sensitiveOf } from '../sensitive'
 import type { ChannelRow } from '../services/channels'
 import type { DraftStep, Flow, FlowStep, StepCondition } from './definition'
 import { isHeldOut } from './holdout'
@@ -81,10 +82,14 @@ export type PathStep =
   | { step_id: string; type: 'end' }
 
 /** `null` when it holds, else why not. */
-function failedValue(condition: Condition, input: MatchInput): string | null {
+function failedValue(
+  condition: Condition,
+  input: MatchInput,
+  sensitive: Sensitive,
+): string | null {
   const outcome = ruleOutcome('', [condition], input)
   return outcome.result === 'condition_failed'
-    ? conditionSentence(outcome)
+    ? conditionSentence(shownOutcome(outcome, sensitive))
     : null
 }
 
@@ -112,15 +117,20 @@ export async function tryFlow(
   event: TriedEvent,
   now: number,
 ): Promise<{
+  /** As they are. Whoever shows them asks `sensitive`; the path and the stops are ready to show. */
   traits: Record<string, unknown>
+  sensitive: Sensitive
   stops: FlowStop[]
   path: PathStep[]
 }> {
   const profile = await env.DB.prepare(
-    'SELECT traits FROM profiles WHERE product_id = ?1 AND user_id = ?2',
+    `SELECT p.sensitive_keys, u.traits FROM products p
+     LEFT JOIN profiles u ON u.product_id = p.id AND u.user_id = ?2
+     WHERE p.id = ?1`,
   )
     .bind(productId, event.userId)
-    .first<{ traits: string }>()
+    .first<{ sensitive_keys: string | null; traits: string | null }>()
+  const sensitive = sensitiveOf(profile?.sensitive_keys)
   const input: MatchInput = {
     properties: parseObject(event.properties),
     traits: parseObject(profile?.traits),
@@ -145,7 +155,7 @@ export async function tryFlow(
     stops.push({ code: 'too_old', sentence: tooOldForFlowSentence, fix: null })
   }
   for (const condition of flow.trigger.conditions) {
-    const sentence = failedValue(condition, input)
+    const sentence = failedValue(condition, input, sensitive)
     if (sentence === null) continue
     stops.push({
       code: 'condition_failed',
@@ -249,7 +259,7 @@ export async function tryFlow(
         : { holds: false, sentence: reachFoundSentence(medium, state) }
     }
     const sentence = !('event' in condition)
-      ? failedValue(condition, input)
+      ? failedValue(condition, input, sensitive)
       : (await happened(condition.event)) === (condition.op === 'happened')
         ? null
         : eventConditionSentence(condition)
@@ -349,5 +359,5 @@ export async function tryFlow(
     return true
   }
   await walk(flow.steps)
-  return { traits: input.traits, stops, path }
+  return { traits: input.traits, sensitive, stops, path }
 }

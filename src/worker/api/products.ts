@@ -3,7 +3,6 @@ import { Hono } from 'hono'
 import { getDb } from '../db/client'
 import { products } from '../db/schema'
 import { type AppEnv, isoTime, jsonBody } from '../http'
-import { retention } from '../limits'
 import { readLastPrune } from '../pipeline/prune'
 import { previewsOn } from '../preview'
 import { recordChange } from '../services/changes'
@@ -21,12 +20,25 @@ import {
 } from '../services/message-events'
 import { createProduct, productBody, productJson } from '../services/products'
 import {
+  daysBody,
+  daysQuery,
+  readRetention,
+  removedBy,
+  setRetention,
+} from '../services/retention'
+import {
+  readSensitiveKeys,
+  sensitiveKeysBody,
+  setSensitiveKeys,
+} from '../services/sensitive-keys'
+import {
   createWriteKey,
   listWriteKeys,
   newWriteKeyBody,
   revokeWriteKey,
 } from '../services/write-keys'
 import { actorOf, ownProduct, productNotFound } from './own-product'
+import { filters } from './query'
 
 export const productRoutes = new Hono<AppEnv>()
   .get('/', async (c) => {
@@ -113,13 +125,51 @@ export const productRoutes = new Hono<AppEnv>()
    * every product of the deployment, so only its time leaves the Worker.
    */
   .get('/:id/settings', ownProduct, async (c) => {
-    const { eventDays, deliveryDays } = retention(c.env)
-    const last = await readLastPrune(c.env)
+    const [{ event_days, message_days }, last] = await Promise.all([
+      readRetention(c.env, c.var.productId),
+      readLastPrune(c.env),
+    ])
     return c.json({
-      retention: { event_days: eventDays, delivery_days: deliveryDays },
+      retention: { event_days, delivery_days: message_days },
       last_prune: last && { ran_at: isoTime(last.ranAt) },
     })
   })
+  /** How long this product keeps its rows, its own days or the deployment's, and what a person may choose. */
+  .get('/:id/retention', ownProduct, async (c) =>
+    c.json(await readRetention(c.env, c.var.productId)),
+  )
+  /** How many rows the next nightly prune would remove with these days. It changes nothing. */
+  .get('/:id/retention/removes', ownProduct, filters(daysQuery), async (c) =>
+    c.json(await removedBy(c.env, c.var.productId, c.req.valid('query'))),
+  )
+  /** Saves the days, with the `removes` the person saw: with another number now it is refused. */
+  .put('/:id/retention', ownProduct, jsonBody(daysBody), async (c) =>
+    c.json(
+      await setRetention(
+        c.env,
+        c.var.productId,
+        actorOf(c),
+        c.req.valid('json'),
+      ),
+    ),
+  )
+  .get('/:id/sensitive-keys', ownProduct, async (c) =>
+    c.json({ keys: await readSensitiveKeys(c.env, c.var.productId) }),
+  )
+  .put(
+    '/:id/sensitive-keys',
+    ownProduct,
+    jsonBody(sensitiveKeysBody),
+    async (c) =>
+      c.json({
+        keys: await setSensitiveKeys(
+          c.env,
+          c.var.productId,
+          actorOf(c),
+          c.req.valid('json'),
+        ),
+      }),
+  )
   .get('/:id/message-events', ownProduct, async (c) =>
     c.json({ message_events: await readMessageEvents(c.env, c.var.productId) }),
   )

@@ -3,7 +3,8 @@ import type { InferResponseType } from 'hono/client'
 import { useState } from 'react'
 import { NavLink, Outlet, useNavigate } from 'react-router'
 import { limits } from '../../worker/limits'
-import { api, unwrap } from '../api'
+import { ApiError, api, unwrap } from '../api'
+import { plural } from '../approval-parts'
 import {
   Button,
   Callout,
@@ -28,6 +29,9 @@ import { productKey, useProductId } from './Product'
 import { productsKey } from './Products'
 
 const messageCapsKey = (id: string) => ['message-caps', id]
+const sensitiveKeysKey = (id: string) => ['sensitive-keys', id]
+const settingsKey = (id: string) => ['settings', id]
+const retentionKey = (id: string) => ['retention', id]
 const messageEventsKey = (id: string) => ['message-events', id]
 
 const card = `${cardLook} p-4 sm:p-6`
@@ -74,8 +78,13 @@ function RenameForm({ id, name }: { id: string; name: string }) {
 
 function DataKept({ id }: { id: string }) {
   const settings = useQuery({
-    queryKey: ['settings', id],
+    queryKey: settingsKey(id),
     queryFn: () => unwrap(api.products[':id'].settings.$get({ param: { id } })),
+  })
+  const kept = useQuery({
+    queryKey: retentionKey(id),
+    queryFn: () =>
+      unwrap(api.products[':id'].retention.$get({ param: { id } })),
   })
   const data = settings.data
   return (
@@ -100,12 +109,230 @@ function DataKept({ id }: { id: string }) {
                 : 'It has not run yet. It runs every night at 03:00 UTC.'}
             </Detail>
           </Details>
-          <p className="text-muted">
-            A message still waiting keeps its event. These are set where
-            Catalyst is deployed, for every product.
-          </p>
+          <p className="text-muted">A message still waiting keeps its event.</p>
         </>
       ) : null}
+      {kept.isError ? (
+        <ErrorState
+          message={kept.error.message}
+          onRetry={() => kept.refetch()}
+        />
+      ) : null}
+      {kept.data ? <KeepForForm id={id} kept={kept.data} /> : null}
+    </section>
+  )
+}
+
+type Kept = InferResponseType<
+  (typeof api.products)[':id']['retention']['$get'],
+  200
+>
+type Removed = InferResponseType<
+  (typeof api.products)[':id']['retention']['removes']['$get'],
+  200
+>
+
+/** "1200 events, 1 message and 3 records of flows", as the next clean-up counts them. */
+function removedWords({ removes, counted_to: most }: Removed): string {
+  const some = (count: number, one: string, many: string) =>
+    count > most
+      ? `more than ${plural(most, one, many)}`
+      : plural(count, one, many)
+  return `${some(removes.events, 'event', 'events')}, ${some(removes.messages, 'message', 'messages')} and ${some(removes.flow_rows, 'record of flows', 'records of flows')}`
+}
+
+/** Fewer days for this product. What that deletes is asked first, with the number of rows. */
+function KeepForForm({ id, kept }: { id: string; kept: Kept }) {
+  const queryClient = useQueryClient()
+  const toast = useToast()
+  const confirm = useConfirm()
+  const param = { id }
+  const save = useMutation({
+    mutationFn: async (days: { event_days: string; message_days: string }) => {
+      const wanted = (text: string) => (text === '' ? null : Number(text))
+      let removed = await unwrap(
+        api.products[':id'].retention.removes.$get({ param, query: days }),
+      )
+      let again = false
+      for (;;) {
+        const yes = await confirm({
+          title: again
+            ? 'The number of rows changed'
+            : 'Change how long data is kept?',
+          body: `The next nightly clean-up, ${formatTime(removed.at)}, removes ${removedWords(removed)} of this product. What it removes is gone for good.${
+            Object.values(removed.removes).some((n) => n > removed.counted_to)
+              ? ' It takes more than one night.'
+              : ''
+          }`,
+          confirm: 'Save',
+        })
+        if (!yes) return null
+        try {
+          return await unwrap(
+            api.products[':id'].retention.$put({
+              param,
+              json: {
+                event_days: wanted(days.event_days),
+                message_days: wanted(days.message_days),
+                removes: removed.removes,
+              },
+            }),
+          )
+        } catch (error) {
+          // Asked again with the number of now: nobody saves one they did not see.
+          if (!(error instanceof ApiError) || error.code !== 'count_changed') {
+            throw error
+          }
+          removed = error.body as Removed
+          again = true
+        }
+      }
+    },
+    onSuccess: async (saved) => {
+      if (!saved) return
+      toast('Saved')
+      queryClient.setQueryData(retentionKey(id), saved)
+      await queryClient.invalidateQueries({ queryKey: settingsKey(id) })
+    },
+  })
+  const { own, most, least } = kept
+  return (
+    <form
+      // Filled in again once something else is stored.
+      key={`${own.event_days} ${own.message_days}`}
+      noValidate
+      aria-label="Keep for"
+      className="space-y-3 border-t border-line pt-4"
+      onSubmit={(event) => {
+        event.preventDefault()
+        const form = event.currentTarget
+        save.mutate({
+          event_days: formValue(form, 'event-days').trim(),
+          message_days: formValue(form, 'message-days').trim(),
+        })
+      }}
+    >
+      <h3 className="font-medium">Keep for</h3>
+      <p className="text-muted">
+        This product may keep its data for fewer days, not for more, and never
+        under {least}. Leave a field empty to keep it as long as this Catalyst
+        does. Who changed what, and approvals, stay as long as this Catalyst
+        keeps messages.
+      </p>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field
+          label={`Events, days (${least} to ${most.event_days})`}
+          name="event-days"
+          type="number"
+          defaultValue={own.event_days === null ? '' : String(own.event_days)}
+          error={errorFor(save.error, 'event_days')}
+        />
+        <Field
+          label={`Messages, days (${least} to ${most.message_days})`}
+          name="message-days"
+          type="number"
+          defaultValue={
+            own.message_days === null ? '' : String(own.message_days)
+          }
+          error={errorFor(save.error, 'message_days')}
+        />
+      </div>
+      <Button type="submit" variant="quiet" disabled={save.isPending}>
+        Save days
+      </Button>
+      <ErrorLine message={errorFor(save.error, null)} />
+    </form>
+  )
+}
+
+function SensitiveForm({ id, keys }: { id: string; keys: readonly string[] }) {
+  const queryClient = useQueryClient()
+  const toast = useToast()
+  const save = useMutation({
+    mutationFn: (wanted: string[]) =>
+      unwrap(
+        api.products[':id']['sensitive-keys'].$put({
+          param: { id },
+          json: { keys: wanted, before: [...keys] },
+        }),
+      ),
+    onSuccess: async (data) => {
+      toast('Saved')
+      // Every screen shows these values, so all of them are read again.
+      await queryClient.invalidateQueries()
+      queryClient.setQueryData(sensitiveKeysKey(id), data)
+    },
+  })
+  const error = errorFor(save.error, 'keys')
+  return (
+    <form
+      // Filled in again once something else is stored.
+      key={keys.join('\n')}
+      noValidate
+      className="space-y-3"
+      onSubmit={(event) => {
+        event.preventDefault()
+        save.mutate(
+          formValue(event.currentTarget, 'sensitive-keys')
+            .split('\n')
+            .map((line) => line.trim())
+            .filter((line) => line !== ''),
+        )
+      }}
+    >
+      <div>
+        <label htmlFor="sensitive-keys" className={labelLook}>
+          One on each line, at most {limits.sensitiveKeys.items}
+        </label>
+        <textarea
+          id="sensitive-keys"
+          name="sensitive-keys"
+          rows={4}
+          spellCheck={false}
+          defaultValue={keys.join('\n')}
+          placeholder={'properties.card_number\ntraits.phone'}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? 'sensitive-keys-error' : undefined}
+          className={`${inputLook} font-mono`}
+        />
+        <div id="sensitive-keys-error">
+          <ErrorLine message={error} />
+        </div>
+      </div>
+      <Button type="submit" variant="quiet" disabled={save.isPending}>
+        Save list
+      </Button>
+      <ErrorLine message={errorFor(save.error, null)} />
+    </form>
+  )
+}
+
+/** The properties and traits that show as dots (docs/EVENTS.md, "Sensitive values"). */
+function SensitiveValues({ id }: { id: string }) {
+  const stored = useQuery({
+    queryKey: sensitiveKeysKey(id),
+    queryFn: () =>
+      unwrap(api.products[':id']['sensitive-keys'].$get({ param: { id } })),
+  })
+  return (
+    <section className={`${card} space-y-4`}>
+      <div>
+        <h2 className="text-base font-semibold">Sensitive values</h2>
+        <p className="mt-1 text-muted">
+          Catalyst shows dots for these properties and traits on every screen
+          and to every agent, and keeps no copy of them in sent messages. They
+          still work in conditions and are still sent. Copies of messages made
+          before a value was listed keep it. A value you take off the list shows
+          again.
+        </p>
+      </div>
+      {stored.isError ? (
+        <ErrorState
+          message={stored.error.message}
+          onRetry={() => stored.refetch()}
+        />
+      ) : null}
+      {stored.data ? <SensitiveForm id={id} keys={stored.data.keys} /> : null}
     </section>
   )
 }
@@ -493,7 +720,8 @@ export function SettingsPage() {
       </section>
       <MessageCaps key={`caps-${id}`} id={id} />
       <MessageEvents key={`events-${id}`} id={id} />
-      <DataKept id={id} />
+      <SensitiveValues key={`sensitive-${id}`} id={id} />
+      <DataKept key={`kept-${id}`} id={id} />
       {name === undefined ? null : <DeleteProduct id={id} name={name} />}
     </div>
   )

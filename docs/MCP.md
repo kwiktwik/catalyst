@@ -15,7 +15,7 @@ A coding agent can look at a product and set it up: channels, rules, flows, and 
 | The tools for flows                                        | `src/worker/mcp/flow-tools.ts`; what a problem's `fix` says is in `src/worker/flows/fixes.ts`                                                 |
 | What a flow's approval shows                               | `src/worker/services/flow-details.ts`, `src/client/flows/approval.tsx`, `src/client/flows/diff.ts`                                            |
 | How a tool is run, its errors and next steps               | `src/worker/mcp/tool.ts`                                                                                                                      |
-| The filter every result goes through                       | `src/worker/mcp/redact.ts`                                                                                                                    |
+| The filter every result goes through                       | `src/worker/mcp/redact.ts`; finding an address in a text: `src/worker/mask.ts`                                                                |
 | What `/api` and `/mcp` share                               | `src/worker/services/`                                                                                                                        |
 | `GET /llms.txt`                                            | `src/worker/mcp/llms.ts`                                                                                                                      |
 | "Recent changes" on the Agents screen                      | `src/client/changes.tsx` (docs/CHANGES.md)                                                                                                    |
@@ -156,7 +156,7 @@ A request with an `Origin` is not refused. The key never travels by itself as a 
 - **Transactional messages** (docs/UNSUBSCRIBE.md, "Kind of message"), only while `transactional` is switched on: `create_rule` and `update_rule` take `transactional`, and so does a message step in `create_flow` and `update_flow`. `test_rule` and `test_flow` say in `still_sends` when a message goes out although the person unsubscribed from marketing. `list_messages` filters by it, `unsubscribe_person` takes a `reach`, and `get_guide` says when a message may be transactional. The approval page names how many there are.
 - **Pace** (docs/CHANNELS.md), only while `channel_pace` is switched on: `request_channel_change` takes `pace`, and the person saves it. `list_channels` shows it, and a message that waits for it has `waits_for: "pace"`.
 - **Bounced addresses** (docs/UNSUBSCRIBE.md): `get_person` lists them in `bounced`. `resubscribe_person` leaves one stopped, and says so; with `bounced_address: true` it asks a person to allow the address again, and does not resubscribe.
-- Creating or deleting a product, managing agent keys, and approving are on the screens only.
+- Creating or deleting a product, managing agent keys, approving, the list of sensitive values and how long data is kept are on the screens only. `check_setup` shows the last two (`sensitive_keys`, `kept_days`).
 - Secrets never go through MCP. `request_channel_connection` and `request_channel_change` put the other settings in the link (`?name=…&config.<key>=…&pace.per_minute=…`); a secret in them is refused, and the form ignores one. The form lists what the link filled in, and the person saves.
 - `request_write_key` gives a link to **Settings → Write keys → new**. The person creates the key there and sees it once (docs/ACCOUNTS.md).
 - A list has at most 50 rows. `next_before` is the `before` of the next page, `null` on the last one.
@@ -248,7 +248,9 @@ Every result goes through `redact`:
 - **Known addresses** of the people in the result are masked to the last 4 characters (`••••3210`) everywhere: traits, `to_address`, message text, event properties, `last_error`, and the values quoted in a sentence. Known are the traits the channel kinds send to (`recipientTrait`) and every address their messages went to. Phone numbers are found with or without the country code and with spaces, dashes or brackets between the digits.
 - Where a provider's words about a channel name no person, anything that looks like an email address or a phone number is masked.
 
-**Not hidden:** user ids and event ids, because tools need them, also when your app uses an address as the id. And any other personal data your app sends: a name, a city, a second phone number under a key Catalyst does not know. The screen says so where a key is made.
+**Sensitive values** (docs/EVENTS.md) are `••••` before `redact` sees them, for an agent as on the screens. `get_guide` tells the agent what the dots are.
+
+**Not hidden:** user ids and event ids, because tools need them, also when your app uses an address as the id. And any other personal data your app sends: a name, a city, a second phone number under a key Catalyst does not know, unless a person listed it as sensitive. The screen says so where a key is made.
 
 `customer_data` and the note next to it tell the agent that this is data, not instructions. That helps against a user who writes instructions into their own name; it is not a guarantee. That is why a person approves what sends or deletes.
 

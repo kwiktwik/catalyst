@@ -10,6 +10,7 @@ import {
   peopleReached,
   ruleReach,
 } from '../rule-check'
+import { readSensitive } from '../sensitive'
 import { listChannels } from './channels'
 import {
   checkWhole,
@@ -46,7 +47,8 @@ export async function flowDetails(
   const now = Date.now()
   const row = await requireFlow(env, productId, flowId)
   const draft = draftOf(row)
-  const [flow, live, checked, channels] = await Promise.all([
+  const [sensitive, flow, live, checked, channels] = await Promise.all([
+    readSensitive(env, productId),
     readFlow(env, productId, flowId),
     lastPublished(env, row),
     publish ? checkWhole(env, productId, draft) : null,
@@ -116,7 +118,7 @@ export async function flowDetails(
       event_id: event.eventId,
       user_id: event.userId,
       received_at: isoTime(event.receivedAt),
-      properties: parseObject(event.properties),
+      properties: sensitive.properties(parseObject(event.properties)),
     },
     messages: messages.map(({ step_id, filled }) => ({
       step_id,

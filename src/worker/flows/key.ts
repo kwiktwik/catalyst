@@ -1,4 +1,5 @@
 import { limits } from '../limits'
+import type { Sensitive } from '../sensitive'
 
 /**
  * The key of a flow (docs/FLOWS.md, "One run per order"): one property, like
@@ -42,15 +43,18 @@ export const startValueSql = (run: string, key: string): string =>
 export const runKeyOf = (key: string | null, value: string | null): string =>
   key === null || value === null ? '' : `${key}=${value}`
 
-/** Of a run, for the screens and agents: `null` when its flow had no key. */
+/** Of a run, for the screens and agents, with dots for a sensitive value: `null` when its flow had no key. */
 export type RunKey = { path: string; value: string }
 
-export function readRunKey(stored: string): RunKey | null {
+export function readRunKey(
+  stored: string,
+  sensitive: Sensitive,
+): RunKey | null {
   // A path has no "=" (`keyPath`), a value may.
   const at = stored.indexOf('=')
-  return at < 0
-    ? null
-    : { path: stored.slice(0, at), value: stored.slice(at + 1) }
+  if (at < 0) return null
+  const path = stored.slice(0, at)
+  return { path, value: String(sensitive.shown(stored.slice(at + 1), path)) }
 }
 
 /** "order_id 17". */

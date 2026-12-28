@@ -184,6 +184,10 @@ export const limits = {
   deliveryRetentionDays: 180,
   /** The smallest retention: one day over the longest wait, so an event outlives every delivery it starts. */
   minRetentionDays: 31,
+  /** The properties and traits a product may list as sensitive (`sensitive.ts`), and the longest path of one. */
+  sensitiveKeys: { items: 50, chars: 200 },
+  /** The hour of the nightly prune, UTC: the cron `0 3 * * *` in `wrangler.jsonc`. */
+  pruneHourUtc: 3,
   /** One `DELETE` of the nightly prune. */
   pruneBatchRows: 1000,
   /** Rows one prune run removes from one table; the next night carries on. */
@@ -216,5 +220,21 @@ export function retention(env: {
       env.DELIVERY_RETENTION_DAYS,
       limits.deliveryRetentionDays,
     ),
+  }
+}
+
+/** For how long one product keeps its rows: its own days, never more than the deployment's. */
+export function productRetention(
+  env: Parameters<typeof retention>[0],
+  own: { eventDays: number | null; messageDays: number | null },
+): { eventDays: number; deliveryDays: number } {
+  const { eventDays, deliveryDays } = retention(env)
+  const days = (wanted: number | null, most: number) =>
+    wanted === null
+      ? most
+      : Math.min(most, Math.max(limits.minRetentionDays, wanted))
+  return {
+    eventDays: days(own.eventDays, eventDays),
+    deliveryDays: days(own.messageDays, deliveryDays),
   }
 }

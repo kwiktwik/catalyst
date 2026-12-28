@@ -1,5 +1,7 @@
 import { z } from 'zod'
 import { limits } from '../limits'
+import { hidden } from '../mask'
+import type { Sensitive } from '../sensitive'
 import {
   type Condition,
   conditionHolds,
@@ -85,6 +87,24 @@ function valueText(value: unknown): string {
   return typeof value === 'string'
     ? JSON.stringify(shortened(value, max))
     : shortened(JSON.stringify(value), max)
+}
+
+/** For whoever reads it: dots for the value a sensitive property or trait had. What the condition asks for is the customer's own setting, and stays. */
+export function shownOutcome<T extends Outcome>(
+  outcome: T,
+  sensitive: Sensitive,
+): T {
+  if (
+    outcome.result !== 'condition_failed' ||
+    outcome.path === undefined ||
+    outcome.found === undefined ||
+    outcome.found === 'null'
+  ) {
+    return outcome
+  }
+  // The value itself is not there any more, only its text.
+  const found = sensitive.shows(outcome.path) ? outcome.found : hidden
+  return { ...outcome, found }
 }
 
 function outcomeOf<Listener extends { rule_id: string } | { flow_id: string }>(

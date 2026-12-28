@@ -42,6 +42,9 @@ export async function createProduct(
     createdAt: now,
     updatedAt: now,
     deletedAt: null,
+    sensitiveKeys: null,
+    eventDays: null,
+    messageDays: null,
   }
   await getDb(env).batch([
     getDb(env).insert(products).values(row),

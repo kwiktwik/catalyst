@@ -210,7 +210,7 @@ export async function previewMessage(
   }
   const event = await latestEvent(env, productId, body.event_name.trim())
   if (!event) return { event: null, user: null, fields: null }
-  const { properties, traits, fields } = await fillMessage(
+  const { properties, traits, fields, sensitive } = await fillMessage(
     env,
     productId,
     adapter,
@@ -224,9 +224,9 @@ export async function previewMessage(
       user_id: event.userId,
       occurred_at: isoTime(event.occurredAt),
       received_at: isoTime(event.receivedAt),
-      properties,
+      properties: sensitive.properties(properties),
     },
-    user: { id: event.userId, traits },
+    user: { id: event.userId, traits: sensitive.traits(traits) },
     fields,
   }
 }

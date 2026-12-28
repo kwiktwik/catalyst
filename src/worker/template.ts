@@ -35,6 +35,8 @@ export type TemplateValues = {
   user: { id: string; traits: Record<string, unknown> }
   product: { name: string }
   unsubscribe_url: string | null
+  /** Dots in place of a sensitive value (`sensitive.ts`). Left out for a message that is sent. */
+  shown?: (value: unknown, path: string) => unknown
 }
 
 /** The fixed paths, and the two roots that take any key below them. */
@@ -128,6 +130,16 @@ function asText(value: unknown): string | null {
   return JSON.stringify(value)
 }
 
+/** The text a variable is filled in with, `null` when it is missing. */
+function textAt(values: TemplateValues, path: string): string | null {
+  const value = lookup(values, path)
+  if (!values.shown || !templateRoots.some((root) => path.startsWith(root))) {
+    return asText(value)
+  }
+  // `properties.…` and `traits.…`, as in a condition.
+  return asText(values.shown(value, path.slice(path.indexOf('.') + 1)))
+}
+
 export function escapeHtml(text: string): string {
   return text
     .replaceAll('&', '&amp;')
@@ -152,7 +164,7 @@ function fill(
       text += part.text
       continue
     }
-    const value = asText(lookup(values, part.path)) ?? part.fallback
+    const value = textAt(values, part.path) ?? part.fallback
     if (value === null) {
       if (!missing.includes(part.path)) missing.push(part.path)
       text += `{{ ${part.path} }}`

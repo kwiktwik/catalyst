@@ -7,6 +7,7 @@ import { findStep } from '../flows/walk'
 import { isoTime } from '../http'
 import { limits } from '../limits'
 import { settleFinishing } from '../pipeline/flow-runs'
+import { readSensitive } from '../sensitive'
 import { type Actor, recordChange } from './changes'
 import { liveVersionId, requireFlow } from './flows'
 import { timeCursor } from './refusal'
@@ -249,6 +250,7 @@ export async function peopleAtStep(
       run_key: string
       number: number | null
     }>()
+  const sensitive = await readSensitive(env, productId)
   const page = results.slice(0, perPage)
   const last = page.at(-1)
   return {
@@ -260,7 +262,7 @@ export async function peopleAtStep(
       wait_ends_at: isoTime(run.due_at),
       version: run.number,
       /** Which order, booking or cart it is about; `null` in a flow without a key. */
-      key: readRunKey(run.run_key),
+      key: readRunKey(run.run_key, sensitive),
     })),
     next_after:
       results.length > perPage && last ? `${last.due_at}.${last.id}` : null,
@@ -292,10 +294,13 @@ export async function flowsOfPerson(
       due_at: number
       entered_at: number
     }>()
-  const versions = await definitionsOf(
-    env,
-    results.map((row) => row.version_id),
-  )
+  const [sensitive, versions] = await Promise.all([
+    readSensitive(env, productId),
+    definitionsOf(
+      env,
+      results.map((row) => row.version_id),
+    ),
+  ])
   type At = ReturnType<typeof placeOf> & {
     /** How many times they are at this step, in a flow that takes them every time. */
     times: number
@@ -316,7 +321,7 @@ export async function flowsOfPerson(
     flow.at.push({
       ...placeOf(versions.get(row.version_id)?.definition, row.step_id),
       times: row.times,
-      key: readRunKey(row.run_key),
+      key: readRunKey(row.run_key, sensitive),
       entered_at: isoTime(row.entered_at),
       wait_ends_at: isoTime(row.due_at),
     })
