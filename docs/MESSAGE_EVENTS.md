@@ -1,12 +1,13 @@
 # Message events
 
-What became of each message, posted to your own server: Catalyst sends one signed event when a message is sent, delivered, read, failed or skipped. It is off until a URL is set for the product. Without one nothing is stored and nothing is posted.
+What became of each message, posted to your own server: Catalyst sends one signed event when a message is sent, delivered, read, failed or skipped, and when a person unsubscribes or subscribes again. It is off until a URL is set for the product. Without one nothing is stored and nothing is posted.
 
 ## Where the code is
 
 | Part                                                       | File                                                                               |
 | ---------------------------------------------------------- | ---------------------------------------------------------------------------------- |
 | Tables `message_event_urls`, `message_events`; the trigger | `src/worker/db/schema.ts`, `migrations/0023_message_events.sql`                    |
+| The events of a subscription                               | `src/worker/suppressions.ts`, `migrations/0026_subscription_events.sql`            |
 | Read, set and remove the URL                               | `src/worker/services/message-events.ts`, `src/worker/api/products.ts`              |
 | Posting and trying again                                   | `src/worker/pipeline/message-events.ts`, called from `scheduled.ts` and `queue.ts` |
 | The signed POST, shared with the `webhook` channel kind    | `src/worker/signed-post.ts`                                                        |
@@ -49,14 +50,32 @@ X-Catalyst-Signature: sha256=<hex HMAC-SHA256(secret, timestamp + "." + body)>
 - A message on the slow ladder (docs/RULES.md, "Not now for this person") is no failure until the last try, so it can give more than one `message.sent`, each with its own `provider_message_id`.
 - Only what happens after the URL was set is posted. A test message and **Send test** give no event.
 
+### Subscriptions
+
+```
+{ "id": "mev_…", "type": "subscription.unsubscribed", "at": "2026-12-28T10:00:00.000Z",
+  "product_id": "prod_…", "medium": "whatsapp", "reach": "everything", "source": "reply",
+  "user_ids": ["u_1"], "address": "919800000000" }
+```
+
+`subscription.unsubscribed` when a person will get no more messages on a medium, `subscription.resubscribed` when they will again.
+
+- `source` is how: `link` (the page in a message, or the mail app's button), `reply` (`STOP` and `START`), `provider` (in the messaging app), `dashboard` (a person on the user's page, also when they approved what an agent asked for) or `agent` (an agent unsubscribed them).
+- **Not for your own calls** to `/v1/unsubscribe` and `/v1/resubscribe`: your server knows of those.
+- `reach` is what the change is about. Today it is always `everything`: all messages on the medium. Read it, because a narrower one may come.
+- `user_ids` are the users whose subscription changed, more than one when they share the address a reply came from. It is empty when a `START` took back the unsubscribe of an address no user has.
+- `address` is the one the reply came from, else the one the user has now, in the one spelling of the medium. `null` when there is none, or the users have different ones.
+- `at` is when Catalyst made the change, so sorting by it gives the state that counts now, also when a reply arrived late.
+- A repeat, like a second click on the link, changes nothing and gives no event.
+
 Check the signature as for the `webhook` kind (docs/CHANNELS.md, "Verify the signature on your server"). Answer `2xx` quickly and do the work afterwards. The same event can come twice, always with the same `id`, and events can come in another order than they happened: use `id` to drop repeats and `at` to sort.
 
 ## How it is posted
 
-The trigger `deliveries_message_events` adds the event to `message_events` in the same write that changes the delivery, so no path that ends a message can forget it, and none is lost when a Worker stops half way. SQLite drops a trigger with its table: a migration that makes `deliveries` again has to make the trigger again too.
+The trigger `deliveries_message_events` adds the event to `message_events` in the same write that changes the delivery, so no path that ends a message can forget it, and none is lost when a Worker stops half way. The event of a subscription is written by the functions in `suppressions.ts`, in the batch that changes the rows; every path goes through them and has to say who made the change. SQLite drops a trigger with its table: a migration that makes `deliveries` again has to make the trigger again too.
 
 The every-minute cron queues one message on `catalyst-sends` for each product with events that are due. The consumer claims 20, posts 5 at a time and deletes the ones answered with a `2xx`. A full page asks for the next one at once. So an event arrives about a minute after it happened.
 
 Any other answer, a timeout (10 seconds) or a network error is tried again after 1 minute, 5 minutes, 30 minutes, 2, 6, 12 and 24 hours. After the eighth try the event is dropped, about two days after the first. When a whole round of posts fails, the URL counts as down: the rest is not tried, and everything that is due waits for its next step. Settings shows the last error, when the URL last accepted an event, and how many wait. Saving the URL again makes all that wait due at once.
 
-Deleting a user deletes the events about them that still wait. Those already posted are on your server.
+Deleting a user deletes the events about them that still wait, and takes them out of one that names others too. Those already posted are on your server.

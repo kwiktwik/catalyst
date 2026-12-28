@@ -5,9 +5,10 @@ import { openSecret, poster } from '../services/message-events'
 import { noAnswerSentence, type SignedTarget, signedPost } from '../signed-post'
 
 /**
- * Message events (docs/MESSAGE_EVENTS.md): what became of a message, posted to
- * the customer's own server. A trigger on `deliveries` stores each one with the
- * change itself. The cron finds the products that have some due, and the
+ * Message events (docs/MESSAGE_EVENTS.md): what became of a message, and who
+ * unsubscribed or subscribed again, posted to the customer's own server. A
+ * trigger on `deliveries` and `suppressions.ts` store each one with the change
+ * itself. The cron finds the products that have some due, and the
  * `catalyst-sends` consumer posts them, a page at a time.
  */
 
@@ -63,9 +64,19 @@ type EventRow = {
   user_id: string
   provider_message_id: string | null
   reason: string | null
+  body: string | null
 }
 
 function payloadOf(productId: string, row: EventRow) {
+  if (row.body !== null) {
+    return {
+      id: row.id,
+      type: `subscription.${row.type}`,
+      at: new Date(row.at).toISOString(),
+      product_id: productId,
+      ...(JSON.parse(row.body) as object),
+    }
+  }
   const source = { id: row.rule_id, name: row.rule_name }
   const inFlow = row.flow_step_id !== null
   return {
@@ -148,7 +159,7 @@ export async function postMessageEvents(
        ORDER BY due_at, rowid LIMIT ${page}
      )
      RETURNING id, type, at, delivery_id, rule_id, rule_name, flow_step_id, event_id,
-       user_id, provider_message_id, reason`,
+       user_id, provider_message_id, reason, body`,
   )
     .bind(productId, now)
     .all<EventRow>()

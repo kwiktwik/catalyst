@@ -90,6 +90,10 @@ One call takes 1 to 1000 addresses in at most 256 KB, and a key may make 1000 ca
 
 `POST /v1/resubscribe` with the same body undoes it. It does not touch what a person did themselves: whoever unsubscribed by a link, a `STOP` or their user id stays unsubscribed. The other way round, every way a person has back (the page, `START`, the switch on their page, `/v1/resubscribe` with their `user_id`) also removes the row of the address they have at that moment, because it would stop them all the same.
 
+## Tell your server
+
+With a URL for message events set, each change a person, the provider or an agent makes is posted there as `subscription.unsubscribed` or `subscription.resubscribed` (docs/MESSAGE_EVENTS.md, "Subscriptions"). Use it to keep your own preference switch right.
+
 ## When it breaks
 
 - **Every link in messages already sent answers `404`.** `ENCRYPTION_KEY` changed, so the old signatures no longer match. Put the old key back (docs/DEPLOY.md: keep a copy).

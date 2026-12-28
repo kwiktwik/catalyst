@@ -102,7 +102,7 @@ export async function applyReceipts(
   )
   for (const item of receipts) {
     if (item.status === 'failed' && item.opted_out) {
-      await applyRefusal(env, productId, item)
+      await applyRefusal(env, productId, item, now)
     }
   }
 }
@@ -111,6 +111,7 @@ async function applyRefusal(
   env: Bindings,
   productId: string,
   { id, at, address }: Receipt,
+  now: number,
 ): Promise<void> {
   const channel = await env.DB.prepare(
     `SELECT c.kind FROM deliveries d JOIN channels c ON c.id = d.channel_id
@@ -120,13 +121,19 @@ async function applyRefusal(
     .first<{ kind: string }>()
   const adapter = channel ? getChannel(channel.kind) : null
   if (!adapter) return
-  await applyReplies(env, productId, adapter, [
-    {
-      type: 'opt_out',
-      source: 'provider',
-      address: address ?? null,
-      providerMessageId: id,
-      at,
-    },
-  ])
+  await applyReplies(
+    env,
+    productId,
+    adapter,
+    [
+      {
+        type: 'opt_out',
+        source: 'provider',
+        address: address ?? null,
+        providerMessageId: id,
+        at,
+      },
+    ],
+    now,
+  )
 }

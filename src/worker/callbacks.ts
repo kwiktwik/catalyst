@@ -97,7 +97,7 @@ async function receive(c: Context<AppEnv, '/:channelId'>) {
     )
     const replies = timed.filter((update) => update.type !== 'receipt')
     // An error here answers 500, and the provider sends the request again.
-    await applyReplies(c.env, row.product_id, adapter, replies)
+    await applyReplies(c.env, row.product_id, adapter, replies, now)
     const receipts = timed
       .filter((update) => update.type === 'receipt')
       .map(

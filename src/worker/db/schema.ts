@@ -667,9 +667,10 @@ export const messageEventUrls = sqliteTable('message_event_urls', {
 
 /**
  * The message events that still have to be posted; a posted one is deleted. The
- * trigger `deliveries_message_events` (migration 0023) is what adds them, in the
- * same write that changes a delivery. A migration that makes the table
- * `deliveries` again has to make the trigger again too.
+ * trigger `deliveries_message_events` (migration 0023) adds the ones about a
+ * message, in the same write that changes a delivery. The ones about a
+ * subscription come from `suppressions.ts` and have a `body`. A migration that
+ * makes the table `deliveries` again has to make the trigger again too.
  */
 export const messageEvents = sqliteTable(
   'message_events',
@@ -677,7 +678,7 @@ export const messageEvents = sqliteTable(
     /** `mev_…`, the same on every try. */
     id: text('id').primaryKey(),
     productId: text('product_id').notNull(),
-    /** `sent`, `delivered`, `read`, `failed` or `skipped`. */
+    /** `sent`, `delivered`, `read`, `failed` or `skipped`; with a `body` `unsubscribed` or `resubscribed`. */
     type: text('type').notNull(),
     /** When it happened. */
     at: integer('at', { mode: 'number' }).notNull(),
@@ -690,6 +691,8 @@ export const messageEvents = sqliteTable(
     userId: text('user_id').notNull(),
     providerMessageId: text('provider_message_id'),
     reason: text('reason'),
+    /** The rest of a subscription event as JSON. The columns about a message are empty then, and `user_id` too unless it is about one user. */
+    body: text('body'),
     /** Tries that failed. */
     attempts: integer('attempts', { mode: 'number' }).notNull().default(0),
     /** When the next try is due. */

@@ -1,4 +1,4 @@
-import { and, eq, sql } from 'drizzle-orm'
+import { and, eq, isNotNull, sql } from 'drizzle-orm'
 import { getDb } from './db/client'
 import {
   approvals,
@@ -20,7 +20,14 @@ export type DeletedUser = {
   deliveries: number
 }
 
-/** The statements that remove a user. The last two keep what was changed about the user, and what agents asked for, without saying whom. */
+const namedIn = (productId: string, userId: string) =>
+  and(
+    eq(messageEvents.productId, productId),
+    isNotNull(messageEvents.body),
+    sql`EXISTS (SELECT 1 FROM json_each(${messageEvents.body}, '$.user_ids') j WHERE j.value = ${userId})`,
+  )
+
+/** The statements that remove a user. The last ones keep what was changed about the user, and what agents asked for, without saying whom. */
 function removals(env: Bindings, productId: string, userId: string) {
   const db = getDb(env)
   const of = (
@@ -40,6 +47,23 @@ function removals(env: Bindings, productId: string, userId: string) {
     db.delete(flowRunSteps).where(of(flowRunSteps)),
     db.delete(flowRuns).where(of(flowRuns)),
     db.delete(messageEvents).where(of(messageEvents)),
+    // The events of a STOP from an address several users share name them all.
+    db
+      .delete(messageEvents)
+      .where(
+        and(
+          namedIn(productId, userId),
+          sql`json_array_length(${messageEvents.body}, '$.user_ids') = 1`,
+        ),
+      ),
+    db
+      .update(messageEvents)
+      .set({
+        body: sql`json_set(${messageEvents.body}, '$.user_ids', (
+          SELECT json_group_array(j.value) FROM json_each(${messageEvents.body}, '$.user_ids') j WHERE j.value <> ${userId}
+        ))`,
+      })
+      .where(namedIn(productId, userId)),
     db.delete(providerResumes).where(of(providerResumes)),
     db
       .update(changes)

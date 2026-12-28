@@ -78,7 +78,9 @@ export const unsubscribeRoutes = new Hono<AppEnv>()
   .post('/:token', async (c) => {
     const link = await readLink(c)
     if (!link) return badLink(c)
-    await suppress(c.env, link.recipient, 'link', Date.now())
+    await getDb(c.env).batch(
+      await suppress(c.env, link.recipient, 'link', Date.now()),
+    )
     return unsubscribedPage(c, link)
   })
   // Reached by opening the address of the page below again.
@@ -86,7 +88,9 @@ export const unsubscribeRoutes = new Hono<AppEnv>()
   .post('/:token/resubscribe', async (c) => {
     const link = await readLink(c)
     if (!link) return badLink(c)
-    await getDb(c.env).batch(await unsuppress(c.env, link.recipient))
+    await getDb(c.env).batch(
+      await unsuppress(c.env, link.recipient, 'link', Date.now()),
+    )
     return page(c, 200, {
       title: `You will get ${link.messages} from ${link.productName} again`,
       text: 'You can close this page.',

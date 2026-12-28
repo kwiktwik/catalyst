@@ -594,15 +594,21 @@ export async function dispatch(
   // only where the provider's updates are read, so all stops come one way.
   if (!result.ok && result.optedOut && to !== null) {
     if (adapter.callback?.missing(config) === null) {
-      await applyReplies(env, row.product_id, adapter, [
-        {
-          type: 'opt_out',
-          source: 'provider',
-          address: addressSpelling(adapter, to),
-          providerMessageId: null,
-          at: now,
-        },
-      ])
+      await applyReplies(
+        env,
+        row.product_id,
+        adapter,
+        [
+          {
+            type: 'opt_out',
+            source: 'provider',
+            address: addressSpelling(adapter, to),
+            providerMessageId: null,
+            at: now,
+          },
+        ],
+        now,
+      )
     }
   }
 }

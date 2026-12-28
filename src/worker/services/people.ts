@@ -443,10 +443,10 @@ export async function setSubscription(
     details: { medium },
     now,
   } as const
+  const by = actor.type === 'agent' ? 'agent' : 'dashboard'
   if (action === 'unsubscribed') {
-    const source = actor.type === 'agent' ? 'api' : 'dashboard'
     await db.batch([
-      suppress(env, recipient, source, now),
+      ...(await suppress(env, recipient, by, now)),
       recordChange(env, change),
     ])
     return
@@ -454,7 +454,7 @@ export async function setSubscription(
   // Two rows may go, so the log is asked first whether there is one.
   await db.batch([
     recordChange(env, change, await hasUnsubscribed(env, recipient)),
-    ...(await unsuppress(env, recipient)),
+    ...(await unsuppress(env, recipient, by, now)),
   ])
 }
 

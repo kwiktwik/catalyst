@@ -50,9 +50,10 @@ export async function applyReplies(
   productId: string,
   adapter: ChannelAdapter,
   replies: Reply[],
+  now: number,
 ): Promise<void> {
   // One at a time and in order, so STOP then START in one request ends as START.
-  for (const reply of replies) {
+  for (const [index, reply] of replies.entries()) {
     const users = await usersOf(env, productId, adapter, reply)
     // A START may undo the unsubscribe of an address nobody has yet.
     if (
@@ -71,6 +72,8 @@ export async function applyReplies(
       reply.type === 'opt_out',
       reply.source ?? 'reply',
       reply.at,
+      // The events of one request sort in the order the changes were made.
+      now + index,
     )
   }
 }
