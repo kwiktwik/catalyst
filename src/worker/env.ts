@@ -1,5 +1,7 @@
 declare namespace Cloudflare {
   interface Env {
+    /** The built web app (docs/DEPLOY.md). */
+    ASSETS: Fetcher
     DB: D1Database
     EVENTS: Queue
     SENDS: Queue
