@@ -58,6 +58,11 @@ export function StartPanel({
 }) {
   const { trigger, entry } = draft
   const [rows, setRows] = useState(() => trigger.conditions.map(rowFrom))
+  const [again, setAgain] = useState(() =>
+    draft.no_reentry_seconds === undefined
+      ? { amount: '', unit: 'hours' as const }
+      : waitOf(draft.no_reentry_seconds),
+  )
   const entries = [
     {
       value: 'once_at_a_time',
@@ -123,6 +128,39 @@ export function StartPanel({
           ))}
         </div>
       </fieldset>
+      <div>
+        <label htmlFor="field-no_reentry_seconds" className={labelLook}>
+          Not again for{' '}
+          <span className="font-normal text-muted">(optional)</span>
+        </label>
+        <WaitInputs
+          id="field-no_reentry_seconds"
+          unitLabel="Not again for, unit"
+          amount={again.amount}
+          unit={again.unit}
+          presets={waitPresets.filter((preset) => preset.amount !== '0')}
+          invalid={fieldError('no_reentry_seconds') != null}
+          onWait={(amount, unit) => {
+            setAgain({ amount, unit })
+            const seconds = waitSecondsOf(amount, unit)
+            onDraft({
+              no_reentry_seconds:
+                amount.trim() === ''
+                  ? undefined
+                  : // Text that is no number is a problem, not "off".
+                    typeof seconds === 'number'
+                    ? seconds
+                    : 0,
+            })
+          }}
+        />
+        <p className="mt-2 text-xs text-muted">
+          Someone who entered cannot enter again for this long, counted from
+          when they came in. 1 minute to {limits.noReentrySeconds.max / 86_400}{' '}
+          days. Empty: they can enter again at once.
+        </p>
+        <ErrorLine message={fieldError('no_reentry_seconds')} />
+      </div>
       <label className="flex items-start gap-2">
         <input
           type="checkbox"

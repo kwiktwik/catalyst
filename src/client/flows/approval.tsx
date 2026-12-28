@@ -19,7 +19,7 @@ import { Callout, Detail, Details } from '../ui'
 import { flowDifferences } from './diff'
 import { StepIcon } from './icons'
 import { people } from './model'
-import { capWords, entryLabels, stepWords } from './step-words'
+import { capWords, entryLabels, reentryWords, stepWords } from './step-words'
 import { allSteps } from './tree'
 
 /** On the approval page: what a person has to see before a flow is published or deleted. */
@@ -190,6 +190,9 @@ export function FlowDetails({
             </Detail>
             <Detail label="One person starts it">
               {entryLabels[next.entry]}
+            </Detail>
+            <Detail label="Can enter again">
+              {reentryWords(next.no_reentry_seconds)}
             </Detail>
             <Detail label="Ends early on">
               {next.exit_events.join(' or ') || 'Nothing'}

@@ -7,7 +7,7 @@ import { createFlowOk, flowsOn, seedRun } from './flows'
 import { connect, startGraph } from './graph'
 import { eventRows, track } from './ingest'
 import { createAgentKeyOk, mcpFor } from './mcp'
-import { productCounts, productTables } from './retention'
+import { insertRow, productCounts, productTables } from './retention'
 import {
   createRuleOk,
   drainAll,
@@ -202,6 +202,12 @@ async function fillProduct(setup: Setup): Promise<void> {
   expect((await v1(setup, 'unsubscribe', body)).status).toBe(200)
   const addresses = { addresses: ['asha@example.com'], medium: 'email' }
   expect((await v1(setup, 'unsubscribe', addresses)).status).toBe(200)
+  await insertRow('provider_resumes', {
+    product_id: setup.productId,
+    medium: 'whatsapp',
+    user_id: 'u_1',
+    at: Date.now(),
+  })
   await askToDelete(setup)
   await seedRun(setup.productId, (await createFlowOk(setup)).id, 'u_1')
 }

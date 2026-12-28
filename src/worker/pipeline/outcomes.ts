@@ -40,6 +40,8 @@ const outcome = z.union([
   }),
   /** The flow takes a person once at a time, and this one was inside. */
   z.object({ result: z.literal('already_in_flow'), flow_id: z.string() }),
+  /** The flow does not take the person again yet (`no_reentry_seconds`). */
+  z.object({ result: z.literal('entered_recently'), flow_id: z.string() }),
   /** The whole event: it happened too long before it arrived to start any rule. */
   z.object({ result: z.literal('too_old') }),
   /** What did not fit. */
@@ -190,9 +192,9 @@ function capped(items: ListenerOutcome[], unlisted: number): Outcome[] {
   let used = 0
   for (const item of ordered) {
     used += bytes(item) + 1
-    // It may be stored as `already_in_flow` (`flow-events.ts`), which is longer.
+    // It may be stored as `entered_recently` (`flow-events.ts`), which is longer.
     if ('flow_id' in item && item.result === 'matched') {
-      used += 'already_in_flow'.length - 'matched'.length
+      used += 'entered_recently'.length - 'matched'.length
     }
     if (used > room) break
     kept.push(item)

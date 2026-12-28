@@ -1,7 +1,7 @@
 import { type ReactNode, useState } from 'react'
 import type { DraftStep, FlowDraft } from '../../worker/flows/definition'
 import type { PathStep } from '../../worker/flows/try'
-import { conditionText } from '../../worker/flows/words'
+import { conditionText, durationLabel } from '../../worker/flows/words'
 import { limits } from '../../worker/limits'
 import type { Channel, Kind } from '../rules/model'
 import { Menu, type MenuItem, RowMenu, StatusBadge, type Tone } from '../ui'
@@ -403,9 +403,16 @@ export function Steps({ look, ...props }: Shared & { look: Look }) {
           : 'When an event arrives'
       }
       detail={
-        trigger.conditions.length > 0
-          ? `and ${trigger.conditions.map(conditionText).join(' and ')}`
-          : null
+        [
+          trigger.conditions.length > 0
+            ? `and ${trigger.conditions.map(conditionText).join(' and ')}`
+            : '',
+          draft.no_reentry_seconds
+            ? `Not again for ${durationLabel(draft.no_reentry_seconds)}`
+            : '',
+        ]
+          .filter(Boolean)
+          .join(' · ') || null
       }
       open={open === startPart}
       problems={problemsOf(startPart)}

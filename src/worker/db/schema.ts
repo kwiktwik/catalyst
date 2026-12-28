@@ -581,7 +581,13 @@ export const approvals = sqliteTable(
   ],
 )
 
-export const suppressionSources = ['link', 'api', 'dashboard', 'reply'] as const
+export const suppressionSources = [
+  'link',
+  'api',
+  'dashboard',
+  'reply',
+  'provider',
+] as const
 
 export type SuppressionSource = (typeof suppressionSources)[number]
 
@@ -595,7 +601,7 @@ export const suppressions = sqliteTable(
     /** A channel kind's `medium`: `email`, `whatsapp`. */
     medium: text('medium').notNull(),
     userId: text('user_id').notNull(),
-    /** How the person unsubscribed: the link in a message, `/v1/unsubscribe`, the person's page, or a `STOP` reply. */
+    /** How the person unsubscribed: the link in a message, `/v1/unsubscribe`, the person's page, a `STOP` reply, or at the provider. */
     source: text('source', { enum: suppressionSources }).notNull(),
     createdAt: integer('created_at', { mode: 'number' }).notNull(),
   },
@@ -623,6 +629,26 @@ export const addressSuppressions = sqliteTable(
 )
 
 /**
+ * When a person last let messages through again at the provider, so a stop they
+ * made before that, but that arrives after it, stops nothing (`suppressions.ts`).
+ * No foreign key, as in `agent_keys`.
+ */
+export const providerResumes = sqliteTable(
+  'provider_resumes',
+  {
+    productId: text('product_id').notNull(),
+    medium: text('medium').notNull(),
+    userId: text('user_id').notNull(),
+    at: integer('at', { mode: 'number' }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.productId, table.medium, table.userId] }),
+    // The nightly prune (`pipeline/prune.ts`).
+    index('provider_resumes_at').on(table.at),
+  ],
+)
+
+/**
  * Where a product gets its message events (docs/MESSAGE_EVENTS.md). No row:
  * nothing is stored or posted. No foreign key, as in `agent_keys`.
  */
@@ -641,9 +667,10 @@ export const messageEventUrls = sqliteTable('message_event_urls', {
 
 /**
  * The message events that still have to be posted; a posted one is deleted. The
- * trigger `deliveries_message_events` (migration 0023) is what adds them, in the
- * same write that changes a delivery. A migration that makes the table
- * `deliveries` again has to make the trigger again too.
+ * trigger `deliveries_message_events` (migration 0023) adds the ones about a
+ * message, in the same write that changes a delivery. The ones about a
+ * subscription come from `suppressions.ts` and have a `body`. A migration that
+ * makes the table `deliveries` again has to make the trigger again too.
  */
 export const messageEvents = sqliteTable(
   'message_events',
@@ -651,7 +678,7 @@ export const messageEvents = sqliteTable(
     /** `mev_…`, the same on every try. */
     id: text('id').primaryKey(),
     productId: text('product_id').notNull(),
-    /** `sent`, `delivered`, `read`, `failed` or `skipped`. */
+    /** `sent`, `delivered`, `read`, `failed` or `skipped`; with a `body` `unsubscribed` or `resubscribed`. */
     type: text('type').notNull(),
     /** When it happened. */
     at: integer('at', { mode: 'number' }).notNull(),
@@ -664,6 +691,8 @@ export const messageEvents = sqliteTable(
     userId: text('user_id').notNull(),
     providerMessageId: text('provider_message_id'),
     reason: text('reason'),
+    /** The rest of a subscription event as JSON. The columns about a message are empty then, and `user_id` too unless it is about one user. */
+    body: text('body'),
     /** Tries that failed. */
     attempts: integer('attempts', { mode: 'number' }).notNull().default(0),
     /** When the next try is due. */

@@ -77,6 +77,7 @@ The consumer also writes `events.outcomes`, a JSON list with one entry per enabl
 | `{ "result": "matched", "flow_id" }`                                           | The flow started.                                                                                                           |
 | `{ "result": "condition_failed", "flow_id", … }`                               | The same for a flow's trigger: it did not start.                                                                            |
 | `{ "result": "already_in_flow", "flow_id" }`                                   | The flow takes a person once at a time, and this one was inside.                                                            |
+| `{ "result": "entered_recently", "flow_id" }`                                  | The person entered the flow less than its `no_reentry_seconds` ago (docs/FLOWS.md).                                         |
 | `{ "result": "too_old" }`                                                      | The whole event: it happened more than 24 hours before it arrived.                                                          |
 | `{ "result": "more", "count" }`                                                | This many more did not fit.                                                                                                 |
 

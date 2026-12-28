@@ -93,6 +93,8 @@ export type SendResult =
       channelBroken?: boolean
       /** "Not now for this person": the provider may take the same message in some hours. Needs `saysNotNow`. */
       notNow?: true
+      /** The person told the provider that they want no more of these messages. */
+      optedOut?: true
     }
 
 /** The event a send is about, in the JSON shape `/api` uses. */
@@ -131,11 +133,17 @@ export type ChannelUpdate =
       detail?: string
       /** On `failed`: as in `SendResult`. */
       notNow?: true
+      /** On `failed`: as in `SendResult`. */
+      optedOut?: true
+      /** With `optedOut`: whose message it was, normalised as `normaliseAddress` does. */
+      address?: string | null
       /** The way it really went, when the provider says. Corrects the one `send` gave. */
       route?: string
     }
   | {
       type: 'opt_out' | 'opt_in'
+      /** Set when the person did it at the provider and not in a reply. */
+      source?: 'provider'
       /** Normalised as `normaliseAddress` does; `null` when the provider hid it. */
       address: string | null
       /** The message the person answered, when the provider says. */

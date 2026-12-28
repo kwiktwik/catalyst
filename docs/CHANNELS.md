@@ -127,6 +127,7 @@ Each channel has a card with its name, kind, Working or the error, when it last 
 - **Not retryable** (`retryable: false`): the same request will fail again. Validation errors, an unknown template, a bad recipient, any other `4xx`. Put the status code or the provider's own message in `reason`.
 - **`channelBroken: true`**, together with `retryable: false`: every later message on this channel will fail too, whoever it is for, until a person fixes the credentials. An expired or revoked token, an account that was closed, an endpoint that is gone. The channel turns to `error` with `reason`, and the screen shows a Reconnect button. Do not set it for a problem with one message or one recipient.
 - **`notNow: true`**, together with `retryable: false`: the provider holds this message back from this person for now, and may take it in some hours. With a slow ladder on the message (docs/RULES.md, "Not now") it is tried again; without one the rest of the result decides. A `receipt` that says `failed` can have it too.
+- **`optedOut: true`**, together with `retryable: false`: the person told the provider that they want no more of these messages. On a channel with delivery updates on it is their unsubscribe too. A `receipt` that says `failed` can have it, with the `address` when the provider says it.
 - `reason` is one sentence a person can act on; it is shown on the screen. `detail` is optional, for the raw provider answer (keep it short, at most a few hundred characters).
 
 ### When `idempotent` may be `true`
@@ -152,7 +153,7 @@ A kind with `callback` gets a public URL per channel, `<PUBLIC_URL>/v1/callbacks
 `receive` must prove that the request is the provider's (a signature over the raw body) before it reads it. It returns `ChannelUpdate`s:
 
 - `receipt` (`delivered`, `read`, `failed`) is put on `catalyst-sends` with a 10 second delay, because it can arrive before the send has stored its message id. It is matched by `provider_message_id` inside the channel's product. `failed` turns a `sent` delivery that never arrived to `failed` with the provider's reason. It is not sent again, unless the receipt has `notNow` and the message a slow ladder.
-- `opt_out` and `opt_in` are a person's `STOP` and `START`. They write the same `suppressions` rows as an unsubscribe link, for the kind's medium, in the request (docs/UNSUBSCRIBE.md, "STOP and START replies").
+- `opt_out` and `opt_in` are a person's `STOP` and `START`, or with `source: 'provider'` the same set in the provider's own app. They write the same `suppressions` rows as an unsubscribe link, for the kind's medium, in the request (docs/UNSUBSCRIBE.md, "STOP and START replies").
 
 ## Credentials
 
@@ -307,9 +308,11 @@ Quick reply and phone buttons need no value. Templates with a carousel, a locati
 
 ### Delivery updates and STOP
 
-Channels → **Delivery updates** has the callback URL, the verify token and the steps in the Meta app dashboard; subscribe to the `messages` field. Meta also needs the app subscribed to the account (`POST /<account id>/subscribed_apps`); do it once if no update arrives. Requests are checked with `X-Hub-Signature-256` and the app secret. Without an app secret all are refused.
+Channels → **Delivery updates** has the callback URL, the verify token and the steps in the Meta app dashboard; subscribe to the fields `messages` and `user_preferences`. A channel that was set up with `messages` alone goes on as before; add `user_preferences` once to also get the stops people set inside WhatsApp. Meta also needs the app subscribed to the account (`POST /<account id>/subscribed_apps`); do it once if no update arrives. Requests are checked with `X-Hub-Signature-256` and the app secret. Without an app secret all are refused.
 
 A reply counts as stop when the whole text, or the pressed button's text, is `STOP`, `STOP ALL`, `UNSUBSCRIBE`, `OPT OUT`, `STOP PROMOTIONS` or one of the channel's own words. `START`, `UNSTOP`, `SUBSCRIBE` and `OPT IN` undo it. Case and punctuation do not matter. Catalyst sends no answer.
+
+**Stops inside WhatsApp.** A person can stop and resume the marketing messages of a business in WhatsApp itself. Meta posts that as the field `user_preferences`, with `category: "marketing_messages"` and `value: "stop"` or `"resume"`, and Catalyst takes it as an unsubscribe or a subscribe with source `provider` (docs/UNSUBSCRIBE.md). An unsubscribe is for the whole medium, so it stops the other messages of the product on WhatsApp too. When Meta hides the number, the person cannot be found; the refusal of the next marketing message (code `131050`, below) then unsubscribes them.
 
 One Meta app has one callback URL. Two numbers of one product can share it. For numbers of different products use one app each, or Meta's callback override per account or number: receipts and replies reach only the product whose channel is in the URL.
 
@@ -339,6 +342,8 @@ For codes `132000`, `132001`, `132012`, `132015` and `132016` the reason also sa
 | Code `131026` (cannot be delivered to this number), `132000` (parameter count does not match), `132001` (template or language does not exist), `132012` (parameter format), `132015` (template paused), and every other error | not retryable, Meta's message                 |
 
 Code `131049` ("not delivered to maintain healthy ecosystem engagement") has `notNow`: Meta holds a marketing message back from a person who got many lately. It mostly comes in a status update after Meta took the message. A message with `retry_hours` is then tried again (docs/RULES.md, "Not now"); without, it fails like the other codes.
+
+Code `131050` ("this recipient has chosen to stop receiving marketing messages") has `optedOut`. It mostly comes in a status update too. The message fails with Meta's words, and with delivery updates on the person is unsubscribed with source `provider`.
 
 ## Kind `email_resend`
 

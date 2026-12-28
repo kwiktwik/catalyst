@@ -220,7 +220,7 @@ export const reasons = {
       at(
         'person',
         'Open person',
-        'Nothing is wrong. The next event that starts the flow takes this person in again.',
+        'Nothing is wrong. The next event that starts the flow takes this person in again, unless the flow has a time before someone can enter again.',
       ),
   },
   version_stopped: {
@@ -541,6 +541,10 @@ export function exitEventSentence(eventName: string): string {
   return `The person did ${eventName} after this event, and that ends the flow.`
 }
 
+/** The flow has a time in which nobody enters twice (`no_reentry_seconds`). */
+export const enteredRecentlySentence =
+  'The person entered this flow a short while ago, and it does not take them in again that soon.'
+
 /** Why a flow's "has done X since entering" does not hold. */
 export function eventConditionSentence(condition: {
   event: string
@@ -563,6 +567,8 @@ export function outcomeSentence(outcome: Outcome, rule: string): string {
       return `${rule}: ${'flow_id' in outcome ? 'not started' : 'not sent'}. ${conditionSentence(outcome)}`
     case 'already_in_flow':
       return `${rule}: not started. The person was already in this flow.`
+    case 'entered_recently':
+      return `${rule}: not started. ${enteredRecentlySentence}`
     case 'too_old':
       return `Nothing was sent. ${tooOldSentence}`
     case 'more':

@@ -4,8 +4,8 @@ import type { Bindings } from '../env'
 import { applyReply } from '../suppressions'
 
 /**
- * `STOP` and `START` replies (docs/CHANNELS.md, "Provider callbacks"). A reply
- * names an address, an unsubscribe is per user: this finds the users and
+ * `STOP` and `START` replies, and the same set at the provider
+ * (docs/CHANNELS.md, "Provider callbacks"). A reply names an address, an unsubscribe is per user: this finds the users and
  * writes the same `suppressions` rows as an unsubscribe link.
  */
 
@@ -50,9 +50,10 @@ export async function applyReplies(
   productId: string,
   adapter: ChannelAdapter,
   replies: Reply[],
+  now: number,
 ): Promise<void> {
   // One at a time and in order, so STOP then START in one request ends as START.
-  for (const reply of replies) {
+  for (const [index, reply] of replies.entries()) {
     const users = await usersOf(env, productId, adapter, reply)
     // A START may undo the unsubscribe of an address nobody has yet.
     if (
@@ -69,7 +70,10 @@ export async function applyReplies(
       { productId, medium: adapter.medium },
       { userIds: users, address: reply.address },
       reply.type === 'opt_out',
+      reply.source ?? 'reply',
       reply.at,
+      // The events of one request sort in the order the changes were made.
+      now + index,
     )
   }
 }

@@ -7,6 +7,7 @@ import { type Difference, labelOf, valueText } from '../differences'
 import {
   capWords,
   entryLabels,
+  reentryWords,
   type StepChannel,
   type StepKind,
   stepWords,
@@ -76,6 +77,12 @@ export function flowDifferences(
     (list) => list.map(name).join('\n') || 'Nothing',
   )
 
+  compare(
+    'Can enter again',
+    live.no_reentry_seconds,
+    next.no_reentry_seconds,
+    reentryWords,
+  )
   compare('Message cap', live.not_counted, next.not_counted, capWords)
 
   const before = allSteps(live.steps)

@@ -2,6 +2,7 @@ import { type ChannelAdapter, getChannel } from '../channels'
 import type { Bindings } from '../env'
 import {
   conditionSentence,
+  enteredRecentlySentence,
   eventConditionSentence,
   exitEventSentence,
   type Fix,
@@ -30,7 +31,7 @@ import type { Flow, FlowStep, StepCondition } from './definition'
  */
 
 export type FlowStop = {
-  code: Stop['code'] | 'exit_event_happened'
+  code: Stop['code'] | 'entered_recently' | 'exit_event_happened'
   sentence: string
   fix: Fix | null
 }
@@ -87,6 +88,7 @@ function forFlow({ fix, ...stop }: Stop): FlowStop {
 export async function tryFlow(
   env: Bindings,
   productId: string,
+  flowId: string,
   flow: Flow,
   /** The channels the flow was checked with. */
   channels: ReadonlyMap<string, ChannelRow>,
@@ -124,6 +126,32 @@ export async function tryFlow(
         link: null,
       },
     })
+  }
+  if (flow.no_reentry_seconds !== undefined) {
+    // Not the run this event started itself: Test asks about the event as if it came in now.
+    const entered = await env.DB.prepare(
+      `SELECT 1 FROM flow_runs
+       WHERE product_id = ?1 AND user_id = ?2 AND flow_id = ?3 AND event_id <> ?4
+         AND created_at > ?5 LIMIT 1`,
+    )
+      .bind(
+        productId,
+        event.userId,
+        flowId,
+        event.eventId,
+        now - flow.no_reentry_seconds * 1000,
+      )
+      .first()
+    if (entered) {
+      stops.push({
+        code: 'entered_recently',
+        sentence: enteredRecentlySentence,
+        fix: {
+          text: 'The flow asks for this. Shorten the time before someone can enter again if this event should start it.',
+          link: null,
+        },
+      })
+    }
   }
   for (const name of flow.exit_events) {
     if (!(await happened(name))) continue

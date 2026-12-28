@@ -46,6 +46,7 @@ type LiveFlow = {
   version_id: string
   trigger: string
   entry: FlowEntry
+  no_reentry_seconds: number | null
   /** The rule it was made from. */
   source_rule_id: string | null
 }
@@ -72,6 +73,14 @@ const undecided = `e.product_id = ?1 AND e.event_id = ?2 AND e.flows_decided_at 
   )`
 
 /**
+ * The person entered the flow less than its `no_reentry_seconds` before the
+ * event `e` was received, on any version. `r` is a run of theirs in that flow.
+ */
+const enteredRecently = `r.created_at > e.received_at - (
+    SELECT q.value->>'no_reentry_ms' FROM json_each(?4) q WHERE q.value->>'flow' = r.flow_id
+  )`
+
+/**
  * Two D1 calls. Throws when another run of the same event wrote in between,
  * or a flow got a new version; the caller tries again with a message of its own.
  */
@@ -91,7 +100,8 @@ export async function decideFlows(
     ),
     ofEvent(
       `SELECT f.id, v.id AS version_id, json_extract(v.definition, '$.trigger') AS trigger,
-         json_extract(v.definition, '$.entry') AS entry, f.source_rule_id
+         json_extract(v.definition, '$.entry') AS entry,
+         json_extract(v.definition, '$.no_reentry_seconds') AS no_reentry_seconds, f.source_rule_id
        FROM events e
        JOIN flows f ON f.product_id = e.product_id AND f.status = 'on' AND f.deleted_at IS NULL
        JOIN flow_versions v ON v.id = ${liveVersionOf}
@@ -144,7 +154,14 @@ export async function decideFlows(
   )
 
   const versionsRead = JSON.stringify(
-    listening.map((flow) => ({ flow: flow.id, version: flow.version_id })),
+    listening.map((flow) => ({
+      flow: flow.id,
+      version: flow.version_id,
+      no_reentry_ms:
+        flow.no_reentry_seconds === null
+          ? null
+          : flow.no_reentry_seconds * 1000,
+    })),
   )
   const write = (sql: string, ...values: unknown[]) =>
     env.DB.prepare(sql).bind(
@@ -187,7 +204,11 @@ export async function decideFlows(
            SELECT 1 FROM flow_runs r
            WHERE r.product_id = e.product_id AND r.user_id = e.user_id AND r.flow_id = f.id
              AND r.status = 'active' AND r.entry = 'every_time'
-         )) AND NOT EXISTS (SELECT 1 FROM deliveries d WHERE d.id = ?11)
+         )) AND NOT EXISTS (
+           SELECT 1 FROM flow_runs r
+           WHERE r.product_id = e.product_id AND r.user_id = e.user_id AND r.flow_id = f.id
+             AND ${enteredRecently}
+         ) AND NOT EXISTS (SELECT 1 FROM deliveries d WHERE d.id = ?11)
          ON CONFLICT DO NOTHING`,
         flow.runId,
         flow.id,
@@ -220,21 +241,25 @@ export async function decideFlows(
           ],
     ),
     // Last: it closes the event. A flow that matched and has no run here found
-    // the person inside, or was turned off a moment ago, or came after the rule
-    // it replaces; then it did nothing.
+    // the person inside, or took them in too short a while ago, or was turned
+    // off a moment ago, or came after the rule it replaces; then it did nothing.
     write(
       `UPDATE events AS e SET flows_decided_at = ?5, outcomes = CASE WHEN ?6 IS NULL THEN e.outcomes ELSE (
          SELECT json_group_array(json(CASE
            WHEN o.value->>'flow_id' IS NOT NULL AND o.value->>'result' = 'matched' AND NOT EXISTS (
              SELECT 1 FROM flow_runs r
              WHERE r.product_id = ?1 AND r.event_id = ?2 AND r.flow_id = o.value->>'flow_id'
-           ) THEN json_set(o.value, '$.result', 'already_in_flow')
+           ) THEN json_set(o.value, '$.result', CASE WHEN EXISTS (
+             SELECT 1 FROM flow_runs r
+             WHERE r.product_id = ?1 AND r.user_id = e.user_id AND r.flow_id = o.value->>'flow_id'
+               AND ${enteredRecently}
+           ) THEN 'entered_recently' ELSE 'already_in_flow' END)
            ELSE o.value END))
          FROM json_each(?6) o
          WHERE o.value->>'flow_id' IS NULL OR o.value->>'result' <> 'matched' OR EXISTS (
            SELECT 1 FROM flow_runs r
            WHERE r.product_id = ?1 AND r.user_id = e.user_id AND r.flow_id = o.value->>'flow_id'
-             AND (r.event_id = ?2 OR (r.status = 'active' AND NOT EXISTS (
+             AND (r.event_id = ?2 OR ((r.status = 'active' OR ${enteredRecently}) AND NOT EXISTS (
                SELECT 1 FROM flows f JOIN deliveries d ON d.rule_id = f.source_rule_id
                WHERE f.id = r.flow_id AND d.product_id = ?1 AND d.event_id = ?2
              )))

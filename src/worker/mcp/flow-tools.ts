@@ -468,7 +468,7 @@ const writeTools: Tool[] = [
     title: 'Remove a person from a flow',
     access: 'build',
     description:
-      'The person leaves the flow now and gets nothing more from it. The next event that starts the flow takes them in again; to stop messages for good, call unsubscribe_person.',
+      'The person leaves the flow now and gets nothing more from it. The next event that starts the flow takes them in again, unless its no_reentry_seconds is not over; to stop messages for good, call unsubscribe_person.',
     input: z.strictObject({ flow_id: flowId, user_id: userId }),
     ifNotFound: `${flowIds} ${personHelp}`,
     async run(context, input) {

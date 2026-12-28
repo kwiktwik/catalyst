@@ -254,7 +254,9 @@ export const ingestRoutes = new Hono<AppEnv>()
     }
     const { user_id } = input
     const recipient = { productId, medium, userId: user_id }
-    await suppress(c.env, recipient, 'api', Date.now())
+    await getDb(c.env).batch(
+      await suppress(c.env, recipient, 'api', Date.now()),
+    )
     return c.json({ ok: true as const, user_id, medium })
   })
   .post(
@@ -277,7 +279,9 @@ export const ingestRoutes = new Hono<AppEnv>()
       }
       const { user_id } = input
       const recipient = { productId, medium, userId: user_id }
-      await getDb(c.env).batch(await unsuppress(c.env, recipient))
+      await getDb(c.env).batch(
+        await unsuppress(c.env, recipient, 'api', Date.now()),
+      )
       return c.json({ ok: true as const, user_id, medium })
     },
   )

@@ -1027,7 +1027,15 @@ export async function testFlow(
   if (!flow) throw unfinished(problems, 'test it')
   const event = await triggerEvent(env, productId, flow, eventId)
   const now = Date.now()
-  const tried = await tryFlow(env, productId, flow, channels, event, now)
+  const tried = await tryFlow(
+    env,
+    productId,
+    flowId,
+    flow,
+    channels,
+    event,
+    now,
+  )
   // An edit saved meanwhile is not what was tested.
   await getDb(env)
     .update(flows)

@@ -1,9 +1,13 @@
-import { and, asc, eq, inArray, sql } from 'drizzle-orm'
+import { and, asc, eq, inArray, lte, type SQL, sql } from 'drizzle-orm'
+import type { BatchItem } from 'drizzle-orm/batch'
 import { addressesOf, addressSpelling, usersWithAddress } from './addresses'
 import { type ChannelAdapter, listMediums } from './channels'
 import { getDb } from './db/client'
 import {
   addressSuppressions,
+  messageEvents,
+  messageEventUrls,
+  providerResumes,
   type SuppressionSource,
   suppressions,
 } from './db/schema'
@@ -12,7 +16,8 @@ import type { Bindings } from './env'
 /**
  * Who unsubscribed from what (docs/UNSUBSCRIBE.md): a row in `suppressions`
  * stops a user, a row in `address_suppressions` stops an address, whoever has
- * it. `dispatch` reads both before every send.
+ * it. `dispatch` reads both before every send. Every write goes through here,
+ * and says who made it, so the product's server hears of it.
  */
 
 export type Recipient = { productId: string; medium: string; userId: string }
@@ -90,19 +95,128 @@ export async function unsubscribedAt(
 }
 
 /**
- * The statement: `await` it, or put it in a batch. Repeating it keeps the
+ * How a subscription changed. `agent` is stored as `api`, the source such an
+ * unsubscribe always had. A change by the customer's own API call (`api`) is
+ * the one they know of, so it makes no message event.
+ */
+export type ChangedBy = SuppressionSource | 'agent'
+
+type Statement = BatchItem<'sqlite'>
+type Statements = [Statement, ...Statement[]]
+
+/** For `db.batch`, which wants to see that there is one. */
+const batchOf = (...statements: Statement[]) => statements as Statements
+
+/** Later than every row. */
+const always = Number.MAX_SAFE_INTEGER
+
+const idList = (ids: string[]) => sql`json_each(${JSON.stringify(ids)})`
+
+/**
+ * The message event of a change (docs/MESSAGE_EVENTS.md), for the batch that
+ * makes the change and before it: `changed` is asked while the old rows are
+ * still there. It holds for a user `u.value` whose subscription this changes.
+ * Nothing when the product has no URL.
+ */
+async function subscriptionEvent(
+  env: Bindings,
+  { productId, medium }: Omit<Recipient, 'userId'>,
+  type: 'unsubscribed' | 'resubscribed',
+  by: ChangedBy,
+  who: { userIds: string[]; address?: string | null },
+  now: number,
+  changed: SQL,
+  /** Whether it is an event with no user too. */
+  addressChanged: SQL = sql`0`,
+): Promise<Statement[]> {
+  if (by === 'api') return []
+  const db = getDb(env)
+  const [url] = await db
+    .select({ productId: messageEventUrls.productId })
+    .from(messageEventUrls)
+    .where(eq(messageEventUrls.productId, productId))
+  if (!url) return []
+  let address = who.address ?? null
+  if (address === null) {
+    const own = await addressesOf(env, productId, medium, who.userIds)
+    if (own.length === 1) address = own[0] ?? null
+  }
+  // `db.batch` takes no `db.run` with values; this names every column, in the order of the table.
+  return [
+    db.insert(messageEvents).select(sql`
+      SELECT ${`mev_${crypto.randomUUID().replaceAll('-', '')}`}, ${productId}, ${type}, ${now}, '', '', NULL, NULL, '',
+        CASE json_array_length(x.ids) WHEN 1 THEN x.ids->>0 ELSE '' END, NULL, NULL,
+        json_object('medium', ${medium}, 'reach', 'everything', 'source', ${by},
+          'user_ids', json(x.ids), 'address', ${address}), 0, ${now}
+      FROM (SELECT json_group_array(u.value) AS ids FROM ${idList(who.userIds)} u WHERE ${changed}) x
+      WHERE EXISTS (SELECT 1 FROM message_event_urls m WHERE m.product_id = ${productId})
+        AND (json_array_length(x.ids) > 0 OR ${addressChanged})`),
+  ]
+}
+
+/** A `suppressions` row of the user `u.value`. */
+const ownRow = (
+  { productId, medium }: Omit<Recipient, 'userId'>,
+  more: SQL = sql``,
+) => sql`EXISTS (SELECT 1 FROM suppressions s
+  WHERE s.product_id = ${productId} AND s.medium = ${medium} AND s.user_id = u.value ${more})`
+
+/** The event of a subscribe that removes the rows up to `at`. Who has a newer one is still unsubscribed. */
+function resubscribedEvent(
+  env: Bindings,
+  of: Omit<Recipient, 'userId'>,
+  by: ChangedBy,
+  who: { userIds: string[]; address?: string | null },
+  /** Every address whose rows go. */
+  addresses: string[],
+  now: number,
+  at = always,
+): Promise<Statement[]> {
+  const rows = (when: SQL) => sql`EXISTS (SELECT 1 FROM address_suppressions
+    WHERE ${addressRows(of.productId, of.medium, addresses)} AND created_at ${when})`
+  const gone = rows(sql`<= ${at}`)
+  const stays = rows(sql`> ${at}`)
+  return subscriptionEvent(
+    env,
+    of,
+    'resubscribed',
+    by,
+    who,
+    now,
+    sql`NOT ${ownRow(of, sql`AND s.created_at > ${at}`)} AND NOT ${stays} AND (${ownRow(of)} OR ${gone})`,
+    // Nobody has the address yet.
+    who.userIds.length === 0 ? gone : undefined,
+  )
+}
+
+/**
+ * The statements, for a batch; the last one is the row. Repeating it keeps the
  * first row, so the person's page shows when the person first unsubscribed and how.
  */
-export function suppress(
+export async function suppress(
   env: Bindings,
   recipient: Recipient,
-  source: SuppressionSource,
+  by: ChangedBy,
   now: number,
-) {
-  return getDb(env)
+): Promise<Statements> {
+  const row = getDb(env)
     .insert(suppressions)
-    .values({ ...recipient, source, createdAt: now })
+    .values({
+      ...recipient,
+      source: by === 'agent' ? 'api' : by,
+      createdAt: now,
+    })
     .onConflictDoNothing()
+  const event = await subscriptionEvent(
+    env,
+    recipient,
+    'unsubscribed',
+    by,
+    { userIds: [recipient.userId] },
+    now,
+    sql`NOT ${ownRow(recipient)}`,
+  )
+  return batchOf(...event, row)
 }
 
 /** Whether `unsuppress` has a row to remove, for the log: asked before it runs. */
@@ -117,13 +231,27 @@ export async function hasUnsubscribed(env: Bindings, recipient: Recipient) {
  * The statements that let a person get messages again. The unsubscribe of the
  * address they have now goes too: it would stop them all the same.
  */
-export async function unsuppress(env: Bindings, recipient: Recipient) {
+export async function unsuppress(
+  env: Bindings,
+  recipient: Recipient,
+  by: ChangedBy,
+  now: number,
+): Promise<Statements> {
   const { productId, medium, userId } = recipient
   const addresses = await addressesOf(env, productId, medium, [userId])
-  return [
+  const event = await resubscribedEvent(
+    env,
+    recipient,
+    by,
+    { userIds: [userId] },
+    addresses,
+    now,
+  )
+  return batchOf(
+    ...event,
     getDb(env).delete(suppressions).where(rowOf(recipient)),
     unsuppressAddresses(env, productId, medium, addresses),
-  ] as const
+  )
 }
 
 /** Stops these addresses, in their one spelling. Repeating it keeps the first time. */
@@ -155,45 +283,109 @@ export function unsuppressAddresses(
 }
 
 /**
- * A `STOP` or `START` from these users, written at `at` from `address`. A newer
- * `STOP` moves the row's time forward, so a `START` that arrives late, but was
- * written before it, removes nothing. A `START` also undoes an unsubscribe of
- * the address, or it would change nothing for the person.
+ * A `STOP` or `START` from these users, written at `at` from `address`, or the
+ * same set at the provider. A newer `STOP` moves the row's time forward, so a
+ * `START` that arrives late, but was written before it, removes nothing. A
+ * `START` also undoes an unsubscribe of the address, or it would change nothing
+ * for the person.
+ *
+ * A provider's stop that is older than the last resume there does nothing. A
+ * `STOP` that arrives late does stop: the person wrote it to this product.
  */
 export async function applyReply(
   env: Bindings,
-  { productId, medium }: Omit<Recipient, 'userId'>,
-  { userIds, address }: { userIds: string[]; address: string | null },
+  of: Omit<Recipient, 'userId'>,
+  who: { userIds: string[]; address: string | null },
   stop: boolean,
+  source: 'reply' | 'provider',
   at: number,
+  now: number,
 ): Promise<void> {
-  const ids = JSON.stringify(userIds)
+  const db = getDb(env)
+  const { productId, medium } = of
+  const users = idList(who.userIds)
   if (stop) {
-    await env.DB.prepare(
-      `INSERT INTO suppressions (product_id, medium, user_id, source, created_at)
-       SELECT ?1, ?2, value, 'reply', ?4 FROM json_each(?3) WHERE true
-       ON CONFLICT (product_id, medium, user_id) DO UPDATE SET
-         source = excluded.source, created_at = excluded.created_at
-       WHERE excluded.created_at > suppressions.created_at`,
+    const stops =
+      source === 'provider'
+        ? sql`NOT EXISTS (
+            SELECT 1 FROM provider_resumes r
+            WHERE r.product_id = ${productId} AND r.medium = ${medium} AND r.user_id = u.value AND r.at > ${at}
+          )`
+        : sql`true`
+    await db.batch(
+      batchOf(
+        ...(await subscriptionEvent(
+          env,
+          of,
+          'unsubscribed',
+          source,
+          who,
+          now,
+          sql`${stops} AND NOT ${ownRow(of)}`,
+        )),
+        db
+          .insert(suppressions)
+          .select(
+            sql`SELECT ${productId}, ${medium}, u.value, ${source}, ${at} FROM ${users} u WHERE ${stops}`,
+          )
+          .onConflictDoUpdate({
+            target: [
+              suppressions.productId,
+              suppressions.medium,
+              suppressions.userId,
+            ],
+            set: {
+              source: sql`excluded.source`,
+              createdAt: sql`excluded.created_at`,
+            },
+            setWhere: sql`excluded.created_at > ${suppressions.createdAt}`,
+          }),
+      ),
     )
-      .bind(productId, medium, ids, at)
-      .run()
     return
   }
-  const addresses = await addressesOf(env, productId, medium, userIds)
-  if (address !== null) addresses.push(address)
-  await env.DB.batch([
-    env.DB.prepare(
-      `DELETE FROM suppressions
-       WHERE product_id = ?1 AND medium = ?2 AND created_at <= ?4
-         AND user_id IN (SELECT value FROM json_each(?3))`,
-    ).bind(productId, medium, ids, at),
-    env.DB.prepare(
-      `DELETE FROM address_suppressions
-       WHERE product_id = ?1 AND medium = ?2 AND created_at <= ?4
-         AND address IN (SELECT value FROM json_each(?3))`,
-    ).bind(productId, medium, JSON.stringify(addresses), at),
-  ])
+  const addresses = await addressesOf(env, productId, medium, who.userIds)
+  if (who.address !== null) addresses.push(who.address)
+  await db.batch(
+    batchOf(
+      ...(await resubscribedEvent(env, of, source, who, addresses, now, at)),
+      db
+        .delete(suppressions)
+        .where(
+          and(
+            eq(suppressions.productId, productId),
+            eq(suppressions.medium, medium),
+            lte(suppressions.createdAt, at),
+            sql`${suppressions.userId} IN (SELECT u.value FROM ${users} u)`,
+          ),
+        ),
+      db
+        .delete(addressSuppressions)
+        .where(
+          and(
+            addressRows(productId, medium, addresses),
+            lte(addressSuppressions.createdAt, at),
+          ),
+        ),
+      ...(source === 'provider'
+        ? [
+            db
+              .insert(providerResumes)
+              .select(
+                sql`SELECT ${productId}, ${medium}, u.value, ${at} FROM ${users} u WHERE true`,
+              )
+              .onConflictDoUpdate({
+                target: [
+                  providerResumes.productId,
+                  providerResumes.medium,
+                  providerResumes.userId,
+                ],
+                set: { at: sql`max(${providerResumes.at}, excluded.at)` },
+              }),
+          ]
+        : []),
+    ),
+  )
 }
 
 export type Unsubscribed = {

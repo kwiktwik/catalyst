@@ -234,8 +234,9 @@ function MessageEvents({ id }: { id: string }) {
         <h2 className="text-base font-semibold">Message events</h2>
         <p className="mt-1 text-muted">
           Catalyst posts to this URL when a message is sent, delivered, read,
-          failed or skipped, signed with your secret. Without a URL nothing is
-          posted. Saving sends a signed ping that must be answered with a 2xx.
+          failed or skipped, and when a person unsubscribes or subscribes again,
+          signed with your secret. Without a URL nothing is posted. Saving sends
+          a signed ping that must be answered with a 2xx.
         </p>
       </div>
       {stored.isError ? (

@@ -386,7 +386,7 @@ const channelTools: Tool[] = [
     name: 'get_channel_setup',
     title: 'Get a channel’s callback setup',
     description:
-      'What to paste at the provider so it reports deliveries and replies: the callback address, the steps and what is missing. The verify token is not in it; the person copies that from the channel’s page. Only for kinds with "callback": true.',
+      'What to paste at the provider so it reports deliveries, replies and the stops people set there: the callback address, the steps and what is missing. The verify token is not in it; the person copies that from the channel’s page. Only for kinds with "callback": true.',
     input: z.strictObject({ channel_id: id('the id of a channel') }),
     ifNotFound: `${channelIds} Only kinds with "callback": true in list_channel_kinds take updates.`,
     async run(context, input) {

@@ -62,6 +62,8 @@ export const limits = {
   /** Conditions inside conditions. */
   conditionLevelsPerFlow: 3,
   exitEventsPerFlow: 5,
+  /** How long someone who entered a flow may be kept from entering again. A run is kept for `minRetentionDays`, a day longer. */
+  noReentrySeconds: { min: 60, max: 30 * 24 * 60 * 60 },
   /** What the People view of a flow counts back. An event, and its run, is kept at least this long. */
   flowPeopleDays: 30,
   /** All waits on one path through a flow. An event is kept for `minRetentionDays`, a day longer. */
