@@ -12,6 +12,7 @@ import {
   useReadAgain,
 } from '../changes'
 import { messageProblem, templatesQuery } from '../message-editor'
+import { useMessageConditionsOn } from '../pages/Product'
 import type { Channel, Kind, SeenEventName } from '../rules/model'
 import { usePreview } from '../rules/preview'
 import {
@@ -188,6 +189,7 @@ export function FlowBuilder({
   const navigate = useNavigate()
   const wide = useWide()
   const copyBlock = useCopyBlock(productId)
+  const asksMessages = useMessageConditionsOn()
   const { look, choose } = useLook()
   const auto = useAutosave(productId, flow)
   const { name, draft } = auto
@@ -475,7 +477,17 @@ export function FlowBuilder({
       case 'condition':
         return {
           title: `Step ${number}: Condition`,
-          body: <ConditionPanel {...common} {...inputs} step={step} />,
+          body: (
+            <ConditionPanel
+              {...common}
+              {...inputs}
+              step={step}
+              draft={draft}
+              channels={channels}
+              kinds={kinds}
+              asksMessages={asksMessages}
+            />
+          ),
         }
       case 'message':
         return {

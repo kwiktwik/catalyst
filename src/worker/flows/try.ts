@@ -1,11 +1,14 @@
 import { type ChannelAdapter, getChannel } from '../channels'
 import type { Bindings } from '../env'
 import {
+  assumedSentence,
   conditionSentence,
   enteredRecentlySentence,
   eventConditionSentence,
   exitEventSentence,
   type Fix,
+  messageFoundSentence,
+  reachFoundSentence,
   tooOldForFlowSentence,
 } from '../explain'
 import { isoTime } from '../http'
@@ -14,6 +17,7 @@ import { laterUnlessEvent } from '../pipeline/dispatch'
 import { type Condition, type MatchInput, tooOld } from '../pipeline/match'
 import type { PreviewField } from '../pipeline/message'
 import { ruleOutcome } from '../pipeline/outcomes'
+import { reachOn } from '../reach'
 import {
   fillMessage,
   messageStops,
@@ -24,7 +28,9 @@ import {
 } from '../rule-check'
 import { opensAt, type SendHours } from '../send-hours'
 import type { ChannelRow } from '../services/channels'
-import type { Flow, FlowStep, StepCondition } from './definition'
+import type { DraftStep, Flow, FlowStep, StepCondition } from './definition'
+import { type MessageState, messageHolds } from './walk'
+import { messageName } from './words'
 
 /**
  * Test: the way one stored event would take its person through a flow, if
@@ -64,6 +70,8 @@ export type PathStep =
       type: 'condition'
       took: 'yes' | 'no'
       checks: Checked[]
+      /** What Test takes the messages for that it asks about, `null` when it asks for none. */
+      note: string | null
     }
   | { step_id: string; type: 'end' }
 
@@ -166,7 +174,31 @@ export async function tryFlow(
     })
   }
 
+  /** The messages on the path so far: whether they would send. */
+  const sends = new Map<string, boolean>()
+  const nameOf = (stepId: string) =>
+    messageName(flow.steps as DraftStep[], stepId)
+
   async function check(condition: StepCondition): Promise<Checked> {
+    if ('message' in condition) {
+      const { message: asked, op } = condition
+      const state: MessageState = sends.get(asked) ? 'delivered' : 'not_sent'
+      return messageHolds(op, state)
+        ? { holds: true, sentence: null }
+        : {
+            holds: false,
+            sentence: messageFoundSentence(nameOf(asked), state),
+          }
+    }
+    if ('medium' in condition) {
+      const { medium, transactional } = condition
+      const who = { productId, userId: event.userId }
+      const found = await reachOn(env, who, input.traits, medium)
+      const state = transactional ? found.transactional : found.marketing
+      return state === 'reachable'
+        ? { holds: true, sentence: null }
+        : { holds: false, sentence: reachFoundSentence(medium, state) }
+    }
     const sentence = !('event' in condition)
       ? failedValue(condition, input)
       : (await happened(condition.event)) === (condition.op === 'happened')
@@ -232,13 +264,28 @@ export async function tryFlow(
         case 'wait':
           path.push({ step_id: step.id, type: 'wait', seconds: step.seconds })
           break
-        case 'message':
-          path.push(await message(step))
+        case 'message': {
+          const at = await message(step)
+          sends.set(step.id, at.type === 'message' && at.stops.length === 0)
+          path.push(at)
           break
+        }
         case 'condition': {
           const checks = await Promise.all(step.all.map(check))
           const took = checks.every(({ holds }) => holds) ? 'yes' : 'no'
-          path.push({ step_id: step.id, type: 'condition', took, checks })
+          const asked = step.all.flatMap((one) =>
+            'message' in one ? [one.message] : [],
+          )
+          const notes = [...new Set(asked)].map((id) =>
+            assumedSentence(nameOf(id), sends.get(id) === true),
+          )
+          path.push({
+            step_id: step.id,
+            type: 'condition',
+            took,
+            checks,
+            note: notes.join(' ') || null,
+          })
           if (!(await walk(step[took]))) return false
           break
         }

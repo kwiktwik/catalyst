@@ -346,25 +346,58 @@ export function transactionalSteps(steps: DraftStep[]): string[] {
   )
 }
 
-/** With the part switched off no message becomes transactional. One that is, in the draft or as published, stays so. */
-async function checkKinds(
+/** The entries about messages and mediums among these steps, each with its step. */
+function messageConditions(steps: DraftStep[]) {
+  return [...allSteps(steps)].flatMap((step) =>
+    step.type === 'condition'
+      ? step.all
+          .filter(
+            (one) => one.message !== undefined || one.medium !== undefined,
+          )
+          .map((one) => ({ step_id: step.id, entry: JSON.stringify(one) }))
+      : [],
+  )
+}
+
+/**
+ * With a part switched off nobody can set what belongs to it: no message
+ * becomes transactional, and no condition asks about a message or a medium.
+ * What has it already, in the draft or as published, stays so.
+ */
+async function checkSwitches(
   env: Bindings,
   draft: FlowDraft,
   row: FlowRow | null,
 ): Promise<void> {
-  if (previewOn(env, 'transactional')) return
-  const marked = transactionalSteps(draft.steps)
-  if (marked.length === 0) return
+  const marked = previewOn(env, 'transactional')
+    ? []
+    : transactionalSteps(draft.steps)
+  const asked = previewOn(env, 'message_conditions')
+    ? []
+    : messageConditions(draft.steps)
+  if (marked.length + asked.length === 0) return
   const published = row && (await lastPublished(env, row))
-  const before = new Set([
-    ...(row ? transactionalSteps(draftOf(row).steps) : []),
-    ...(published
-      ? transactionalSteps(published.definition.steps as DraftStep[])
-      : []),
-  ])
-  const step_id = marked.find((id) => !before.has(id))
-  if (step_id === undefined) return
-  throw new Refusal(400, 'invalid_transactional', transactionalOff, { step_id })
+  const before = [
+    ...(row ? draftOf(row).steps : []),
+    ...((published?.definition.steps ?? []) as DraftStep[]),
+  ]
+  const wasMarked = new Set(transactionalSteps(before))
+  const newlyMarked = marked.find((id) => !wasMarked.has(id))
+  if (newlyMarked !== undefined) {
+    throw new Refusal(400, 'invalid_transactional', transactionalOff, {
+      step_id: newlyMarked,
+    })
+  }
+  const wasAsked = new Set(messageConditions(before).map((one) => one.entry))
+  const newlyAsked = asked.find(({ entry }) => !wasAsked.has(entry))
+  if (newlyAsked) {
+    throw new Refusal(
+      400,
+      'invalid_condition',
+      'Conditions about a message or about where a person can be reached are switched off in this installation.',
+      { step_id: newlyAsked.step_id },
+    )
+  }
 }
 
 export async function createFlow(
@@ -375,20 +408,20 @@ export async function createFlow(
   {
     sourceRuleId = null,
     requestId = null,
-    keepsKind = false,
+    keepsParts = false,
   }: {
     /** The rule it is made from (`convert.ts`), which has at most one flow. */
     sourceRuleId?: string | null
     /** An agent's own id for the call: the same one again answers with the flow it made first. */
     requestId?: string | null
-    /** The messages come from a rule or flow, each with the kind it has there. */
-    keepsKind?: boolean
+    /** It comes from a rule or flow, and keeps what it has there of parts that are switched off. */
+    keepsParts?: boolean
   } = {},
 ) {
   const first = await madeBefore(env, productId, requestId)
   if (first) return first
   const draft = readDraft(body.draft ?? {})
-  if (!keepsKind) await checkKinds(env, draft, null)
+  if (!keepsParts) await checkSwitches(env, draft, null)
   const now = Date.now()
   const row: FlowRow = {
     id: `flow_${crypto.randomUUID()}`,
@@ -493,7 +526,7 @@ export async function copyFlow(
       name: row.name,
       draft: { ...draft, steps: withoutChannels(draft.steps) },
     },
-    { keepsKind: true },
+    { keepsParts: true },
   )
   return { flow, product: target }
 }
@@ -515,7 +548,7 @@ export async function updateFlow(
   }
   const name = body.name === undefined ? row.name : checkName(body.name)
   const read = body.draft === undefined ? null : readDraft(body.draft)
-  if (read) await checkKinds(env, read, row)
+  if (read) await checkSwitches(env, read, row)
   const draft = read ? JSON.stringify(read) : row.draft
   const fields = [
     ...(name === row.name ? [] : ['name']),

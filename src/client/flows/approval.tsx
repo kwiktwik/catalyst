@@ -31,10 +31,13 @@ type FlowView = NonNullable<ApprovalView['flow']>
 /** The steps to read, numbered as the messages beside them. */
 function StepOutline({
   steps,
+  all,
   numbers,
   ...names
 }: {
   steps: DraftStep[]
+  /** The steps of the whole flow. */
+  all: DraftStep[]
   numbers: ReadonlyMap<string, number>
   channels: Channel[]
   kinds: Kind[]
@@ -47,7 +50,7 @@ function StepOutline({
             <StepIcon icon={step.type} />
             <span className="min-w-0 [overflow-wrap:anywhere]">
               {numbers.get(step.id)}.{' '}
-              {stepWords(step, names.channels, names.kinds).title}
+              {stepWords(step, names.channels, names.kinds, all).title}
             </span>
           </p>
           {step.type === 'condition'
@@ -63,6 +66,7 @@ function StepOutline({
                   <StepOutline
                     {...names}
                     steps={step[side]}
+                    all={all}
                     numbers={numbers}
                   />
                 </div>
@@ -209,6 +213,7 @@ export function FlowDetails({
           <h3 className="font-medium">Steps</h3>
           <StepOutline
             steps={next.steps}
+            all={next.steps}
             numbers={numbers}
             channels={channels}
             kinds={kinds}
@@ -247,7 +252,7 @@ export function FlowDetails({
               >
                 <h3 className="font-medium [overflow-wrap:anywhere]">
                   Step {numbers.get(step.id)}:{' '}
-                  {stepWords(step, channels, kinds).title}
+                  {stepWords(step, channels, kinds, next.steps).title}
                 </h3>
                 {step.send_hours ? (
                   <p>Goes out {sendHoursWords(step.send_hours)}.</p>

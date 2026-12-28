@@ -12,9 +12,14 @@ import {
   type SuppressionSource,
 } from '../db/schema'
 import type { Bindings } from '../env'
-import type { FlowMoment } from '../explain'
-import type { Flow } from '../flows/definition'
-import { findStep } from '../flows/walk'
+import {
+  type FlowMoment,
+  messageFoundSentence,
+  reachFoundSentence,
+} from '../explain'
+import type { DraftStep, Flow } from '../flows/definition'
+import { findStep, type MessageState, type ReachState } from '../flows/walk'
+import { conditionTextIn, messageName } from '../flows/words'
 import { isoTime } from '../http'
 import { limits } from '../limits'
 import { isMessage } from '../pipeline/converted'
@@ -222,12 +227,31 @@ function momentOf(
   flow: Flow,
   stepId: string,
   result: string,
+  /** `flow_run_steps.found`. */
+  found: string | null,
 ): FlowMoment | null {
   const step = findStep(flow.steps, stepId)
+  const steps = flow.steps as DraftStep[]
   if (step?.type === 'wait') return { what: 'waited', seconds: step.seconds }
-  return step?.type === 'condition'
-    ? { what: 'checked', conditions: step.all, held: result === 'yes' }
-    : null
+  if (step?.type !== 'condition') return null
+  // Written by `advanceRun` only.
+  const states = JSON.parse(found ?? '[]') as (string | null)[]
+  return {
+    what: 'checked',
+    asked: step.all.map(conditionTextIn(steps)).join(' and '),
+    held: result === 'yes',
+    found: step.all.flatMap((one, index) => {
+      const state = states[index]
+      if (state == null) return []
+      if ('message' in one) {
+        const name = messageName(steps, one.message)
+        return [messageFoundSentence(name, state as MessageState)]
+      }
+      return 'medium' in one
+        ? [reachFoundSentence(one.medium, state as ReachState)]
+        : []
+    }),
+  }
 }
 
 /** The flow items of one page, by `<type>.<id>`. */
@@ -256,7 +280,7 @@ async function flowItems(
        LEFT JOIN flows f ON f.id = r.flow_id WHERE r.product_id = ?1`,
     ).bind(productId, idsOf('flow_in', 'run_over')),
     env.DB.prepare(
-      `SELECT one.value AS id, s.step_id, s.result, r.version_id, ${of}
+      `SELECT one.value AS id, s.step_id, s.result, s.found, r.version_id, ${of}
        FROM json_each(?2) one CROSS JOIN flow_run_steps s ON s.rowid = CAST(one.value AS INTEGER)
        CROSS JOIN flow_runs r ON r.id = s.run_id
        LEFT JOIN flows f ON f.id = r.flow_id WHERE s.product_id = ?1`,
@@ -282,6 +306,7 @@ async function flowItems(
         id: string
         step_id: string
         result: string
+        found: string | null
         version_id: string
       })[]
     ).map((step) => [step.id, step]),
@@ -315,7 +340,11 @@ async function flowItems(
     }
     if (row.type === 'flow_step' && step) {
       const flow = flowOf.get(step.version_id)
-      add(row, step, flow ? momentOf(flow, step.step_id, step.result) : null)
+      add(
+        row,
+        step,
+        flow ? momentOf(flow, step.step_id, step.result, step.found) : null,
+      )
     }
   }
   return items

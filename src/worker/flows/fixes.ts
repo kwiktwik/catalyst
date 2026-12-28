@@ -1,7 +1,7 @@
 import { flowEntries } from '../db/schema'
 import { limits } from '../limits'
 import type { FlowProblem } from './check'
-import { stepTypes } from './definition'
+import { messageOps, stepTypes } from './definition'
 
 /** How to correct a problem of a flow's definition, for an agent that wrote it (docs/MCP.md, "Flows"). */
 
@@ -51,7 +51,7 @@ function fixOf({ step_id, field }: FlowProblem): string {
     case 'transactional':
       return 'Set transactional to true or false, or leave it out for a marketing message.'
     case 'all':
-      return `Send all as a list of 1 to ${limits.conditionsPerRule}, each ${valueCondition}, or { "event": "<name>", "op": "happened" or "not_happened" }.`
+      return `Send all as a list of 1 to ${limits.conditionsPerRule}, each ${valueCondition}, or { "event": "<name>", "op": "happened" or "not_happened" }, or { "message": "<id of an earlier message step>", "op": ${messageOps.map((op) => `"${op}"`).join(', ')} }, or { "medium": "<medium of a channel kind>", "op": "reachable", "transactional": true or left out }.`
     case 'size':
       return `Shorten the messages: the whole definition is at most ${limits.flowDraftBytes / 1024} KB.`
     default:

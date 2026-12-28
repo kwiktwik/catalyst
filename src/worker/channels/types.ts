@@ -93,6 +93,8 @@ export type SendResult =
       reason: string
       detail?: string
       channelBroken?: boolean
+      /** The provider did not say what became of it (a timeout, a broken connection), so the message may have gone out. */
+      noAnswer?: true
       /** "Not now for this person": the provider may take the same message in some hours. Needs `saysNotNow`. */
       notNow?: true
       /** The person told the provider that they want no more of these messages. */

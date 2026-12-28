@@ -1,4 +1,4 @@
-import { addressSpelling } from '../addresses'
+import { addressOf, addressSpelling } from '../addresses'
 import {
   type ChannelAdapter,
   type EventRow,
@@ -101,17 +101,6 @@ function parseObject(raw: string | null | undefined): Record<string, unknown> {
   }
 }
 
-/** The address in `traits[recipientTrait]`: a non-empty string, or a number written out. */
-export function addressOf(
-  traits: Record<string, unknown>,
-  trait: string,
-): string | null {
-  const value = traits[trait]
-  if (typeof value === 'string' && value.trim() !== '') return value.trim()
-  if (typeof value === 'number' && Number.isFinite(value)) return String(value)
-  return null
-}
-
 /** Whether the user did the "unless" event after `occurredAt`. */
 export async function laterUnlessEvent(
   env: Bindings,
@@ -142,6 +131,7 @@ async function sendWithTimeout(
         resolve({
           ok: false,
           retryable: true,
+          noAnswer: true,
           reason: `The channel did not answer within ${limits.sendTimeoutMs / 1000} seconds.`,
         }),
       limits.sendTimeoutMs,
@@ -153,6 +143,7 @@ async function sendWithTimeout(
         (error: unknown): SendResult => ({
           ok: false,
           retryable: true,
+          noAnswer: true,
           reason: 'The channel failed with an unexpected error.',
           detail: error instanceof Error ? error.message : undefined,
         }),
@@ -280,21 +271,23 @@ function resultUpdate(
       row.id,
     )
   }
+  // Kept for good: a later refusal says nothing about the try that got no answer.
+  const maybe = result.noAnswer ? 'may_be_sent = 1,' : ''
   if (result.retryable) {
     const delay = retryDelayMs(row.attempts)
     if (delay === null) {
       return env.DB.prepare(
-        `UPDATE deliveries SET status = 'failed', reason = 'retries_exhausted', last_error = ?2, lease_until = NULL, updated_at = ?3
+        `UPDATE deliveries SET ${maybe} status = 'failed', reason = 'retries_exhausted', last_error = ?2, lease_until = NULL, updated_at = ?3
          WHERE id = ?1 AND status = 'sending'`,
       ).bind(row.id, errorText(result), now)
     }
     return env.DB.prepare(
-      `UPDATE deliveries SET status = 'scheduled', reason = NULL, last_error = ?2, due_at = ?3, lease_until = NULL, updated_at = ?4
+      `UPDATE deliveries SET ${maybe} status = 'scheduled', reason = NULL, last_error = ?2, due_at = ?3, lease_until = NULL, updated_at = ?4
        WHERE id = ?1 AND status = 'sending'`,
     ).bind(row.id, errorText(result), now + delay, now)
   }
   return env.DB.prepare(
-    `UPDATE deliveries SET status = 'failed', reason = ?2, last_error = ?3, lease_until = NULL, updated_at = ?4
+    `UPDATE deliveries SET ${maybe} status = 'failed', reason = ?2, last_error = ?3, lease_until = NULL, updated_at = ?4
      WHERE id = ?1 AND status = 'sending'`,
   ).bind(row.id, result.reason, result.detail ?? null, now)
 }

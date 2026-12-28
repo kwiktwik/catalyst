@@ -17,6 +17,7 @@ export { durationLabel, opLabels, plural }
 export type Kind = {
   kind: string
   label: string
+  medium: string
   recipientTrait: string | null
   messageFields: Field[]
   /** The provider's templates can be listed. */

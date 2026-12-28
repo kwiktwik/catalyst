@@ -306,7 +306,12 @@ function Side({
 /** A step with its settings behind it, and its moves behind `⋯`. */
 function StepCard({ step, ...list }: ListProps & { step: DraftStep }) {
   const { draft, way } = list
-  const { title, detail } = stepWords(step, list.channels, list.kinds)
+  const { title, detail } = stepWords(
+    step,
+    list.channels,
+    list.kinds,
+    draft.steps,
+  )
   return (
     <Card
       part={step.id}

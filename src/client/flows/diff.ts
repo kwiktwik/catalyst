@@ -1,6 +1,10 @@
 import type { DraftStep, FlowDraft } from '../../worker/flows/definition'
 import { isSame } from '../../worker/flows/same'
-import { conditionText, durationLabel } from '../../worker/flows/words'
+import {
+  conditionText,
+  conditionTextIn,
+  durationLabel,
+} from '../../worker/flows/words'
 import { retryHoursWords } from '../../worker/retry-hours'
 import { type SendHours, sendHoursWords } from '../../worker/send-hours'
 import { type Difference, kindWords, labelOf, valueText } from '../differences'
@@ -51,9 +55,15 @@ export function flowDifferences(
     label: string,
     a: T,
     b: T,
-    words: (value: T) => string,
+    /** `steps` are all steps of the version the value is from. */
+    words: (value: T, steps: DraftStep[]) => string,
   ) => {
-    if (!isSame(a, b)) rows.push({ label, before: words(a), after: words(b) })
+    if (isSame(a, b)) return
+    rows.push({
+      label,
+      before: words(a, live.steps),
+      after: words(b, next.steps),
+    })
   }
   const name = (event: string) => event || 'Not chosen'
 
@@ -62,7 +72,7 @@ export function flowDifferences(
     'Only when',
     live.trigger.conditions,
     next.trigger.conditions,
-    (list) => list.map(conditionText).join('\n') || 'Every time',
+    (list) => list.map((one) => conditionText(one)).join('\n') || 'Every time',
   )
   compare(
     'One person starts it',
@@ -92,8 +102,8 @@ export function flowDifferences(
     return kinds.find((one) => one.kind === channel?.kind)
   }
   /** The step whole, as a new or removed one is shown. */
-  const whole = (step: DraftStep) => {
-    const { title } = stepWords(step, channels, kinds)
+  const whole = (step: DraftStep, all: DraftStep[]) => {
+    const { title } = stepWords(step, channels, kinds, all)
     if (step.type !== 'message') return title
     const fields = kindOf(step.channel_id)?.messageFields
     return [
@@ -121,7 +131,7 @@ export function flowDifferences(
       rows.push({
         label: `${label}, new`,
         before: 'Not there',
-        after: whole(step),
+        after: whole(step, next.steps),
       })
       return
     }
@@ -132,8 +142,8 @@ export function flowDifferences(
       )
     }
     if (step.type === 'condition' && was.type === 'condition') {
-      compare(`${label}, checks`, was.all, step.all, (all) =>
-        all.map(conditionText).join('\nand '),
+      compare(`${label}, checks`, was.all, step.all, (all, steps) =>
+        all.map(conditionTextIn(steps)).join('\nand '),
       )
     }
     if (step.type === 'message' && was.type === 'message') {
@@ -179,22 +189,27 @@ export function flowDifferences(
     if (kept.has(step.id)) return
     rows.push({
       label: `Step ${index + 1} before, removed`,
-      before: whole(step),
+      before: whole(step, live.steps),
       after: 'Not there',
     })
   })
   if (!isSame(shapeOf(live.steps, kept), shapeOf(next.steps, kept))) {
-    const outline = (steps: DraftStep[], all: DraftStep[], into = ''): string =>
+    const outline = (
+      steps: DraftStep[],
+      all: DraftStep[],
+      whole: DraftStep[],
+      into = '',
+    ): string =>
       steps
         .map((step) => {
-          const line = `${into}${all.indexOf(step) + 1}. ${stepWords(step, channels, kinds).title}`
+          const line = `${into}${all.indexOf(step) + 1}. ${stepWords(step, channels, kinds, whole).title}`
           if (step.type !== 'condition') return line
           return [
             line,
             ...(['yes', 'no'] as const).map((side) =>
               step[side].length === 0
                 ? ''
-                : `${into}   ${side === 'yes' ? 'Yes' : 'No'}:\n${outline(step[side], all, `${into}   `)}`,
+                : `${into}   ${side === 'yes' ? 'Yes' : 'No'}:\n${outline(step[side], all, whole, `${into}   `)}`,
             ),
           ]
             .filter(Boolean)
@@ -203,8 +218,8 @@ export function flowDifferences(
         .join('\n')
     rows.push({
       label: 'Order of the steps',
-      before: outline(live.steps, before),
-      after: outline(next.steps, after),
+      before: outline(live.steps, before, live.steps),
+      after: outline(next.steps, after, next.steps),
     })
   }
   return rows

@@ -78,7 +78,7 @@ export async function convertRule(
   try {
     const flow = await createFlow(env, productId, actor, body, {
       sourceRuleId: ruleId,
-      keepsKind: true,
+      keepsParts: true,
     })
     return { flow, made: true }
   } catch (error) {

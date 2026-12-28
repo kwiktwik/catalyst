@@ -1,6 +1,6 @@
 import type { Field } from '../../worker/channels/types'
 import type { DraftStep, FlowDraft } from '../../worker/flows/definition'
-import { conditionText, durationLabel } from '../../worker/flows/words'
+import { conditionTextIn, durationLabel } from '../../worker/flows/words'
 import { sendHoursWords } from '../../worker/send-hours'
 
 /** The parts of a flow in words, for the builder and the approval page. */
@@ -40,6 +40,8 @@ export function stepWords(
   step: DraftStep,
   channels: StepChannel[],
   kinds: StepKind[],
+  /** All steps of the flow: a condition calls a message by its number. */
+  all: DraftStep[],
 ): { title: string; detail: string | null } {
   switch (step.type) {
     case 'wait':
@@ -68,7 +70,7 @@ export function stepWords(
         title:
           step.all.length === 0
             ? 'If'
-            : `If ${step.all.map(conditionText).join(' and ')}`,
+            : `If ${step.all.map(conditionTextIn(all)).join(' and ')}`,
         detail: null,
       }
     case 'end':

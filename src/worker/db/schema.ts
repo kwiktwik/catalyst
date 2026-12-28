@@ -451,6 +451,8 @@ export const flowRunSteps = sqliteTable(
     productId: text('product_id').notNull(),
     userId: text('user_id').notNull(),
     result: text('result').notNull(),
+    /** What a condition found of messages and mediums, as JSON: one for each of its entries (`flows/walk.ts`). */
+    found: text('found'),
     createdAt: integer('created_at', { mode: 'number' }).notNull(),
   },
   (table) => [
@@ -815,6 +817,10 @@ export const deliveries = sqliteTable(
     countedTo: text('counted_to'),
     /** The kind of its rule or step (`rules.transactional`). */
     transactional: integer('transactional', { mode: 'boolean' })
+      .notNull()
+      .default(false),
+    /** A try ended without an answer, so it may have gone out whatever its status says. A flow then sends nothing in its place. */
+    mayBeSent: integer('may_be_sent', { mode: 'boolean' })
       .notNull()
       .default(false),
   },

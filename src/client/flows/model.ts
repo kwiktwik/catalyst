@@ -171,6 +171,7 @@ export function agentTaskOf(
     ...steps.flatMap((step) => (step.type === 'condition' ? step.all : [])),
   ]
   const messages = steps.filter((step) => step.type === 'message')
+  const mediums = conditions.map((one) => one.medium)
   const event = draft.trigger.event || '<the event that starts it>'
   const prompt = buildFlowPrompt({
     origin: window.location.origin,
@@ -184,11 +185,13 @@ export function agentTaskOf(
       ],
       paths: conditions.map((one) => one.path ?? ''),
       messages: messages.map((step) => step.message),
-      recipientTraits: messages.flatMap((step) => {
-        const channel = channels.find((one) => one.id === step.channel_id)
-        const kind = kinds.find((one) => one.kind === channel?.kind)
-        return kind?.recipientTrait ? [kind.recipientTrait] : []
-      }),
+      recipientTraits: [
+        ...messages.map((step) => {
+          const channel = channels.find((one) => one.id === step.channel_id)
+          return kinds.find((one) => one.kind === channel?.kind)
+        }),
+        ...kinds.filter((one) => mediums.includes(one.medium)),
+      ].flatMap((kind) => kind?.recipientTrait ?? []),
     },
   })
   return flowTask({ id, event }, prompt)

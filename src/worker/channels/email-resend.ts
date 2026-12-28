@@ -124,12 +124,18 @@ const brokenKeyNames = new Set([
 /** The table in docs/CHANNELS.md, kind `email_resend`. */
 export function resultOf(answer: Answer): SendResult {
   if (answer.kind === 'timeout') {
-    return { ok: false, retryable: true, reason: timeoutSentence }
+    return {
+      ok: false,
+      retryable: true,
+      noAnswer: true,
+      reason: timeoutSentence,
+    }
   }
   if (answer.kind === 'network') {
     return {
       ok: false,
       retryable: true,
+      noAnswer: true,
       reason: networkSentence(answer.message),
     }
   }
@@ -148,7 +154,15 @@ export function resultOf(answer: Answer): SendResult {
     status >= 500 ||
     (status === 409 && error.name === 'concurrent_idempotent_requests')
   ) {
-    return { ok: false, retryable: true, reason, detail }
+    // Still in flight, or a gateway in front of Resend got no answer either.
+    const silent = status === 409 || status === 502 || status === 504
+    return {
+      ok: false,
+      retryable: true,
+      reason,
+      detail,
+      ...(silent ? { noAnswer: true as const } : {}),
+    }
   }
   if (status === 401 || (status === 403 && brokenKeyNames.has(error.name))) {
     return { ok: false, retryable: false, reason, detail, channelBroken: true }

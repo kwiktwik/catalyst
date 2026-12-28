@@ -11,10 +11,17 @@ import { Refusal } from '../services/refusal'
  * `check.ts` finds the rest.
  */
 
-/** One value to look at, as typed so far. `event` makes it an `EventCondition`. */
+/**
+ * One thing to look at, as typed so far. `event` makes it an `EventCondition`,
+ * `message` a `MessageCondition` and `medium` a `ReachCondition`.
+ */
 export type DraftCondition = {
   path?: string
   event?: string
+  message?: string
+  medium?: string
+  /** Of a `ReachCondition`. */
+  transactional?: true
   op?: string
   value?: Scalar
 }
@@ -62,7 +69,32 @@ export const eventOps = ['happened', 'not_happened'] as const
 /** Whether the person did this event since entering the flow. */
 export type EventCondition = { event: string; op: (typeof eventOps)[number] }
 
-export type StepCondition = Condition | EventCondition
+export const messageOps = [
+  'sent',
+  'not_sent',
+  'delivered',
+  'not_delivered',
+  'read',
+  'not_read',
+] as const
+
+export type MessageOp = (typeof messageOps)[number]
+
+/** What became of an earlier message of the same flow: the id of its step. */
+export type MessageCondition = { message: string; op: MessageOp }
+
+/**
+ * Whether the person has an address on the medium, and nothing stops a
+ * marketing message to it, or with `transactional` a transactional one.
+ */
+export type ReachCondition = {
+  medium: string
+  op: 'reachable'
+  transactional?: true
+}
+
+export type StepCondition =
+  Condition | EventCondition | MessageCondition | ReachCondition
 
 export type FlowStep =
   | { id: string; type: 'wait'; seconds: number }
@@ -137,9 +169,11 @@ function readCondition(item: unknown, problem: () => void): DraftCondition {
     wrong = true
   }
   const condition: DraftCondition = {}
-  for (const key of ['path', 'event', 'op'] as const) {
+  for (const key of ['path', 'event', 'message', 'medium', 'op'] as const) {
     if (item[key] != null) condition[key] = readText(item[key], bad)
   }
+  if (item.transactional === true) condition.transactional = true
+  else if (item.transactional != null && item.transactional !== false) bad()
   const { value } = item
   if (
     typeof value === 'string' ||
@@ -163,7 +197,7 @@ function readConditions(
       readCondition(item, () =>
         note(
           `${field}.${index}`,
-          'send each condition as { path, op, value } or { event, op }, with text, a number, true or false as the value.',
+          'send each condition as { path, op, value }, { event, op }, { message, op } or { medium, op, transactional }, with text, a number, true or false as the value.',
         ),
       ),
   )

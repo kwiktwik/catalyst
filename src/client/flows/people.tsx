@@ -136,6 +136,7 @@ type Counted = { waiting: number; passed: number }
 function PlainStep({
   step,
   counted,
+  all,
   channels,
   kinds,
   open,
@@ -143,12 +144,13 @@ function PlainStep({
 }: {
   step: DraftStep
   counted: Counted | undefined
+  all: DraftStep[]
   channels: Channel[]
   kinds: Kind[]
   open: string | null
   onOpen: (stepId: string) => void
 }) {
-  const { title, detail } = stepWords(step, channels, kinds)
+  const { title, detail } = stepWords(step, channels, kinds, all)
   const { waiting, passed } = counted ?? { waiting: 0, passed: 0 }
   return (
     <Card
@@ -264,7 +266,7 @@ export function FlowPeople({
   const waitWords = (seconds: number | null) =>
     seconds === null ? 'Wait' : `Wait ${durationLabel(seconds)}`
   const title = step
-    ? stepWords(step, channels, kinds).title
+    ? stepWords(step, channels, kinds, definition.steps).title
     : waitWords(before?.wait_seconds ?? null)
   const { trigger } = definition
 
@@ -288,6 +290,7 @@ export function FlowPeople({
     <PlainStep
       step={one}
       counted={counts.get(one.id)}
+      all={definition.steps}
       channels={channels}
       kinds={kinds}
       open={open}

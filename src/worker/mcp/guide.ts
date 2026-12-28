@@ -48,6 +48,16 @@ function kindHelp({ env }: ToolContext, where: string): string[] {
   ]
 }
 
+/** What else a condition step may ask. Nothing while that part is switched off. */
+function askHelp({ env }: ToolContext): string[] {
+  if (!previewOn(env, 'message_conditions')) return []
+  return [
+    'It may also ask what became of a message before it in the same flow: { "message": "<id of its step>", "op": sent, not_sent, delivered, not_delivered, read or not_read }. Everyone who comes to the condition must have passed that message. "not_sent" holds when it was skipped, failed, or has not gone out yet; one that has not gone out yet is then stopped, so nobody gets both. Put a wait between the message and the condition. "delivered" and "read" need a channel whose provider reports them.',
+    'And whether the person can be reached: { "medium": "<medium of a channel kind>", "op": "reachable" } for a marketing message, with "transactional": true for a transactional one. It holds when they have an address there and nothing stops that kind of message.',
+    'So a message on a second channel goes to those the first did not reach: message, wait, condition with not_sent, and the second message in "yes".',
+  ]
+}
+
 /** The text for a step, and how to see that it is done. */
 export async function guideFor(
   context: ToolContext,
@@ -249,6 +259,7 @@ export async function flowGuide(
       '  - "end": the person leaves here.',
       '',
       'A condition looks at a value: { "path": "properties.total" or "traits.plan", "op": eq, neq, gt, gte, lt, lte, contains, exists or not_exists, "value" }. Inside a condition step it may also ask what the person did since they came in: { "event", "op": "happened" or "not_happened" }.',
+      ...askHelp(context),
       '',
       ...templateHelp.map((line) => line.replace('the rule', 'the flow')),
       ...kindHelp(context, 'on its step'),

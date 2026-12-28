@@ -219,22 +219,23 @@ For a channel with provider templates the message is a picker with one input per
 
 Every sentence and its fix are in `src/worker/explain.ts`, the one place: screens and anything else that explains a message read them there. A code that is not in its `reasons` fails `test/explain.test.ts`, so add a new code there first. A `reason` that is not a code is a sentence already, the channel's own or one of `failures` in the same file, and is shown as it is.
 
-| `reason`                                                                                   | Written when                                                                        | The fix opens |
-| ------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------- | ------------- |
-| `rule_off`                                                                                 | The rule is off or deleted                                                          | the rule      |
-| `channel_removed`                                                                          | The rule's channel was removed                                                      | the rule      |
-| `unless_event_happened`                                                                    | The user did the "unless" event since                                               | the rule      |
-| `no_address`                                                                               | The user has no value for the kind's trait                                          | the person    |
-| `unsubscribed`                                                                             | The person unsubscribed from the medium                                             | the person    |
-| `missing_variable`                                                                         | A variable has no value and no default                                              | the rule      |
-| `frequency_cap`                                                                            | The person already got as many messages as the product's cap allows                 | Settings      |
-| `invalid_address`                                                                          | The provider says the address is not valid                                          | the person    |
-| `provider_rejected`                                                                        | The provider refused the message (no built-in kind writes it)                       | the rule      |
-| `provider_unavailable`                                                                     | The provider could not be reached (no built-in kind writes it)                      | the channel   |
-| `retries_exhausted`                                                                        | The sixth attempt failed                                                            | the channel   |
-| `outcome_unknown`                                                                          | A send was cut off, and the kind cannot tell a repeat from a new message            | the person    |
-| `exit_event_happened`, `flow_off`, `held_too_long`, `removed_from_flow`, `version_stopped` | Only on a flow's message, or on one of a rule that a flow took over (docs/FLOWS.md) | the person    |
-| anything else                                                                              | The provider's own answer                                                           | the channel   |
+| `reason`                                                                                   | Written when                                                                                                            | The fix opens |
+| ------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------- | ------------- |
+| `rule_off`                                                                                 | The rule is off or deleted                                                                                              | the rule      |
+| `channel_removed`                                                                          | The rule's channel was removed                                                                                          | the rule      |
+| `unless_event_happened`                                                                    | The user did the "unless" event since                                                                                   | the rule      |
+| `no_address`                                                                               | The user has no value for the kind's trait                                                                              | the person    |
+| `unsubscribed`                                                                             | The person unsubscribed from the medium                                                                                 | the person    |
+| `missing_variable`                                                                         | A variable has no value and no default                                                                                  | the rule      |
+| `frequency_cap`                                                                            | The person already got as many messages as the product's cap allows                                                     | Settings      |
+| `invalid_address`                                                                          | The provider says the address is not valid                                                                              | the person    |
+| `provider_rejected`                                                                        | The provider refused the message (no built-in kind writes it)                                                           | the rule      |
+| `provider_unavailable`                                                                     | The provider could not be reached (no built-in kind writes it)                                                          | the channel   |
+| `retries_exhausted`                                                                        | The sixth attempt failed                                                                                                | the channel   |
+| `outcome_unknown`                                                                          | A send was cut off, and the kind cannot tell a repeat from a new message                                                | the person    |
+| `replaced`                                                                                 | Only on a flow's message: a condition found that it had not gone out, and the person went the other way (docs/FLOWS.md) | the person    |
+| `exit_event_happened`, `flow_off`, `held_too_long`, `removed_from_flow`, `version_stopped` | Only on a flow's message, or on one of a rule that a flow took over (docs/FLOWS.md)                                     | the person    |
+| anything else                                                                              | The provider's own answer                                                                                               | the channel   |
 
 A fix never points at something that is gone: a removed channel's fix opens the rule, and a deleted rule's fix offers a new one.
 

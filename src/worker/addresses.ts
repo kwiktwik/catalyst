@@ -3,6 +3,17 @@ import type { Bindings } from './env'
 
 /** Finding people by the address a channel kind sends to. */
 
+/** The address in `traits[recipientTrait]`: a non-empty string, or a number written out. */
+export function addressOf(
+  traits: Record<string, unknown>,
+  trait: string,
+): string | null {
+  const value = traits[trait]
+  if (typeof value === 'string' && value.trim() !== '') return value.trim()
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value)
+  return null
+}
+
 /** The kind's one spelling of an address, or `null` when it is not one. */
 export function addressSpelling(
   adapter: ChannelAdapter,
