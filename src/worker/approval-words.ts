@@ -11,7 +11,7 @@ export type ApprovalSubject = {
   target_name: string | null
   /** `null` for anything but a person, and once that person was deleted. */
   user_id: string | null
-  /** Of a resubscribe. */
+  /** Of a resubscribe, and of an address to allow again. */
   medium?: string | null
   /** Of a publish: the flow was on already, so this only changes it. */
   was_on?: boolean
@@ -70,7 +70,12 @@ const words: Record<
   resubscribe_person: {
     ask: (name) => `resubscribe ${name}`,
     button: 'Resubscribe',
-    done: 'The person gets these messages again.',
+    done: 'The person is subscribed again.',
+  },
+  allow_address: {
+    ask: (name) => `allow the address of ${name} again, which bounced`,
+    button: 'Allow address',
+    done: 'Messages go to the address again.',
   },
   delete_person: {
     ask: (name) => `delete ${name}`,
@@ -82,6 +87,10 @@ const words: Record<
 /** `turn on "Cart reminder"`: what follows "Claude asks to". */
 export function approvalAsk(subject: ApprovalSubject): string {
   const { action, target_name, user_id, medium } = subject
+  if (action === 'allow_address') {
+    const person = user_id === null ? 'a person' : `the person ${user_id}`
+    return `${words[action].ask(person)}${medium ? `, on ${medium}` : ''}`
+  }
   if (action === 'delete_person' || action === 'resubscribe_person') {
     const person = user_id === null ? 'a person' : `the person ${user_id}`
     return `${words[action].ask(person)}${medium ? ` to ${medium}` : ''}`

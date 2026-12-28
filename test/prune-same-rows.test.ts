@@ -42,6 +42,13 @@ const looseRows: Record<string, (product: string, i: number) => Row | null> = {
     address: `${i}@example.com`,
     created_at: at,
   }),
+  bounced_addresses: (product, i) => ({
+    product_id: product,
+    medium: 'email',
+    address: `${i}@example.com`,
+    reason: 'No such mailbox.',
+    bounced_at: at,
+  }),
   provider_resumes: (product, i) => ({
     product_id: product,
     medium: 'email',
@@ -133,8 +140,12 @@ const looseRows: Record<string, (product: string, i: number) => Row | null> = {
 
 const looseTables = Object.keys(looseRows)
 
-/** The old queries read these two by row, not by product: at the cap, other rows go first. */
-const otherOrder = ['address_suppressions', 'provider_resumes']
+/** The old queries read these by row, not by product: at the cap, other rows go first. */
+const otherOrder = [
+  'address_suppressions',
+  'bounced_addresses',
+  'provider_resumes',
+]
 
 async function clear() {
   await env.DB.batch(

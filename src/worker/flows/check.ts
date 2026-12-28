@@ -238,10 +238,22 @@ export function checkFlow(
     } else {
       const channel = channels.get(asked.channel_id ?? '')
       const adapter = channel && getChannel(channel.kind)
-      if (known && !known.endsWith('sent') && adapter && !adapter.callback) {
-        say(
-          `${adapter.label} does not report whether a message was delivered or read. Ask whether it was sent.`,
-        )
+      if (known && !known.endsWith('sent') && adapter) {
+        const { callback } = adapter
+        if (!callback) {
+          say(
+            `${adapter.label} does not report whether a message was delivered or read. Ask whether it was sent.`,
+          )
+        } else if (known.endsWith('read') && !callback.reportsRead) {
+          say(
+            `${adapter.label} does not report whether a message was read. Ask whether it was delivered or sent.`,
+          )
+        } else if (!callback.usesToken && channel.lastCallbackAt === null) {
+          // Its reports are off until a secret of the provider is saved.
+          say(
+            `${adapter.label} has not reported a delivery on ${channel.name} yet. Set up Delivery updates on the channel, or ask whether it was sent.`,
+          )
+        }
       }
       if (before.justNow.has(message)) {
         warnings.push({

@@ -80,6 +80,9 @@ export const transactionalSentence = (count: number) =>
 export const stillSendsSentence = (medium: string) =>
   `Unsubscribed from marketing on ${medium}, would still send: this message is transactional.`
 
+const bouncedFix =
+  "Send this person's right address with identify: a new address gets messages. If this one works again, allow it on their page."
+
 /** Every code a delivery's `reason` may hold. */
 export const reasons = {
   rule_off: {
@@ -114,6 +117,11 @@ export const reasons = {
         'Open person',
         `Send this person's ${trait ? `"${trait}"` : 'address'} as a trait with identify.`,
       ),
+  },
+  address_bounced: {
+    sentence: (medium) =>
+      `An earlier message to this person's address${medium ? ` on ${medium}` : ''} bounced for good, so nothing goes to it.`,
+    fix: () => at('person', 'Open person', bouncedFix),
   },
   unsubscribed: {
     sentence: (medium) =>
@@ -159,6 +167,11 @@ export const reasons = {
         'Open person',
         "Correct this person's address with identify. The error says what is wrong with it.",
       ),
+  },
+  bounced: {
+    sentence: (words) =>
+      `The message bounced: its address cannot be delivered to.${words ? ` The provider said: "${words}".` : ''}`,
+    fix: () => at('person', 'Open person', bouncedFix),
   },
   provider_rejected: {
     sentence: () => 'The provider refused the message.',
@@ -300,6 +313,10 @@ export type ExplainedDelivery = {
   held_until: string | null
   delivered_at: string | null
   read_at: string | null
+  /** `failed`: it bounced for good. `sent`: only for now, and `last_error` has the provider's words. */
+  bounced_at: string | null
+  /** When the person marked it as spam. */
+  complained_at: string | null
   /** The flow the message comes from, `null` for a rule's. */
   flow_id: string | null
   /** The rule or the flow is deleted. */
@@ -327,9 +344,15 @@ export function deliverySentence(
   }
   switch (delivery.status) {
     case 'sent':
+      if (delivery.complained_at) {
+        return `Marked as spam at ${time(delivery.complained_at)}. Nothing more goes to this address.`
+      }
       if (delivery.read_at) return `Read at ${time(delivery.read_at)}.`
       if (delivery.delivered_at) {
         return `Delivered at ${time(delivery.delivered_at)}.`
+      }
+      if (delivery.bounced_at) {
+        return `Bounced for now at ${time(delivery.bounced_at)}. It may still arrive, and later messages are sent as usual.${detail ? ` The provider said: "${detail}".` : ''}`
       }
       return 'Accepted by the provider, no delivery report'
     case 'scheduled': {
@@ -435,6 +458,7 @@ export function deliverySteps(
   enteredAt: string | null = null,
 ): Step[] {
   const { status, attempts, not_now, sent_at, delivered_at, read_at } = delivery
+  const { bounced_at, complained_at } = delivery
   const steps: Step[] = []
   const from =
     delivery.rule_name === null
@@ -456,6 +480,9 @@ export function deliverySteps(
       text: `Accepted by the provider${attempts > 1 ? ` on attempt ${attempts}` : ''}`,
     })
   }
+  if (bounced_at && status === 'sent') {
+    steps.push({ at: bounced_at, text: 'Bounced for now' })
+  }
   if (delivered_at) steps.push({ at: delivered_at, text: 'Delivered' })
   if (read_at) steps.push({ at: read_at, text: 'Read' })
   const last = delivery.updated_at
@@ -464,6 +491,10 @@ export function deliverySteps(
       steps.push({ at: last, text: 'Skipped' })
       break
     case 'failed':
+      if (bounced_at) {
+        steps.push({ at: bounced_at, text: 'Bounced' })
+        break
+      }
       steps.push({
         at: last,
         text: sent_at ? 'The provider could not deliver it' : 'Failed',
@@ -495,6 +526,7 @@ export function deliverySteps(
       }
       break
   }
+  if (complained_at) steps.push({ at: complained_at, text: 'Marked as spam' })
   return steps
 }
 
@@ -598,6 +630,8 @@ export function reachFoundSentence(medium: string, state: ReachState): string {
       return `The person could be reached on ${medium}.`
     case 'no_address':
       return `The person has no address for ${medium}.`
+    case 'bounced':
+      return reasons.address_bounced.sentence(medium)
     case 'unsubscribed':
       return reasons.unsubscribed.sentence(medium)
   }

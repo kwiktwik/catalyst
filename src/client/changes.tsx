@@ -206,6 +206,7 @@ const actionWords: Record<Change['action'], string> = {
   unsubscribed: 'Unsubscribed',
   resubscribed: 'Resubscribed',
   removed: 'Removed',
+  allowed: 'Allowed',
 }
 
 const fieldWords: Record<string, string> = {
@@ -225,6 +226,9 @@ function changeSentence({ action, target, user_id, details }: Change): string {
     if (action === 'deleted') return 'Deleted a person'
     if (action === 'removed') {
       return `Removed ${person} from the flow${details.name ? ` "${details.name}"` : ''}`
+    }
+    if (action === 'allowed') {
+      return `Allowed the address of ${person} again${details.medium ? ` on ${details.medium}` : ''}, after it bounced`
     }
     const word = action === 'resubscribed' ? 'to' : 'from'
     return `${actionWords[action]} ${person}${details.medium ? ` ${word} ${details.reach === 'marketing' ? 'marketing on ' : ''}${details.medium}` : ''}`

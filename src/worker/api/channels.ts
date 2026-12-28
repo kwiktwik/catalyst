@@ -96,7 +96,9 @@ export const channelRoutes = new Hono<AppEnv>()
     const setup = await channelCallback(c.env, c.var.productId, channelId)
     return c.json({
       ...setup,
-      token: await callbackToken(c.env.ENCRYPTION_KEY, channelId),
+      token: setup.uses_token
+        ? await callbackToken(c.env.ENCRYPTION_KEY, channelId)
+        : null,
     })
   })
   /** Sends one message with a sample event and user. */

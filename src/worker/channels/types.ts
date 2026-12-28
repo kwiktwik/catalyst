@@ -145,6 +145,23 @@ export type ChannelUpdate =
       route?: string
     }
   | {
+      /** The address did not take the message. For good, unless `temporary`: then nothing is stopped. */
+      type: 'receipt'
+      providerMessageId: string
+      status: 'bounced'
+      at: number
+      /** The provider's words. */
+      reason: string
+      temporary?: true
+    }
+  | {
+      /** The person marked the message as spam: nothing more goes to the address. */
+      type: 'receipt'
+      providerMessageId: string
+      status: 'complained'
+      at: number
+    }
+  | {
       type: 'opt_out' | 'opt_in'
       /** Set when the person did it at the provider and not in a reply. */
       source?: 'provider'
@@ -166,6 +183,8 @@ export type CallbackInput = {
   token: string
   /** The public config of every channel of this kind in the product, this one included. */
   peers: Record<string, unknown>[]
+  /** UTC milliseconds, to refuse a signature that is too old. */
+  now: number
 }
 
 export type CallbackResult = {
@@ -177,6 +196,12 @@ export type CallbackResult = {
 
 /** Requests the provider makes to Catalyst: receipts and replies. */
 export type ChannelCallback = {
+  /** What a person gets from it, in a sentence. */
+  does: string
+  /** Whether the provider also says that a message was read. Without it a flow cannot ask. */
+  reportsRead: boolean
+  /** Whether the provider wants the verify token when the URL is saved there. */
+  usesToken: boolean
   /** What to do at the provider, one step a line, shown next to the URL and the token. */
   steps: string[]
   /** What to check when messages arrive but no update does. */

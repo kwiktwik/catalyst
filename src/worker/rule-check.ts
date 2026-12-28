@@ -1,4 +1,5 @@
 import { addressOf } from './addresses'
+import { isBounced } from './bounces'
 import { type ChannelAdapter, getChannel } from './channels'
 import type { Bindings } from './env'
 import {
@@ -140,6 +141,9 @@ export async function messageStops(
     const to = sendsTo(adapter, traits)
     if (to === null) {
       stops.push(stop('no_address', adapter.recipientTrait))
+    }
+    if (await isBounced(env, productId, adapter, to)) {
+      stops.push(stop('address_bounced', adapter.medium))
     }
     const recipient = { productId, medium: adapter.medium, userId }
     const reach = await unsubscribedReach(env, recipient, adapter, to)

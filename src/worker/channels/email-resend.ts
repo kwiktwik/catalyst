@@ -1,17 +1,24 @@
 import { limits } from '../limits'
+import { receiveReports, signingKey } from './email-resend-callback'
 import { registerChannel } from './registry'
 import type { ChannelAdapter, SendResult } from './types'
 
 /**
  * Kind `email_resend`: sends an email through Resend with the customer's own
- * API key, from their own verified domain.
+ * API key, from their own verified domain. With the optional signing secret it
+ * also reads Resend's reports: delivered, bounced, marked as spam.
  * What the customer needs and the result table: docs/CHANNELS.md.
  */
 
 const resendBase = 'https://api.resend.com'
 const detailChars = 500
 
-type ResendConfig = { apiKey: string; from: string; replyTo: string }
+type ResendConfig = {
+  apiKey: string
+  from: string
+  replyTo: string
+  signingSecret: string
+}
 
 function readConfig(config: Record<string, unknown>): ResendConfig {
   const text = (value: unknown) =>
@@ -20,6 +27,7 @@ function readConfig(config: Record<string, unknown>): ResendConfig {
     apiKey: text(config.api_key),
     from: text(config.from),
     replyTo: text(config.reply_to),
+    signingSecret: text(config.signing_secret),
   }
 }
 
@@ -214,6 +222,11 @@ export const emailResend: ChannelAdapter = {
       where: 'Resend → API Keys → Create. Sending access is enough.',
       url: 'https://resend.com/api-keys',
     },
+    {
+      need: 'The signing secret, if you want delivery updates, bounces and spam complaints',
+      where:
+        'Resend shows it once you have added the callback URL of this channel there. So connect first, then open Delivery updates on the channel.',
+    },
   ],
   configFields: [
     {
@@ -236,6 +249,13 @@ export const emailResend: ChannelAdapter = {
       type: 'text',
       required: false,
       help: 'Where replies go, if not to the From address.',
+    },
+    {
+      key: 'signing_secret',
+      label: 'Signing secret',
+      type: 'secret',
+      required: false,
+      help: "Starts with whsec_. Resend shows it after you added the callback URL (Delivery updates on this channel). With it, Catalyst accepts Resend's reports, and stops sending to addresses that bounce or complain.",
     },
   ],
   messageFields: [
@@ -278,6 +298,13 @@ export const emailResend: ChannelAdapter = {
     }
     if (config.replyTo !== '' && !isEmailAddress(config.replyTo)) {
       return { ok: false, reason: 'Reply-to must be one email address.' }
+    }
+    if (config.signingSecret !== '' && !signingKey(config.signingSecret)) {
+      return {
+        ok: false,
+        reason:
+          'That is not a signing secret of Resend. Copy the whole value, it starts with whsec_.',
+      }
     }
     const answer = await call('/domains', config.apiKey, { method: 'GET' })
     if (answer.kind === 'timeout') return { ok: false, reason: timeoutSentence }
@@ -335,6 +362,25 @@ export const emailResend: ChannelAdapter = {
   normaliseAddress(raw) {
     const address = raw.trim().toLowerCase()
     return isEmailAddress(address) ? address : null
+  },
+
+  callback: {
+    does: 'Shows on Messages whether each email was delivered or bounced. Nothing more goes to an address that bounced for good, or whose owner marked an email as spam.',
+    reportsRead: false,
+    usesToken: false,
+    steps: [
+      'Open resend.com → Webhooks and add the callback URL below.',
+      'Choose the events email.delivered, email.bounced, email.complained and email.suppressed. Others are ignored.',
+      'Copy the signing secret Resend then shows, paste it in this channel as the Signing secret, and save.',
+    ],
+    ifSilent:
+      'If an email is delivered and nothing arrives here, open the callback URL under Webhooks at Resend: it lists every attempt. Refused ones mean that the signing secret in this channel is another one.',
+    missing(config) {
+      return readConfig(config).signingSecret === ''
+        ? 'Add the Signing secret to this channel, after the steps below. Without it Catalyst cannot tell that a report is from Resend, and refuses it.'
+        : null
+    },
+    receive: receiveReports,
   },
 }
 

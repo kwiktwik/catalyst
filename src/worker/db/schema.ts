@@ -477,6 +477,8 @@ export const changeActions = [
   'resubscribed',
   /** A person, from a flow. */
   'removed',
+  /** The address of a person, after it bounced. */
+  'allowed',
 ] as const
 
 export const changeTargets = [
@@ -525,7 +527,7 @@ export const changes = sqliteTable(
   ],
 )
 
-/** What an agent may only ask for, by the name of its tool. A person approves each one. */
+/** What an agent may only ask for, by the name of its tool or of what the tool does. A person approves each one. */
 export const approvalActions = [
   'revoke_write_key',
   'send_test_message',
@@ -536,6 +538,8 @@ export const approvalActions = [
   'publish_flow',
   'delete_flow',
   'resubscribe_person',
+  /** `resubscribe_person` with `bounced_address`: its own step, never part of a resubscribe. */
+  'allow_address',
   'delete_person',
 ] as const
 
@@ -602,6 +606,7 @@ export const suppressionSources = [
   'dashboard',
   'reply',
   'provider',
+  'complaint',
 ] as const
 
 export type SuppressionSource = (typeof suppressionSources)[number]
@@ -621,7 +626,7 @@ export const suppressions = sqliteTable(
     /** A channel kind's `medium`: `email`, `whatsapp`. */
     medium: text('medium').notNull(),
     userId: text('user_id').notNull(),
-    /** How the person unsubscribed: the link in a message, `/v1/unsubscribe`, the person's page, a `STOP` reply, or at the provider. */
+    /** How the person unsubscribed: the link in a message, `/v1/unsubscribe`, the person's page, a `STOP` reply, or at the provider. `complaint` is only on an address. */
     source: text('source', { enum: suppressionSources }).notNull(),
     createdAt: integer('created_at', { mode: 'number' }).notNull(),
     /** `null` on a row from before there was one: `everythingIn` in `suppressions.ts` reads it from the source. */
@@ -648,6 +653,32 @@ export const addressSuppressions = sqliteTable(
     createdAt: integer('created_at', { mode: 'number' }).notNull(),
     /** `null` on a row from before there was one: `marketing`. */
     reach: text('reach', { enum: reaches }),
+    /** `complaint`: a person at the address marked a message as spam. `null`: `/v1/unsubscribe`. */
+    source: text('source', { enum: ['complaint'] }),
+  },
+  (table) => [
+    primaryKey({ columns: [table.productId, table.medium, table.address] }),
+  ],
+)
+
+/**
+ * Addresses that bounced for good. Not an unsubscribe: it stops transactional
+ * messages too, and subscribing again does not take it back
+ * (`src/worker/bounces.ts`). No foreign key, as in `agent_keys`.
+ */
+export const bouncedAddresses = sqliteTable(
+  'bounced_addresses',
+  {
+    productId: text('product_id').notNull(),
+    medium: text('medium').notNull(),
+    /** In the kind's one spelling (`addressSpelling`). */
+    address: text('address').notNull(),
+    /** The provider's words. */
+    reason: text('reason').notNull(),
+    /** The provider's time. */
+    bouncedAt: integer('bounced_at', { mode: 'number' }).notNull(),
+    /** When a person allowed it again. Only a bounce from after that stops it again. `null`: it is stopped. */
+    allowedAt: integer('allowed_at', { mode: 'number' }),
   },
   (table) => [
     primaryKey({ columns: [table.productId, table.medium, table.address] }),
@@ -792,6 +823,10 @@ export const deliveries = sqliteTable(
     /** From the provider's callback. A `failed` one turns a `sent` row to `failed`. */
     deliveredAt: integer('delivered_at', { mode: 'number' }),
     readAt: integer('read_at', { mode: 'number' }),
+    /** The last bounce the provider reported. `failed` with the reason `bounced`: for good. `sent`: only for now, with its words in `last_error`. */
+    bouncedAt: integer('bounced_at', { mode: 'number' }),
+    /** When the person marked it as spam. */
+    complainedAt: integer('complained_at', { mode: 'number' }),
     createdAt: integer('created_at', { mode: 'number' }).notNull(),
     updatedAt: integer('updated_at', { mode: 'number' }).notNull(),
     /**

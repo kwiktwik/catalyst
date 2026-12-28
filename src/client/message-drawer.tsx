@@ -73,6 +73,7 @@ const statusTones: Record<Status, Tone> = {
 
 /** A sent one reads `Sent` until the provider reports more. */
 function statusLabel(delivery: Delivery): string {
+  if (delivery.status === 'failed' && delivery.bounced_at) return 'Bounced'
   if (delivery.status !== 'sent') return statusLabels[delivery.status]
   if (delivery.read_at) return 'Read'
   return delivery.delivered_at ? 'Delivered' : 'Sent'

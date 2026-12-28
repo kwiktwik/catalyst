@@ -110,7 +110,7 @@ export function messageHolds(op: MessageOp, state: MessageState): boolean {
 }
 
 /** Whether a person can be sent a message on a medium, and if not, why. */
-export type ReachState = 'reachable' | 'no_address' | 'unsubscribed'
+export type ReachState = 'reachable' | 'no_address' | 'bounced' | 'unsubscribed'
 
 /**
  * For each condition, the messages a person has passed on every way there, and

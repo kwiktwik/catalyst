@@ -1,5 +1,6 @@
 import { and, eq, isNull, sql } from 'drizzle-orm'
 import { z } from 'zod'
+import { isBounced } from '../bounces'
 import {
   type ChannelAdapter,
   type Field,
@@ -339,7 +340,7 @@ function unexpectedResult(error: unknown): SendResult {
   }
 }
 
-/** What a test send needs, checked, or the refusal. An address of a person who unsubscribed is refused. It sends nothing. */
+/** What a test send needs, checked, or the refusal. An address that bounced, or of a person who unsubscribed, is refused. It sends nothing. */
 export async function checkTestSend(
   env: Bindings,
   productId: string,
@@ -361,7 +362,14 @@ export async function checkTestSend(
       `Enter the ${adapter.recipientTrait} to send the test to.`,
     )
   }
-  // Read before every send, a test included.
+  // Both read before every send, a test included.
+  if (await isBounced(env, productId, adapter, to)) {
+    throw new Refusal(
+      409,
+      'address_bounced',
+      `Not sent: this ${adapter.recipientTrait} bounced earlier, so nothing goes to it. Use another one, or allow it again on the page of a person who has it.`,
+    )
+  }
   const unsubscribed = to
     ? await unsubscribedAt(env, productId, adapter, to)
     : null

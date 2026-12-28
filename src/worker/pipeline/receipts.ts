@@ -1,7 +1,10 @@
 import { z } from 'zod'
+import { addressSpelling } from '../addresses'
+import { bounceAddress } from '../bounces'
 import { getChannel } from '../channels'
 import type { Bindings } from '../env'
 import { limits } from '../limits'
+import { complain } from '../suppressions'
 import { notNow } from './not-now'
 import { applyReplies } from './replies'
 
@@ -13,7 +16,7 @@ import { applyReplies } from './replies'
 
 const receipt = z.object({
   id: z.string().min(1),
-  status: z.enum(['delivered', 'read', 'failed']),
+  status: z.enum(['delivered', 'read', 'failed', 'bounced', 'complained']),
   at: z.number(),
   reason: z.string().optional(),
   detail: z.string().optional(),
@@ -21,6 +24,7 @@ const receipt = z.object({
   route: z.string().optional(),
   opted_out: z.literal(true).optional(),
   address: z.string().nullish(),
+  temporary: z.literal(true).optional(),
 })
 
 export const receiptsMessage = z.object({
@@ -54,14 +58,30 @@ export async function queueReceipts(
  * read message was also delivered, and a message that arrived cannot fail
  * later. An id with no delivery is another system's message on the same number.
  * A refusal because the person stopped these messages at the provider is also
- * their unsubscribe.
+ * their unsubscribe. A bounce for good wins over "delivered", whichever comes
+ * first: a mail server may take a message and send it back.
  */
 export async function applyReceipts(
   env: Bindings,
   { product_id: productId, receipts }: ReceiptsMessage,
   now: number,
 ): Promise<void> {
-  if (receipts.length === 0) return
+  const aboutAddress = receipts.filter(
+    ({ status }) => status === 'bounced' || status === 'complained',
+  )
+  const others = receipts.filter((item) => !aboutAddress.includes(item))
+  if (others.length > 0) await applyStates(env, productId, others, now)
+  for (const item of aboutAddress) {
+    await applyToAddress(env, productId, item, now)
+  }
+}
+
+async function applyStates(
+  env: Bindings,
+  productId: string,
+  receipts: Receipt[],
+  now: number,
+): Promise<void> {
   await env.DB.batch(
     receipts.map((item) => {
       if (item.status === 'failed') {
@@ -105,6 +125,65 @@ export async function applyReceipts(
       await applyRefusal(env, productId, item, now)
     }
   }
+}
+
+/**
+ * A bounce or a complaint: on the message, and on the address it went to. That
+ * is the one on the message, so a new address of the person is not touched. A
+ * report about a message Catalyst does not know changes nothing: one account at
+ * the provider may send for others too. Everything of one report is one batch,
+ * so a second run finds all of it or nothing.
+ */
+async function applyToAddress(
+  env: Bindings,
+  productId: string,
+  item: Receipt,
+  now: number,
+): Promise<void> {
+  const row = await env.DB.prepare(
+    `SELECT d.id, d.reason, d.to_address, d.complained_at, c.kind
+     FROM deliveries d JOIN channels c ON c.id = d.channel_id
+     WHERE d.product_id = ?1 AND d.provider_message_id = ?2`,
+  )
+    .bind(productId, item.id)
+    .first<{
+      id: string
+      reason: string | null
+      to_address: string | null
+      complained_at: number | null
+      kind: string
+    }>()
+  if (!row) return
+  if (item.status === 'bounced' && item.temporary) {
+    await env.DB.prepare(
+      `UPDATE deliveries SET bounced_at = ?2, last_error = ?3, updated_at = ?4
+       WHERE id = ?1 AND status = 'sent' AND delivered_at IS NULL`,
+    )
+      .bind(row.id, item.at, item.reason ?? null, now)
+      .run()
+    return
+  }
+  const adapter = getChannel(row.kind)
+  const address =
+    adapter && row.to_address !== null
+      ? addressSpelling(adapter, row.to_address)
+      : null
+  if (!adapter || address === null) return
+  if (item.status === 'complained') {
+    if (row.complained_at !== null) return
+    await complain(env, productId, adapter, address, row.id, item.at, now)
+    return
+  }
+  // The same report again must not stop an address a person allowed since.
+  if (row.reason === 'bounced') return
+  await bounceAddress(
+    env,
+    productId,
+    adapter,
+    address,
+    { deliveryId: row.id, reason: item.reason ?? '', at: item.at },
+    now,
+  )
 }
 
 async function applyRefusal(

@@ -172,6 +172,7 @@ function nextStepOf(
     case 'approval_limit':
     case 'config_unreadable':
       return 'Tell the person. No tool can do this for them.'
+    case 'address_bounced':
     case 'unsubscribed':
       return 'Do not try to get around it. Ask the person for another address, one of their own.'
     case 'public_url_invalid':

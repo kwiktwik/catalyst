@@ -1,4 +1,5 @@
 import { addressKind, addressOf, addressSpelling } from './addresses'
+import { isBounced } from './bounces'
 import type { Bindings } from './env'
 import type { ReachState } from './flows/walk'
 import { stopsMessage, unsubscribedReach } from './suppressions'
@@ -20,6 +21,9 @@ export async function reachOn(
     : null
   if (!adapter || to === null || addressSpelling(adapter, to) === null) {
     return { marketing: 'no_address', transactional: 'no_address' }
+  }
+  if (await isBounced(env, productId, adapter, to)) {
+    return { marketing: 'bounced', transactional: 'bounced' }
   }
   const reach = await unsubscribedReach(
     env,

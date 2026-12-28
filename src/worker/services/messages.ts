@@ -103,6 +103,9 @@ export function deliveryJson(row: Joined) {
     /** From the provider's callback; `null` until it reports one. */
     delivered_at: isoTime(d.deliveredAt),
     read_at: isoTime(d.readAt),
+    /** The provider's last bounce, for good (`failed`) or only for now (`sent`). */
+    bounced_at: isoTime(d.bouncedAt),
+    complained_at: isoTime(d.complainedAt),
     created_at: isoTime(d.createdAt),
     updated_at: isoTime(d.updatedAt),
   }

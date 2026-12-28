@@ -10,6 +10,8 @@ A person who gets a message can stop them, and Catalyst then sends that person n
 | Table `address_suppressions`                                      | the same, `migrations/0020_address_suppressions.sql`                |
 | `reach` in both, and `transactional` on a message                 | the same, `migrations/0028_transactional.sql`                       |
 | `chosen_at`, a reach chosen on a person's page                    | the same, `migrations/0029_chosen_reach.sql`                        |
+| Table `bounced_addresses`, `source` in `address_suppressions`     | the same, `migrations/0032_bounces.sql`                             |
+| Bounced addresses: check, add, allow again                        | `src/worker/bounces.ts`                                             |
 | Read, add and remove a suppression                                | `src/worker/suppressions.ts`                                        |
 | The token and the link                                            | `src/worker/unsubscribe/token.ts`, `signUnsubscribe` in `crypto.ts` |
 | The public pages `/u/:token`                                      | `src/worker/unsubscribe/routes.ts`, `page.ts`                       |
@@ -22,7 +24,7 @@ A person who gets a message can stop them, and Catalyst then sends that person n
 
 `suppressions` has one row per `(product_id, medium, user_id)`, with `created_at` and `source`: `link` (the page or the mail app's button), `api` (`/v1/unsubscribe`), `dashboard` (a person's page), `reply` (a `STOP`) or `provider` (in the settings of the messaging app). Unsubscribing again keeps the first row and its time, except that a newer `STOP` or stop at the provider updates it, and that one from everything replaces one from marketing. Subscribing again deletes it.
 
-`address_suppressions` has one row per `(product_id, medium, address)`, for an unsubscribe of an address and not of a user (below, "Unsubscribe addresses"). The address is kept in the one spelling of the medium's kind (`normaliseAddress`, docs/CHANNELS.md), so `+91 98765 43210` and `919876543210` are one row. Kinds that share a medium must spell an address the same way. Unsubscribing it again keeps the first time with `marketing`, and takes the new one with `everything`.
+`address_suppressions` has one row per `(product_id, medium, address)`, for an unsubscribe of an address and not of a user (below, "Unsubscribe addresses"). The address is kept in the one spelling of the medium's kind (`normaliseAddress`, docs/CHANNELS.md), so `+91 98765 43210` and `919876543210` are one row. Kinds that share a medium must spell an address the same way. Unsubscribing it again keeps the first time with `marketing`, and takes the new one with `everything`. `source` is `complaint` when a person marked a message as spam (below, "Complaints"), else `null`.
 
 `reach` in both tables is `marketing` or `everything`. A row from before there was one has `null`: it counts as `everything` when it came from a reply or was set on a person's page, and as `marketing` otherwise (`everythingIn` in `suppressions.ts`).
 
@@ -44,6 +46,7 @@ This part is switched on by `transactional` in `PREVIEW_FEATURES` (docs/DEPLOY.m
 | A typed `STOP` (`reply`)                           | `everything`                                           |
 | `/v1/unsubscribe`, by user or by address; an agent | what the call says in `reach`, `marketing` when absent |
 | A person's page                                    | the state chosen there                                 |
+| Marking a message as spam (`complaint`)            | `everything`                                           |
 
 - **The wider one counts.** With a row for the user and one for the address, the one that stops more decides. A narrower unsubscribe never takes back a wider one: a click on the link after a `STOP` changes nothing.
 - **A person's page sets exactly what is chosen**, also from nothing back to no marketing, and for that person only. The row of their address stays as it is, because others may have the same address: it goes on stopping everything for them. `suppressions.chosen_at` keeps when "no marketing" was chosen, and an `everything` of the address from before that no longer counts for this person. One made after it does, also when the address had one already.
@@ -60,6 +63,22 @@ This part is switched on by `transactional` in `PREVIEW_FEATURES` (docs/DEPLOY.m
 `dispatch` looks for a row of the user, and for one of the address it is about to send to, on every attempt, after it found the address and before it renders the message. A row whose reach covers the message ends the delivery `skipped: unsubscribed` and the channel is not called. So a delivery that was waiting, or was between two retries, is skipped too when its time comes. A kind with no `recipientTrait` (the webhook) has no check and no link, even when a row for its medium exists.
 
 **Send test** on a channel starts from an address, not a user. It looks for people of the product who have that address, however it is written, and answers `409 unsubscribed` without a send when one of them, or the address itself, unsubscribed from the kind's medium (`unsubscribedAt` in `suppressions.ts`). Its message is marketing; **Send to me** of a flow goes by the kind of each message. The link in a test message is for the sample user `catalyst_test_user`, so using it unsubscribes nobody real.
+
+## Bounced addresses
+
+When a message bounces for good, the address cannot be delivered to, and sending to it again harms how all your messages are delivered. So Catalyst keeps the address in `bounced_addresses`, one row per `(product_id, medium, address)`, and every later message to it is `skipped: address_bounced` without a call to the provider. Transactional messages too: this is about the address, not about what the person wants. It is checked before the unsubscribes, in the same places: a send, **Send test** (`409 address_bounced`), Test of a rule or flow, and a flow's `reachable`. It needs a channel with delivery updates on (docs/CHANNELS.md).
+
+- **A bounce that is only for now** (a full mailbox) is shown on the message and stops nothing.
+- **It is about the address the message went to.** A person with a new address gets messages there. Going back to the old address stops them again.
+- **Only a person allows the address again**: "Allow this address again" on the page of someone who has it (`DELETE /api/products/:id/users/:userId/bounces/:medium`), or by approving what an agent asked for (`resubscribe_person` with `bounced_address`). It counts for everybody with that address, and is in the log (docs/CHANGES.md). No way to subscribe again does it: not the switch, the link, `START` or `/v1/resubscribe`.
+- The row stays, with the time in `allowed_at`. A report about a bounce from before that changes nothing, so an old one that comes again does not stop the address. A newer bounce does.
+- The provider may keep its own list of such addresses. Take the address off there too.
+
+## Complaints
+
+A person who marks a message as spam gets nothing more on that medium, transactional messages included. It is a row in `address_suppressions` with reach `everything` and source `complaint`, so it holds for everybody with the address, and later messages are `skipped: unsubscribed`. It replaces a narrower unsubscribe of the address.
+
+Every way a person has back removes it. `/v1/resubscribe` with `addresses` does not: the person did this themselves.
 
 ## The link
 
@@ -123,11 +142,11 @@ curl -X POST https://<host>/v1/unsubscribe -H "Authorization: Bearer ck_…" \
 
 One call takes 1 to 1000 addresses in at most 256 KB, with one `reach` for all, and a key may make 1000 calls a minute. `addresses` in the answer counts the different valid ones, and `invalid` lists those that are none, which were left out. When none is valid the answer is `400 invalid_body`.
 
-`POST /v1/resubscribe` with the same body undoes it. It does not touch what a person did themselves: whoever unsubscribed by a link, a `STOP` or their user id stays unsubscribed. The other way round, every way a person has back (the page, `START`, the switch on their page, `/v1/resubscribe` with their `user_id`) also removes the row of the address they have at that moment, because it would stop them all the same.
+`POST /v1/resubscribe` with the same body undoes it. It does not touch what a person did themselves: whoever unsubscribed by a link, a `STOP`, a complaint or their user id stays unsubscribed. The other way round, every way a person has back (the page, `START`, the switch on their page, `/v1/resubscribe` with their `user_id`) also removes the row of the address they have at that moment, because it would stop them all the same.
 
 ## Tell your server
 
-With a URL for message events set, each change a person, the provider or an agent makes is posted there as `subscription.unsubscribed` or `subscription.resubscribed` (docs/MESSAGE_EVENTS.md, "Subscriptions"). Use it to keep your own preference switch right.
+With a URL for message events set, each change a person, the provider or an agent makes, and each address that bounces for good, is posted there as `subscription.unsubscribed` or `subscription.resubscribed` (docs/MESSAGE_EVENTS.md, "Subscriptions"). Use it to keep your own preference switch right.
 
 ## When it breaks
 

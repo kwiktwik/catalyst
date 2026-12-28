@@ -226,6 +226,9 @@ export async function channelCallback(
   const config = await openConfigOrNull(env, row)
   return {
     url: new URL(`/v1/callbacks/${row.id}`, env.PUBLIC_URL).href,
+    does: adapter.callback.does,
+    /** Whether the provider wants the verify token. */
+    uses_token: adapter.callback.usesToken,
     steps: adapter.callback.steps,
     if_silent: adapter.callback.ifSilent,
     missing: config

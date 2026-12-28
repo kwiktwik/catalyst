@@ -1,10 +1,12 @@
-import { and, asc, eq, inArray, lte, type SQL, sql } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNull, lte, type SQL, sql } from 'drizzle-orm'
 import type { BatchItem } from 'drizzle-orm/batch'
 import { addressesOf, addressSpelling, usersWithAddress } from './addresses'
 import { type ChannelAdapter, listMediums } from './channels'
 import { getDb } from './db/client'
 import {
   addressSuppressions,
+  bouncedAddresses,
+  deliveries,
   messageEvents,
   messageEventUrls,
   providerResumes,
@@ -24,6 +26,9 @@ import { previewOn } from './preview'
  * Each row has a reach: `marketing` leaves transactional messages, `everything`
  * leaves none. With `transactional` switched off (`preview.ts`) every row stops
  * every message, whatever its reach, and is told as `everything`.
+ *
+ * An address that bounced for good is something else (`bounces.ts`): nothing
+ * here removes that.
  */
 
 export type Recipient = { productId: string; medium: string; userId: string }
@@ -36,7 +41,11 @@ function rowOf({ productId, medium, userId }: Recipient) {
   )
 }
 
-function addressRows(productId: string, medium: string, addresses: string[]) {
+export function addressRows(
+  productId: string,
+  medium: string,
+  addresses: string[],
+) {
   return and(
     eq(addressSuppressions.productId, productId),
     eq(addressSuppressions.medium, medium),
@@ -150,7 +159,9 @@ export async function unsubscribedAt(
  * unsubscribe always had. A change by the customer's own API call (`api`) is
  * the one they know of, so it makes no message event.
  */
-export type ChangedBy = SuppressionSource | 'agent'
+export type ChangedBy = SuppressionSource | 'agent' | 'bounce'
+
+type StoredBy = Exclude<ChangedBy, 'bounce'>
 
 const rowKey = [
   suppressions.productId,
@@ -158,11 +169,11 @@ const rowKey = [
   suppressions.userId,
 ]
 
-type Statement = BatchItem<'sqlite'>
-type Statements = [Statement, ...Statement[]]
+export type Statement = BatchItem<'sqlite'>
+export type Statements = [Statement, ...Statement[]]
 
 /** For `db.batch`, which wants to see that there is one. */
-const batchOf = (...statements: Statement[]) => statements as Statements
+export const batchOf = (...statements: Statement[]) => statements as Statements
 
 /** Later than every row. */
 const always = Number.MAX_SAFE_INTEGER
@@ -175,7 +186,7 @@ const idList = (ids: string[]) => sql`json_each(${JSON.stringify(ids)})`
  * still there. It holds for a user `u.value` whose subscription this changes.
  * Nothing when the product has no URL.
  */
-async function subscriptionEvent(
+export async function subscriptionEvent(
   env: Bindings,
   { productId, medium }: Omit<Recipient, 'userId'>,
   type: 'unsubscribed' | 'resubscribed',
@@ -213,7 +224,7 @@ async function subscriptionEvent(
 }
 
 /** A `suppressions` row of the user `u.value`. */
-const ownRow = (
+export const ownRow = (
   { productId, medium }: Omit<Recipient, 'userId'>,
   more: SQL = sql``,
 ) => sql`EXISTS (SELECT 1 FROM suppressions s
@@ -228,7 +239,20 @@ function isNews(env: Bindings, of: Omit<Recipient, 'userId'>, reach: Reach) {
   return sql`NOT ${ownRow(of, wider ? sql.raw(`AND ${everythingIn('s')}`) : undefined)}`
 }
 
-/** The event of a subscribe that removes the rows up to `at`. Who has a newer one is still unsubscribed. */
+/** Whether one of these addresses bounced for good and nobody allowed it since. */
+export const anyBounced = (
+  productId: string,
+  medium: string,
+  addresses: string[],
+) => sql`EXISTS (SELECT 1 FROM ${bouncedAddresses}
+  WHERE ${bouncedAddresses.productId} = ${productId} AND ${bouncedAddresses.medium} = ${medium}
+    AND ${bouncedAddresses.address} IN (SELECT value FROM ${idList(addresses)})
+    AND ${bouncedAddresses.allowedAt} IS NULL)`
+
+/**
+ * The event of a subscribe that removes the rows up to `at`. Who has a newer
+ * one is still unsubscribed, and an address that bounced still gets nothing.
+ */
 function resubscribedEvent(
   env: Bindings,
   of: Omit<Recipient, 'userId'>,
@@ -253,7 +277,7 @@ function resubscribedEvent(
     now,
     sql`NOT ${ownRow(of, sql`AND s.created_at > ${at}`)} AND NOT ${stays} AND (${ownRow(of)} OR ${gone})`,
     // Nobody has the address yet.
-    who.userIds.length === 0 ? gone : undefined,
+    who.userIds.length === 0 ? sql`(${gone} AND NOT ${stays})` : undefined,
   )
 }
 
@@ -266,7 +290,7 @@ function resubscribedEvent(
 export async function suppress(
   env: Bindings,
   recipient: Recipient,
-  by: ChangedBy,
+  by: StoredBy,
   reach: Reach,
   now: number,
 ): Promise<Statements> {
@@ -375,7 +399,7 @@ export async function hasUnsubscribed(env: Bindings, recipient: Recipient) {
 export async function unsuppress(
   env: Bindings,
   recipient: Recipient,
-  by: ChangedBy,
+  by: StoredBy,
   now: number,
 ): Promise<Statements> {
   const { productId, medium, userId } = recipient
@@ -391,7 +415,9 @@ export async function unsuppress(
   return batchOf(
     ...event,
     getDb(env).delete(suppressions).where(rowOf(recipient)),
-    unsuppressAddresses(env, productId, medium, addresses),
+    getDb(env)
+      .delete(addressSuppressions)
+      .where(addressRows(productId, medium, addresses)),
   )
 }
 
@@ -418,6 +444,7 @@ export async function suppressAddresses(
     .run()
 }
 
+/** Undoes `suppressAddresses`. A complaint stays: that was the person at the address, not the product's server. */
 export function unsuppressAddresses(
   env: Bindings,
   productId: string,
@@ -426,7 +453,62 @@ export function unsuppressAddresses(
 ) {
   return getDb(env)
     .delete(addressSuppressions)
-    .where(addressRows(productId, medium, addresses))
+    .where(
+      and(
+        addressRows(productId, medium, addresses),
+        isNull(addressSuppressions.source),
+      ),
+    )
+}
+
+/**
+ * The person at this address marked a message as spam at `at`: nothing more
+ * goes to it. Like an unsubscribe of the address, but told with its own source,
+ * and only the person themselves takes it back. The mark on the message is in
+ * the same batch, so the same report again changes nothing.
+ */
+export async function complain(
+  env: Bindings,
+  productId: string,
+  adapter: ChannelAdapter,
+  /** In its one spelling. */
+  address: string,
+  deliveryId: string,
+  at: number,
+  _now: number,
+): Promise<void> {
+  const db = getDb(env)
+  const { medium } = adapter
+  await db.batch(
+    batchOf(
+      db
+        .insert(addressSuppressions)
+        .values({
+          productId,
+          medium,
+          address,
+          createdAt: at,
+          reach: 'everything',
+          source: 'complaint',
+        })
+        .onConflictDoUpdate({
+          target: [
+            addressSuppressions.productId,
+            addressSuppressions.medium,
+            addressSuppressions.address,
+          ],
+          set: {
+            createdAt: sql`max(excluded.created_at, ${addressSuppressions.createdAt})`,
+            reach: 'everything',
+            source: 'complaint',
+          },
+        }),
+      db
+        .update(deliveries)
+        .set({ complainedAt: at })
+        .where(eq(deliveries.id, deliveryId)),
+    ),
+  )
 }
 
 /**
@@ -603,7 +685,8 @@ export async function listSuppressions(
       if (!row) return []
       const reach = toldReach(env, wide ? 'everything' : 'marketing')
       const { createdAt } = row
-      return [{ medium, source: 'api', createdAt, reach, byAddress: true }]
+      const source = row.source ?? 'api'
+      return [{ medium, source, createdAt, reach, byAddress: true }]
     }),
   )
   const byAddress = stopped

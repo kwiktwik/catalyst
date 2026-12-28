@@ -2,6 +2,7 @@ import { Hono } from 'hono'
 import type { AppEnv } from '../http'
 import { eventFilters, listEventNames, listEvents } from '../services/events'
 import {
+  allowBounced,
   deletePerson,
   latestEventsOf,
   reachQuery,
@@ -56,6 +57,11 @@ export const eventRoutes = new Hono<AppEnv>()
       return c.json({ ok: true as const })
     },
   )
+  /** Allows the address the person has now again, after it bounced for good. */
+  .delete('/users/:userId/bounces/:medium', ownProduct, async (c) => {
+    await allowBounced(c.env, c.var.productId, actorOf(c), c.req.param())
+    return c.json({ ok: true as const })
+  })
   .delete('/users/:userId/suppressions/:medium', ownProduct, async (c) => {
     await setSubscription(
       c.env,

@@ -297,11 +297,11 @@ function ChannelDetails({
 
 function PersonDetails({
   productId,
-  deleting,
+  action,
   person,
 }: {
   productId: string
-  deleting: boolean
+  action: ApprovalView['approval']['action']
   person: NonNullable<ApprovalView['person']>
 }) {
   return (
@@ -322,11 +322,23 @@ function PersonDetails({
             )
             .join(', ') || 'Nothing'}
         </Detail>
+        {person.bounced.map((row) => (
+          <Detail key={row.medium} label={`Bounced on ${row.medium}`}>
+            <p className="font-mono [overflow-wrap:anywhere]">{row.address}</p>
+            <p className="text-muted [overflow-wrap:anywhere]">
+              {formatTime(row.bounced_at)}. {row.reason}
+            </p>
+          </Detail>
+        ))}
       </Details>
       <p>
-        {deleting
-          ? 'Their traits, events and messages are removed for good. This cannot be undone. That they unsubscribed is kept.'
-          : 'They get these messages again. Approve it only when they asked for it.'}
+        {action === 'allow_address'
+          ? 'Messages go to this address again, for everybody who has it. Approve it only when it works now: more bounces harm how all your messages are delivered. The provider may keep its own list of such addresses, so take it off there too.'
+          : action === 'delete_person'
+            ? 'Their traits, events and messages are removed for good. This cannot be undone. That they unsubscribed is kept.'
+            : person.bounced.length > 0
+              ? 'They are subscribed again. Nothing goes to an address that bounced until that is allowed too, on their page. Approve it only when they asked for it.'
+              : 'They get these messages again. Approve it only when they asked for it.'}
       </p>
       <ButtonLink to={personPath(productId, person.user_id)}>
         Open the person
@@ -464,7 +476,7 @@ export function ApprovalPage() {
           {person ? (
             <PersonDetails
               productId={productId}
-              deleting={approval.action === 'delete_person'}
+              action={approval.action}
               person={person}
             />
           ) : null}

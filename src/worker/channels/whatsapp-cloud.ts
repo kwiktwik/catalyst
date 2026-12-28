@@ -726,6 +726,9 @@ export const whatsappCloud: ChannelAdapter = {
   },
 
   callback: {
+    does: 'Shows on Messages whether each one was delivered and read, and stops messages to a person who replies STOP or stops them in the messaging app.',
+    reportsRead: true,
+    usesToken: true,
     steps: [
       'Open developers.facebook.com → your app → WhatsApp → Configuration.',
       'Paste the callback URL and the verify token below, then choose "Verify and save".',

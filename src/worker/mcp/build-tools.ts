@@ -608,19 +608,48 @@ const peopleTools = (transactional: boolean): Tool[] => [
     access: 'build',
     asks: true,
     description:
-      'The person gets messages on this medium again. Only when they asked for it themselves.',
-    input: z.strictObject({ user_id: userId, medium }),
+      'The person gets messages on this medium again. Only when they asked for it themselves. An address that bounced stays stopped: with "bounced_address": true this asks to allow that address again instead, only when the person says it works now.',
+    input: z.strictObject({
+      user_id: userId,
+      medium,
+      bounced_address: z
+        .boolean()
+        .optional()
+        .describe(
+          'true: allow the address of this person again after it bounced ("bounced" in get_person). It does not resubscribe them.',
+        ),
+    }),
     ifNotFound: personHelp,
     async run(context, input) {
       const { env, productId } = context
       checkMedium(input.medium)
       await requirePerson(context, input.user_id)
-      const { unsubscribed } = await readPerson(env, productId, input.user_id)
-      if (!unsubscribed.some((row) => row.medium === input.medium)) {
+      const person = await readPerson(env, productId, input.user_id)
+      const { unsubscribed } = person
+      const isOn = (row: { medium: string }) => row.medium === input.medium
+      const bounced = person.bounced.some(isOn)
+      if (!(input.bounced_address ? bounced : unsubscribed.some(isOn))) {
         return {
           people: [input.user_id],
-          result: { status: 'done', user_id: input.user_id, unsubscribed },
+          result: {
+            status: 'done',
+            user_id: input.user_id,
+            unsubscribed,
+            ...(bounced
+              ? {
+                  next_step:
+                    'They are subscribed, but their address bounced, so nothing goes to it. If the person says it works now, call resubscribe_person again with "bounced_address": true. A new address needs nothing: the app sends it with identify.',
+                }
+              : {}),
+          },
         }
+      }
+      if (input.bounced_address) {
+        return ask(context, {
+          action: 'allow_address',
+          userId: input.user_id,
+          input: { medium: input.medium },
+        })
       }
       return ask(context, {
         action: 'resubscribe_person',

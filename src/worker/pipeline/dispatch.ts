@@ -1,4 +1,5 @@
 import { addressOf, addressSpelling } from '../addresses'
+import { isBounced } from '../bounces'
 import {
   type ChannelAdapter,
   type EventRow,
@@ -38,6 +39,7 @@ export type SkipReason = Extract<
   | 'channel_removed'
   | 'unless_event_happened'
   | 'no_address'
+  | 'address_bounced'
   | 'unsubscribed'
   | 'missing_variable'
   | 'frequency_cap'
@@ -467,7 +469,16 @@ export async function dispatch(
       medium: adapter.medium,
       userId: row.user_id,
     }
-    const reach = await unsubscribedReach(env, recipient, adapter, to)
+    const [bounced, reach] = await Promise.all([
+      isBounced(env, row.product_id, adapter, to),
+      unsubscribedReach(env, recipient, adapter, to),
+    ])
+    if (bounced) {
+      return skip(writer, 'address_bounced', adapter.medium, {
+        channelId: channel.id,
+        toAddress: to,
+      })
+    }
     if (stopsMessage(env, reach, transactional)) {
       return skip(writer, 'unsubscribed', adapter.medium, {
         channelId: channel.id,

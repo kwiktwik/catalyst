@@ -64,6 +64,8 @@ const failed: ExplainedDelivery = {
   due_at: null,
   delivered_at: null,
   read_at: null,
+  bounced_at: null,
+  complained_at: null,
   flow_id: null,
   rule_deleted: false,
   channel_removed: false,
