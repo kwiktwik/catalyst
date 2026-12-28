@@ -7,7 +7,12 @@ import type {
   TemplateList,
   TemplateListProblem,
 } from './types'
-import { notNowCode, receiveCallback, routes } from './whatsapp-cloud-callback'
+import {
+  notNowCode,
+  optedOutCode,
+  receiveCallback,
+  routes,
+} from './whatsapp-cloud-callback'
 import {
   componentsOf,
   pickerFields,
@@ -18,7 +23,8 @@ import {
  * Kind `whatsapp_cloud`: sends an approved template through Meta's WhatsApp
  * Cloud API with the customer's own phone number id and token. With the
  * optional account id it also lists the templates; with the optional app
- * secret it reads Meta's delivery updates and `STOP` replies.
+ * secret it reads Meta's delivery updates, `STOP` replies and the stops people
+ * set inside WhatsApp.
  * What the customer needs and the result table: docs/CHANNELS.md.
  */
 
@@ -238,7 +244,8 @@ export function resultOf(answer: Answer, phone: string): SendResult {
   if (status === 401) {
     return { ok: false, retryable: false, reason, detail, channelBroken: true }
   }
-  return { ok: false, retryable: false, reason, detail, ...notNow }
+  const optedOut = code === optedOutCode ? { optedOut: true as const } : {}
+  return { ok: false, retryable: false, reason, detail, ...notNow, ...optedOut }
 }
 
 function failure(answer: Answer): string | null {
@@ -522,7 +529,7 @@ export const whatsappCloud: ChannelAdapter = {
       url: 'https://business.facebook.com/wa/manage/message-templates',
     },
     {
-      need: 'The app secret, if you want delivery updates and STOP replies',
+      need: 'The app secret, if you want delivery updates, STOP replies and the stops people set inside WhatsApp',
       where: 'In the same app, App settings → Basic. You can add it later.',
     },
   ],
@@ -553,7 +560,7 @@ export const whatsappCloud: ChannelAdapter = {
       label: 'App secret',
       type: 'secret',
       required: false,
-      help: 'Meta App Dashboard → App settings → Basic. With it, Catalyst accepts delivery updates and STOP replies from Meta.',
+      help: 'Meta App Dashboard → App settings → Basic. With it, Catalyst accepts delivery updates, STOP replies and the stops people set inside WhatsApp from Meta.',
     },
     {
       key: 'stop_words',
@@ -708,7 +715,7 @@ export const whatsappCloud: ChannelAdapter = {
     steps: [
       'Open developers.facebook.com → your app → WhatsApp → Configuration.',
       'Paste the callback URL and the verify token below, then choose "Verify and save".',
-      'Under the fields on the same page, subscribe to "messages".',
+      'Under the fields on the same page, subscribe to "messages" and "user_preferences". The second one tells Catalyst who stopped or resumed marketing messages inside WhatsApp. If you set this up before with "messages" alone, add it once.',
     ],
     ifSilent: `If a message is delivered and nothing arrives here, your app is not subscribed to the WhatsApp account. Send POST ${graphBase}/<WhatsApp Business Account ID>/subscribed_apps once, with the access token of this channel.`,
     missing(config) {

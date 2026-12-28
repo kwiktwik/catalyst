@@ -599,7 +599,8 @@ function CallbackPanel({
     <div className="space-y-4">
       <p>
         Shows on Messages whether each one was delivered and read, and stops
-        messages to a person who replies STOP.
+        messages to a person who replies STOP or stops them in the messaging
+        app.
       </p>
       {info.isError ? <ErrorLine message={info.error.message} /> : null}
       {data ? (

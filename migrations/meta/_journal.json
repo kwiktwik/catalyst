@@ -169,6 +169,13 @@
       "when": 1798361375723,
       "tag": "0024_message_hours_and_cap",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "6",
+      "when": 1798454399316,
+      "tag": "0025_provider_resumes",
+      "breakpoints": true
     }
   ]
 }

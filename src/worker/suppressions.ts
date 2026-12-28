@@ -155,28 +155,37 @@ export function unsuppressAddresses(
 }
 
 /**
- * A `STOP` or `START` from these users, written at `at` from `address`. A newer
+ * A `STOP` or `START` from these users, written at `at` from `address`, or the
+ * same set at the provider. A newer
  * `STOP` moves the row's time forward, so a `START` that arrives late, but was
  * written before it, removes nothing. A `START` also undoes an unsubscribe of
  * the address, or it would change nothing for the person.
+ *
+ * A provider's stop that is older than the last resume there does nothing. A
+ * `STOP` that arrives late does stop: the person wrote it to this product.
  */
 export async function applyReply(
   env: Bindings,
   { productId, medium }: Omit<Recipient, 'userId'>,
   { userIds, address }: { userIds: string[]; address: string | null },
   stop: boolean,
+  source: 'reply' | 'provider',
   at: number,
 ): Promise<void> {
   const ids = JSON.stringify(userIds)
   if (stop) {
     await env.DB.prepare(
       `INSERT INTO suppressions (product_id, medium, user_id, source, created_at)
-       SELECT ?1, ?2, value, 'reply', ?4 FROM json_each(?3) WHERE true
+       SELECT ?1, ?2, value, ?5, ?4 FROM json_each(?3)
+       WHERE ?5 <> 'provider' OR NOT EXISTS (
+         SELECT 1 FROM provider_resumes r
+         WHERE r.product_id = ?1 AND r.medium = ?2 AND r.user_id = value AND r.at > ?4
+       )
        ON CONFLICT (product_id, medium, user_id) DO UPDATE SET
          source = excluded.source, created_at = excluded.created_at
        WHERE excluded.created_at > suppressions.created_at`,
     )
-      .bind(productId, medium, ids, at)
+      .bind(productId, medium, ids, at, source)
       .run()
     return
   }
@@ -193,6 +202,15 @@ export async function applyReply(
        WHERE product_id = ?1 AND medium = ?2 AND created_at <= ?4
          AND address IN (SELECT value FROM json_each(?3))`,
     ).bind(productId, medium, JSON.stringify(addresses), at),
+    ...(source === 'provider'
+      ? [
+          env.DB.prepare(
+            `INSERT INTO provider_resumes (product_id, medium, user_id, at)
+             SELECT ?1, ?2, value, ?4 FROM json_each(?3) WHERE true
+             ON CONFLICT (product_id, medium, user_id) DO UPDATE SET at = max(at, excluded.at)`,
+          ).bind(productId, medium, ids, at),
+        ]
+      : []),
   ])
 }
 

@@ -18,7 +18,7 @@ A person who gets a message can stop them, and Catalyst then sends nothing more 
 
 ## The table
 
-`suppressions` has one row per `(product_id, medium, user_id)`, with `created_at` and `source`: `link` (the page or the mail app's button), `api` (`/v1/unsubscribe`), `dashboard` (a person's page) or `reply` (a `STOP`). Unsubscribing again keeps the first row, except that a newer `STOP` updates it. Subscribing again deletes it.
+`suppressions` has one row per `(product_id, medium, user_id)`, with `created_at` and `source`: `link` (the page or the mail app's button), `api` (`/v1/unsubscribe`), `dashboard` (a person's page), `reply` (a `STOP`) or `provider` (in the settings of the messaging app). Unsubscribing again keeps the first row, except that a newer `STOP` or stop at the provider updates it. Subscribing again deletes it.
 
 `address_suppressions` has one row per `(product_id, medium, address)`, for an unsubscribe of an address and not of a user (below, "Unsubscribe addresses"). The address is kept in the one spelling of the medium's kind (`normaliseAddress`, docs/CHANNELS.md), so `+91 98765 43210` and `919876543210` are one row. Kinds that share a medium must spell an address the same way.
 
@@ -54,6 +54,12 @@ A reply comes from an address, and an unsubscribe is per user. So it is written 
 
 - **A reply no user matches is not stored.** The log line `reply_unmatched` says so. If a user with that number is added later, they are not unsubscribed. A `START` still undoes an unsubscribe of its address.
 - **Order:** the row keeps the time the person wrote. A `START` written before the latest `STOP` changes nothing when it arrives late. A `STOP` that arrives after a newer `START` does unsubscribe: when in doubt, Catalyst does not send.
+
+## Stops at the provider
+
+A person can also stop a business inside the messaging app. A channel with delivery updates on reads that in two ways: the provider says so when it happens, and it refuses the next message because of it (docs/CHANNELS.md, `optedOut`). Both unsubscribe the person with source `provider`, found by address as for a `STOP`; a refusal also finds whoever the message was for. When the person resumes there, they are subscribed again, whichever way they unsubscribed, as with `START`.
+
+**Order:** the table `provider_resumes` keeps when a person last resumed at the provider. A stop from before that, which arrives after it, changes nothing: there both come from one switch, and the later setting is the one that counts. A resume from before the latest stop changes nothing either. The rows are pruned with the log of changes (docs/RETENTION.md).
 
 ## From your own server
 

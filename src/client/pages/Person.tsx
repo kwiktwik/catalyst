@@ -34,7 +34,7 @@ import { useFlowsOn, useProductId } from './Product'
 
 type Suppression = {
   medium: string
-  source: 'link' | 'api' | 'dashboard' | 'reply'
+  source: 'link' | 'api' | 'dashboard' | 'reply' | 'provider'
   by_address: boolean
   created_at: string
 }
@@ -44,6 +44,7 @@ const sourceWords: Record<Suppression['source'], string> = {
   api: 'through the API',
   dashboard: 'on the dashboard',
   reply: 'by replying to a message',
+  provider: 'in the settings of the messaging app',
 }
 
 function MediumRow({

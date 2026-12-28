@@ -581,7 +581,13 @@ export const approvals = sqliteTable(
   ],
 )
 
-export const suppressionSources = ['link', 'api', 'dashboard', 'reply'] as const
+export const suppressionSources = [
+  'link',
+  'api',
+  'dashboard',
+  'reply',
+  'provider',
+] as const
 
 export type SuppressionSource = (typeof suppressionSources)[number]
 
@@ -595,7 +601,7 @@ export const suppressions = sqliteTable(
     /** A channel kind's `medium`: `email`, `whatsapp`. */
     medium: text('medium').notNull(),
     userId: text('user_id').notNull(),
-    /** How the person unsubscribed: the link in a message, `/v1/unsubscribe`, the person's page, or a `STOP` reply. */
+    /** How the person unsubscribed: the link in a message, `/v1/unsubscribe`, the person's page, a `STOP` reply, or at the provider. */
     source: text('source', { enum: suppressionSources }).notNull(),
     createdAt: integer('created_at', { mode: 'number' }).notNull(),
   },
@@ -619,6 +625,26 @@ export const addressSuppressions = sqliteTable(
   },
   (table) => [
     primaryKey({ columns: [table.productId, table.medium, table.address] }),
+  ],
+)
+
+/**
+ * When a person last let messages through again at the provider, so a stop they
+ * made before that, but that arrives after it, stops nothing (`suppressions.ts`).
+ * No foreign key, as in `agent_keys`.
+ */
+export const providerResumes = sqliteTable(
+  'provider_resumes',
+  {
+    productId: text('product_id').notNull(),
+    medium: text('medium').notNull(),
+    userId: text('user_id').notNull(),
+    at: integer('at', { mode: 'number' }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.productId, table.medium, table.userId] }),
+    // The nightly prune (`pipeline/prune.ts`).
+    index('provider_resumes_at').on(table.at),
   ],
 )
 

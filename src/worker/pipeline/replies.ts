@@ -4,8 +4,8 @@ import type { Bindings } from '../env'
 import { applyReply } from '../suppressions'
 
 /**
- * `STOP` and `START` replies (docs/CHANNELS.md, "Provider callbacks"). A reply
- * names an address, an unsubscribe is per user: this finds the users and
+ * `STOP` and `START` replies, and the same set at the provider
+ * (docs/CHANNELS.md, "Provider callbacks"). A reply names an address, an unsubscribe is per user: this finds the users and
  * writes the same `suppressions` rows as an unsubscribe link.
  */
 
@@ -69,6 +69,7 @@ export async function applyReplies(
       { productId, medium: adapter.medium },
       { userIds: users, address: reply.address },
       reply.type === 'opt_out',
+      reply.source ?? 'reply',
       reply.at,
     )
   }

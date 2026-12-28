@@ -1,3 +1,4 @@
+import { addressSpelling } from '../addresses'
 import {
   type ChannelAdapter,
   type EventRow,
@@ -19,6 +20,7 @@ import { unsubscribeUrlFor } from '../unsubscribe/token'
 import { eventsSince, isLate, type RunEnd } from './flow-runs'
 import { cappedJson, renderMessage } from './message'
 import { notNow } from './not-now'
+import { applyReplies } from './replies'
 
 /**
  * The sends consumer for one delivery (PRD section 6, `dispatch`): claim it,
@@ -588,4 +590,19 @@ export async function dispatch(
     )
   }
   await env.DB.batch(writes)
+  // The person stopped these messages at the provider. Read from the answer
+  // only where the provider's updates are read, so all stops come one way.
+  if (!result.ok && result.optedOut && to !== null) {
+    if (adapter.callback?.missing(config) === null) {
+      await applyReplies(env, row.product_id, adapter, [
+        {
+          type: 'opt_out',
+          source: 'provider',
+          address: addressSpelling(adapter, to),
+          providerMessageId: null,
+          at: now,
+        },
+      ])
+    }
+  }
 }

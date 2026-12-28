@@ -155,6 +155,7 @@ export async function callback(
 export function change(
   value: Record<string, unknown>,
   numberId = phoneNumberId,
+  field = 'messages',
 ) {
   return {
     object: 'whatsapp_business_account',
@@ -163,7 +164,7 @@ export function change(
         id: accountId,
         changes: [
           {
-            field: 'messages',
+            field,
             value: {
               messaging_product: 'whatsapp',
               metadata: { phone_number_id: numberId },

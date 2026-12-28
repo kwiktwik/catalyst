@@ -3,12 +3,16 @@ import type { CallbackInput, CallbackResult, ChannelUpdate } from './types'
 
 /**
  * Meta's calls to the callback URL: the handshake when the URL is saved, then
- * signed POSTs with message statuses and people's replies. Used by
+ * signed POSTs with message statuses, people's replies and what they set for
+ * marketing messages inside WhatsApp. Used by
  * `whatsapp-cloud.ts` only.
  */
 
 /** Meta holds a marketing message back from someone who got many, whoever sent them. Later it may take it. */
 export const notNowCode = 131049
+
+/** The person stopped marketing messages of this business inside WhatsApp. */
+export const optedOutCode = 131050
 
 /** The ways a message can go: `deliveries.route`. */
 export const routes = {
@@ -92,12 +96,15 @@ function replyText(message: Json): string {
   )
 }
 
-/** Meta sends unix seconds as text. */
+/** Meta sends unix seconds, as text or as a number. */
 function timeOf(value: unknown): number {
   return Number(value) * 1000
 }
 
-function receiptOf(status: Json): ChannelUpdate | null {
+function receiptOf(
+  status: Json,
+  normalise: (raw: string) => string | null,
+): ChannelUpdate | null {
   const id = text(status.id)
   const name = text(status.status)
   if (!id) return null
@@ -121,6 +128,26 @@ function receiptOf(status: Json): ChannelUpdate | null {
     ).slice(0, 300),
     detail: text(record(error?.error_data)?.details).slice(0, 500) || undefined,
     ...(error?.code === notNowCode ? { notNow: true } : {}),
+    ...(error?.code === optedOutCode
+      ? { optedOut: true, address: normalise(text(status.recipient_id)) }
+      : {}),
+  }
+}
+
+/** What a person set for marketing messages inside WhatsApp. No number when Meta hides it. */
+function preferenceOf(
+  preference: Json,
+  normalise: (raw: string) => string | null,
+): ChannelUpdate | null {
+  if (preference.category !== 'marketing_messages') return null
+  const { value } = preference
+  if (value !== 'stop' && value !== 'resume') return null
+  return {
+    type: value === 'stop' ? 'opt_out' : 'opt_in',
+    source: 'provider',
+    address: normalise(text(preference.wa_id)),
+    providerMessageId: null,
+    at: timeOf(preference.timestamp),
   }
 }
 
@@ -163,23 +190,28 @@ export async function receiveCallback(
   } catch {
     return { status: 400, updates: [] }
   }
-  // One Meta app has one callback URL for all its numbers: a reply counts only
-  // when it was sent to a number of this product.
+  // One Meta app has one callback URL for all its numbers: a reply or a
+  // preference counts only when it is about a number of this product.
   const stopWordsOf = new Map(
     peers.map((peer) => [text(peer.phone_number_id), strings(peer.stop_words)]),
   )
   const updates: ChannelUpdate[] = []
   for (const entry of records(record(payload)?.entry)) {
     for (const change of records(entry.changes)) {
-      if (change.field !== 'messages') continue
       const value = record(change.value)
+      const numberId = text(record(value?.metadata)?.phone_number_id)
+      if (change.field === 'user_preferences' && stopWordsOf.has(numberId)) {
+        for (const preference of records(value?.user_preferences)) {
+          const update = preferenceOf(preference, normalise)
+          if (update) updates.push(update)
+        }
+      }
+      if (change.field !== 'messages') continue
       for (const status of records(value?.statuses)) {
-        const receipt = receiptOf(status)
+        const receipt = receiptOf(status, normalise)
         if (receipt) updates.push(receipt)
       }
-      const extra = stopWordsOf.get(
-        text(record(value?.metadata)?.phone_number_id),
-      )
+      const extra = stopWordsOf.get(numberId)
       if (!extra) continue
       for (const message of records(value?.messages)) {
         const meaning = replyMeaning(replyText(message), extra)

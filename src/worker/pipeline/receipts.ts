@@ -1,7 +1,9 @@
 import { z } from 'zod'
+import { getChannel } from '../channels'
 import type { Bindings } from '../env'
 import { limits } from '../limits'
 import { notNow } from './not-now'
+import { applyReplies } from './replies'
 
 /**
  * What a provider says about a message after it accepted it. The callback route
@@ -17,6 +19,8 @@ const receipt = z.object({
   detail: z.string().optional(),
   not_now: z.literal(true).optional(),
   route: z.string().optional(),
+  opted_out: z.literal(true).optional(),
+  address: z.string().nullish(),
 })
 
 export const receiptsMessage = z.object({
@@ -49,6 +53,8 @@ export async function queueReceipts(
  * Receipts may come twice and in any order, so the earliest time is kept, a
  * read message was also delivered, and a message that arrived cannot fail
  * later. An id with no delivery is another system's message on the same number.
+ * A refusal because the person stopped these messages at the provider is also
+ * their unsubscribe.
  */
 export async function applyReceipts(
   env: Bindings,
@@ -94,4 +100,33 @@ export async function applyReceipts(
       )
     }),
   )
+  for (const item of receipts) {
+    if (item.status === 'failed' && item.opted_out) {
+      await applyRefusal(env, productId, item)
+    }
+  }
+}
+
+async function applyRefusal(
+  env: Bindings,
+  productId: string,
+  { id, at, address }: Receipt,
+): Promise<void> {
+  const channel = await env.DB.prepare(
+    `SELECT c.kind FROM deliveries d JOIN channels c ON c.id = d.channel_id
+     WHERE d.product_id = ?1 AND d.provider_message_id = ?2`,
+  )
+    .bind(productId, id)
+    .first<{ kind: string }>()
+  const adapter = channel ? getChannel(channel.kind) : null
+  if (!adapter) return
+  await applyReplies(env, productId, adapter, [
+    {
+      type: 'opt_out',
+      source: 'provider',
+      address: address ?? null,
+      providerMessageId: id,
+      at,
+    },
+  ])
 }
