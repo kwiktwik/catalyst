@@ -1,9 +1,4 @@
-import {
-  useInfiniteQuery,
-  useMutation,
-  useQuery,
-  useQueryClient,
-} from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import {
@@ -18,6 +13,7 @@ import { eventTask } from '../agent-block'
 import { AskAgent } from '../agent-key'
 import { api, live, unwrap } from '../api'
 import { flowPath } from '../flows/model'
+import { HeldList, useLiveList } from '../live-list'
 import { type Status, statusLabels } from '../message-drawer'
 import { messagePath, personPath } from '../paths'
 import { rulePath } from '../rules/model'
@@ -503,27 +499,27 @@ export function EventsPage() {
   // Set by the Messages screen's link to the event behind a message.
   const eventId = params.get('event_id') ?? ''
   const filtered = name !== '' || userId !== '' || eventId !== ''
-  const list = useInfiniteQuery({
+  const list = useLiveList<EventItem>({
     queryKey: ['events', productId, name, userId, eventId],
-    initialPageParam: '',
-    queryFn: ({ pageParam }) =>
-      unwrap(
+    read: async (before) => {
+      const page = await unwrap(
         api.products[':id'].events.$get({
           param: { id: productId },
           query: {
-            ...(pageParam ? { before: pageParam } : {}),
+            ...(before ? { before } : {}),
             ...(name ? { name } : {}),
             ...(userId ? { user_id: userId } : {}),
             ...(eventId ? { event_id: eventId } : {}),
           },
         }),
-      ),
-    getNextPageParam: (last) => last.next_before ?? undefined,
-    ...live,
+      )
+      return { rows: page.events, next: page.next_before }
+    },
+    sortedBy: ({ received_at, event_id }) => [received_at, event_id],
   })
 
   const [keyMade, setKeyMade] = useState(false)
-  const events = list.data?.pages.flatMap((page) => page.events) ?? []
+  const events = list.data?.rows ?? []
   const empty = list.data != null && events.length === 0
 
   return (
@@ -543,7 +539,7 @@ export function EventsPage() {
         <Filters productId={productId} />
       ) : null}
       {list.isPending ? <SkeletonRows rows={5} /> : null}
-      {list.isError ? (
+      {list.error ? (
         <ErrorState
           message={list.error.message}
           onRetry={() => list.refetch()}
@@ -554,6 +550,7 @@ export function EventsPage() {
           No events match these filters.
         </NoMatches>
       ) : null}
+      <HeldList list={list} />
       {events.length > 0 ? (
         <EventsTable productId={productId} events={events} />
       ) : null}

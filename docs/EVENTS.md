@@ -107,7 +107,7 @@ How every screen is built: docs/SCREENS.md.
 
 **Home**: docs/HOME.md.
 
-**Events** (product menu): received time, event name and user id; a row opens a drawer with `event_id`, both times, the properties and **What this event did**: one line per rule and flow, like "Big spender: not sent. properties.total was 200, needs at least 1000.", with a link to the messages, the rule or the flow. With no listener it offers to create a rule for that event. Filter by event name and user id (kept in the URL), **Older** loads the next 50. The list updates every 5 seconds while the tab is visible, and an open drawer stays open. With no events it offers the same one-click **Create key & copy prompt** flow and ready `curl` for this host.
+**Events** (product menu): received time, event name and user id; a row opens a drawer with `event_id`, both times, the properties and **What this event did**: one line per rule and flow, like "Big spender: not sent. properties.total was 200, needs at least 1000.", with a link to the messages, the rule or the flow. With no listener it offers to create a rule for that event. Filter by event name and user id (kept in the URL), **Older** loads the next 50. The list updates every 5 seconds while the tab is visible, its older rows less often (docs/SCREENS.md, "Lists that update by themselves"), and an open drawer stays open. With no events it offers the same one-click **Create key & copy prompt** flow and ready `curl` for this host.
 
 **People** (product menu): every user, last updated first, with a search (kept in the URL) by the start of the user id or a whole address.
 

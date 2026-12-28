@@ -69,7 +69,16 @@ An editor of something that has a `revision` keeps the one its form was filled i
 
 ## Lists that update by themselves
 
-Spread `live` (`src/client/api.ts`) into a query to ask again every 5 seconds while the tab is visible. Events, Messages, an approval and Agents (its keys, requests and recent changes) do. Home asks every 4 seconds until the first message went out, then every minute. Keep the open row's data in state, not only its id, or read the open one by itself as a message's drawer does: an update can push the row off the list, and its drawer must stay.
+Spread `live` (`src/client/api.ts`) into a query to ask again every 5 seconds while the tab is visible. An approval and Agents (its keys and requests) do. Home asks every 4 seconds until the first message went out, then every minute. Keep the open row's data in state, not only its id, or read the open one by itself as a message's drawer does: an update can push the row off the list, and its drawer must stay.
+
+A list with **Older** or **More** uses `useLiveList` (`src/client/live-list.tsx`) instead: Messages, Events, "Recent changes" and the people at a step of a flow. One update costs one or two reads however far someone paged down:
+
+- **The first page** is read every 5 seconds, and when the window gets the focus or the connection is back. What it says replaces the rows in its part of the list, so new ones come in and those that left go.
+- **The rows below** are read again one page at a time, one every 10 seconds, from the top to the end and around again: with 2 pages each is at most about 10 seconds old, with 20 pages about 3 minutes. An open message is read by itself every 5 seconds.
+- **More new rows than a page** since the last update (the tab was hidden, say): up to 5 pages are read to close the gap. When that is not enough, or updates added 500 rows, the list stays as it is and `HeldList` offers **Show the latest**, which starts again from the top. So the reader never loses the place, and never misses rows without being told.
+- With only the first page loaded, an update replaces it.
+
+The endpoint has to sort by a time and an id that do not change for a row, and its cursor has to be `<ms>.<id>` (`timeCursor`). `test/e2e/live-lists.spec.ts` covers all of it.
 
 ## Checks
 
