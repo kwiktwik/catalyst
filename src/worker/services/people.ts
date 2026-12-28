@@ -196,6 +196,7 @@ const timelineTypes = [
   'event',
   'flow_in',
   'flow_step',
+  'held_out',
   'message',
   'run_over',
   'unsubscribe',
@@ -277,7 +278,8 @@ async function flowItems(
     JSON.stringify(
       rows.filter((row) => types.includes(row.type)).map((row) => row.id),
     )
-  if (idsOf('flow_in', 'flow_step', 'run_over') === '[]') return new Map()
+  if (idsOf('flow_in', 'flow_step', 'held_out', 'run_over') === '[]')
+    return new Map()
   type Of = {
     flow_id: string
     flow_name: string | null
@@ -287,7 +289,7 @@ async function flowItems(
   const of = 'r.flow_id, r.run_key, f.name AS flow_name, f.deleted_at'
   // CROSS JOIN: SQLite keeps the order, from the page's few ids. Left to choose,
   // it starts from every run and step of the product.
-  const [runs, steps, versions] = await env.DB.batch([
+  const [runs, steps, versions, holdouts] = await env.DB.batch([
     env.DB.prepare(
       `SELECT r.id, r.exit_reason, ${of}
        FROM json_each(?2) one CROSS JOIN flow_runs r ON r.id = one.value
@@ -305,6 +307,11 @@ async function flowItems(
          CROSS JOIN flow_run_steps s ON s.rowid = CAST(one.value AS INTEGER)
          CROSS JOIN flow_runs r ON r.id = s.run_id)`,
     ).bind(productId, idsOf('flow_step')),
+    env.DB.prepare(
+      `SELECT r.id, ${of}
+       FROM json_each(?2) one CROSS JOIN flow_holdouts r ON r.id = one.value
+       LEFT JOIN flows f ON f.id = r.flow_id WHERE r.product_id = ?1`,
+    ).bind(productId, idsOf('held_out')),
   ])
   const runOf = new Map(
     (
@@ -324,6 +331,12 @@ async function flowItems(
         version_id: string
       })[]
     ).map((step) => [step.id, step]),
+  )
+  const holdoutOf = new Map(
+    ((holdouts?.results ?? []) as (Of & { id: string })[]).map((one) => [
+      one.id,
+      one,
+    ]),
   )
   const flowOf = new Map(
     ((versions?.results ?? []) as { id: string; definition: string }[]).map(
@@ -349,7 +362,11 @@ async function flowItems(
   for (const row of rows) {
     const run = runOf.get(row.id)
     const step = stepOf.get(row.id)
+    const holdout = holdoutOf.get(row.id)
     if (row.type === 'flow_in' && run) add(row, run, { what: 'entered' })
+    if (row.type === 'held_out' && holdout) {
+      add(row, holdout, { what: 'held_out' })
+    }
     if (row.type === 'run_over' && run) {
       add(row, run, { what: 'left', reason: run.exit_reason })
     }
@@ -400,9 +417,15 @@ export async function readTimeline(
          FROM flow_runs r, json_each('["flow_in","run_over"]') t
          WHERE r.product_id = ?1 AND r.user_id = ?2 AND (t.value = 'flow_in' OR r.status <> 'active')
        UNION ALL
-       -- The steps of one move have one time, and were written in their order.
-       SELECT 'flow_step', created_at, printf('%016d', rowid), NULL
-         FROM flow_run_steps WHERE product_id = ?1 AND user_id = ?2
+       -- The steps of one move have one time, and were written in their order. Two
+       -- parts in one, for that limit.
+       SELECT * FROM (
+         SELECT 'flow_step', created_at, printf('%016d', rowid), NULL
+           FROM flow_run_steps WHERE product_id = ?1 AND user_id = ?2
+         UNION ALL
+         SELECT 'held_out', created_at, id, NULL
+           FROM flow_holdouts WHERE product_id = ?1 AND user_id = ?2
+       )
        UNION ALL
        SELECT 'unsubscribe', json_extract(value, '$.createdAt'), json_extract(value, '$.medium'), json_extract(value, '$.source')
          FROM json_each(?3)

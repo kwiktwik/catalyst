@@ -201,7 +201,8 @@ create_flow, or convert_rule → update_flow until "problems" is empty → test_
 
 - `test_flow` takes the latest event that starts the flow unless it gets an `event_id`. `would_start` and each message's `would_send` say how it would end, and `stops` why not. `held_until` says when a message's allowed hours open, and `cap` where the person stands under the message cap (docs/RULES.md).
 - `turn_off_flow` has no default for `people`: `"stop"` or `"finish"` has to be said, because they are very different for the people inside.
-- `list_flow_people` without a `step_id` has the counts of each step, with one the people who wait there.
+- `list_flow_people` without a `step_id` has the counts of each step, how many were `held_out`, and under `goal` how many did it on both sides (docs/FLOWS.md, "Holdout and goal"). With one it has the people who wait there.
+- `holdout_percent` and `goal` are part of the definition that `create_flow` and `update_flow` take. `test_flow` says `held_out` under `stops`, and the approval page of `publish_flow` shows the percent.
 - `publish_flow` of what is live already answers `done`, and asks nobody.
 - Copying a flow to another product and "Send to me" are on the screens only.
 - With flows switched off (docs/FLOWS.md) these tools are not in the list, and `get_guide` and `/llms.txt` do not speak of them.

@@ -201,6 +201,12 @@ export function StartPanel({
         </p>
         <ErrorLine message={fieldError('no_reentry_seconds')} />
       </div>
+      <HoldoutInputs
+        draft={draft}
+        onDraft={onDraft}
+        seenEvents={seenEvents}
+        fieldError={fieldError}
+      />
       <label className="flex items-start gap-2">
         <input
           type="checkbox"
@@ -219,6 +225,104 @@ export function StartPanel({
         </span>
       </label>
     </div>
+  )
+}
+
+/** Whom the flow holds out, and the goal both sides are counted by. */
+function HoldoutInputs({
+  draft: { goal, holdout_percent, key },
+  onDraft,
+  seenEvents,
+  fieldError,
+}: Common & {
+  draft: FlowDraft
+  onDraft: (change: Partial<FlowDraft>) => void
+}) {
+  const [percent, setPercent] = useState(String(holdout_percent ?? ''))
+  // Kept while the event is chosen again.
+  const [days, setDays] = useState(String(goal ? (goal.days ?? '') : 7))
+  const daysOf = (text: string) => (text.trim() === '' ? null : Number(text))
+  const { min, max } = limits.holdoutPercent
+  return (
+    <>
+      <div>
+        <label htmlFor="field-holdout_percent" className={labelLook}>
+          Hold out, percent{' '}
+          <span className="font-normal text-muted">(optional)</span>
+        </label>
+        <input
+          id="field-holdout_percent"
+          type="number"
+          min={min}
+          max={max}
+          value={percent}
+          onChange={(event) => {
+            const text = event.target.value
+            setPercent(text)
+            onDraft({ holdout_percent: Number(text) || undefined })
+          }}
+          aria-invalid={fieldError('holdout_percent') ? true : undefined}
+          className={inputLook}
+        />
+        <p className="mt-2 text-xs text-muted">
+          So many of a hundred people who would enter get nothing, so you can
+          compare the others with them. The same person is always on the same
+          side, and a higher number keeps everyone who was held out. {min} to{' '}
+          {max}. Empty: nobody.
+        </p>
+        <ErrorLine message={fieldError('holdout_percent')} />
+      </div>
+      <div>
+        <label htmlFor="field-goal.event" className={labelLook}>
+          Goal <span className="font-normal text-muted">(optional)</span>
+        </label>
+        <EventPicker
+          id="field-goal.event"
+          value={goal?.event ?? ''}
+          seenEvents={seenEvents}
+          placeholder="order_paid"
+          emptyLabel="No goal"
+          invalid={fieldError('goal.event') != null}
+          onChange={(event) =>
+            onDraft({
+              goal: event.trim() ? { event, days: daysOf(days) } : undefined,
+            })
+          }
+        />
+        <p className="mt-2 text-xs text-muted">
+          What the flow is there for. People then shows how many did it, of
+          those who entered and of those held out. It changes nothing in who
+          gets what.
+          {key
+            ? ` It counts for each ${keyLabel(key)} by itself, so the event has to carry it.`
+            : null}
+        </p>
+        <ErrorLine message={fieldError('goal.event')} />
+        {goal ? (
+          <div className="mt-3">
+            <label htmlFor="field-goal.days" className={labelLook}>
+              Days to do it ({limits.goalDays.min} to {limits.goalDays.max})
+            </label>
+            <input
+              id="field-goal.days"
+              type="number"
+              min={limits.goalDays.min}
+              max={limits.goalDays.max}
+              value={days}
+              onChange={(event) => {
+                setDays(event.target.value)
+                onDraft({
+                  goal: { ...goal, days: daysOf(event.target.value) },
+                })
+              }}
+              aria-invalid={fieldError('goal.days') ? true : undefined}
+              className={inputLook}
+            />
+            <ErrorLine message={fieldError('goal.days')} />
+          </div>
+        ) : null}
+      </div>
+    </>
   )
 }
 

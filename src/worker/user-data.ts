@@ -5,6 +5,7 @@ import {
   changes,
   deliveries,
   events,
+  flowHoldouts,
   flowRunSteps,
   flowRuns,
   messageEvents,
@@ -37,6 +38,7 @@ function removals(env: Bindings, productId: string, userId: string) {
       | typeof profiles
       | typeof flowRuns
       | typeof flowRunSteps
+      | typeof flowHoldouts
       | typeof messageEvents
       | typeof providerResumes,
   ) => and(eq(table.productId, productId), eq(table.userId, userId))
@@ -46,6 +48,7 @@ function removals(env: Bindings, productId: string, userId: string) {
     db.delete(profiles).where(of(profiles)),
     db.delete(flowRunSteps).where(of(flowRunSteps)),
     db.delete(flowRuns).where(of(flowRuns)),
+    db.delete(flowHoldouts).where(of(flowHoldouts)),
     db.delete(messageEvents).where(of(messageEvents)),
     // The events of a STOP from an address several users share name them all.
     db

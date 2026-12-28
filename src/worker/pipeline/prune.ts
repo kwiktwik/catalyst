@@ -36,6 +36,7 @@ const productTables = [
   'changes',
   'flow_run_steps',
   'flow_runs',
+  'flow_holdouts',
   'flow_versions',
   'flows',
 ] as const
@@ -58,6 +59,7 @@ const looseTables = [
   'changes',
   'flow_run_steps',
   'flow_runs',
+  'flow_holdouts',
   'flow_versions',
   'flows',
 ] as const satisfies readonly (typeof productTables)[number][]
@@ -163,6 +165,9 @@ const oldApprovals = 'SELECT rowid FROM approvals WHERE created_at < ?2'
 const oldRuns = `SELECT r.rowid FROM flow_runs r INDEXED BY flow_runs_over_updated
   WHERE r.status IN ('finished', 'ended') AND r.updated_at < ?2`
 
+/** `?2` is the cutoff. Kept as long as the runs they are compared with. */
+const oldHoldouts = 'SELECT rowid FROM flow_holdouts WHERE created_at < ?2'
+
 const eventIsGone = `NOT EXISTS (
     SELECT 1 FROM events e WHERE e.product_id = r.product_id AND e.event_id = r.event_id
   )`
@@ -231,6 +236,7 @@ export async function prune(
   await remove('events', oldEvents, now - eventDays * dayMs)
   await remove('flow_run_steps', stepsOf(oldRuns), now - deliveryDays * dayMs)
   await remove('flow_runs', withoutSteps(oldRuns), now - deliveryDays * dayMs)
+  await remove('flow_holdouts', oldHoldouts, now - deliveryDays * dayMs)
   await remove('flow_run_steps', stepsWithoutEvent)
   await remove('flow_runs', withoutSteps(runsWithoutEvent))
   await remove('sessions', expiredSessions, now)

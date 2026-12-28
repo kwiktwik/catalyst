@@ -24,6 +24,8 @@ import { people } from './model'
 import {
   capWords,
   entryLabels,
+  goalWords,
+  holdoutWords,
   keyWords,
   reentryWords,
   stepWords,
@@ -222,6 +224,14 @@ export function FlowDetails({
               {next.exit_events.join(' or ') || 'Nothing'}
             </Detail>
             <Detail label="Message cap">{capWords(next.not_counted)}</Detail>
+            {next.holdout_percent ? (
+              <Detail label="Hold out">
+                {holdoutWords(next.holdout_percent)}
+              </Detail>
+            ) : null}
+            {next.goal ? (
+              <Detail label="Goal">{goalWords(next.goal)}</Detail>
+            ) : null}
           </Details>
           <h3 className="font-medium">Steps</h3>
           <StepOutline

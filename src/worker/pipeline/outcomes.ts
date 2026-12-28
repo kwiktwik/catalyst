@@ -42,6 +42,8 @@ const outcome = z.union([
   z.object({ result: z.literal('already_in_flow'), flow_id: z.string() }),
   /** The flow does not take the person again yet (`no_reentry_seconds`). */
   z.object({ result: z.literal('entered_recently'), flow_id: z.string() }),
+  /** The flow holds the person out (`holdout_percent`). */
+  z.object({ result: z.literal('held_out'), flow_id: z.string() }),
   /** The whole event: it happened too long before it arrived to start any rule. */
   z.object({ result: z.literal('too_old') }),
   /** What did not fit. */

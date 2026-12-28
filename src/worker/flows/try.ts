@@ -7,6 +7,7 @@ import {
   eventConditionSentence,
   exitEventSentence,
   type Fix,
+  heldOutSentence,
   keyMissingSentence,
   messageFoundSentence,
   reachFoundSentence,
@@ -31,6 +32,7 @@ import {
 import { opensAt, type SendHours } from '../send-hours'
 import type { ChannelRow } from '../services/channels'
 import type { DraftStep, Flow, FlowStep, StepCondition } from './definition'
+import { isHeldOut } from './holdout'
 import { keyValueSql, startValueSql } from './key'
 import { type MessageState, messageHolds } from './walk'
 import { messageName } from './words'
@@ -41,7 +43,7 @@ import { messageName } from './words'
  */
 
 export type FlowStop = {
-  code: Stop['code'] | 'entered_recently' | 'exit_event_happened'
+  code: Stop['code'] | 'entered_recently' | 'held_out' | 'exit_event_happened'
   sentence: string
   fix: Fix | null
 }
@@ -202,6 +204,16 @@ export async function tryFlow(
         },
       })
     }
+  }
+  if (await isHeldOut(flowId, event.userId, flow.holdout_percent)) {
+    stops.push({
+      code: 'held_out',
+      sentence: heldOutSentence,
+      fix: {
+        text: 'The flow asks for this. Test with an event of another person, or take the holdout out of the flow.',
+        link: null,
+      },
+    })
   }
   for (const name of flow.exit_events) {
     if (!(await happened(name))) continue

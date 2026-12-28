@@ -34,6 +34,10 @@ function fixOf({ step_id, field }: FlowProblem): string {
       return `Set no_reentry_seconds to a whole number from ${limits.noReentrySeconds.min} to ${limits.noReentrySeconds.max}, or leave it out to let people in again at once.`
     case 'not_counted':
       return 'Set not_counted to true or false, or leave it out.'
+    case 'holdout_percent':
+      return `Set holdout_percent to a whole number from ${limits.holdoutPercent.min} to ${limits.holdoutPercent.max}, or leave it out to hold out nobody. It has to be left out when a message of the flow is transactional.`
+    case 'goal':
+      return `Set goal to { "event": "<name>", "days": ${limits.goalDays.min} to ${limits.goalDays.max} } with a name from list_event_names, or leave it out.`
     case 'steps':
     case 'yes':
     case 'no':

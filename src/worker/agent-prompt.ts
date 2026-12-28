@@ -433,6 +433,8 @@ export type PromptFlow = {
   event: string
   /** The other events it looks for: its exit events and the ones in its conditions. */
   otherEvents: string[]
+  /** The event it is measured by, when no other part of it looks for that one. */
+  goalEvent: string | null
   /** Of the trigger and of every condition step, like `traits.plan`. */
   paths: string[]
   /** The property that says which order an event is about; every event of the flow carries it. */
@@ -511,6 +513,13 @@ export function buildFlowPrompt({
         `Each of them needs "${flow.key}" with the same value as in the event that starts the flow: it says which one they are about. Without it they do nothing.`,
       )
     }
+  }
+  const { goalEvent } = flow
+  if (goalEvent && goalEvent !== flow.event && !others.includes(goalEvent)) {
+    lines.push(
+      '',
+      `Send ${JSON.stringify(goalEvent)} too, in the same way${flow.key === null ? '' : ` and with the same "${flow.key}"`}. The flow is measured by how many people do it.`,
+    )
   }
   return lines.join('\n')
 }

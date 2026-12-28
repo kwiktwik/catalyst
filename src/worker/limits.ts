@@ -68,6 +68,9 @@ export const limits = {
   exitEventsPerFlow: 5,
   /** How long someone who entered a flow may be kept from entering again. A run is kept for `minRetentionDays`, a day longer. */
   noReentrySeconds: { min: 60, max: 30 * 24 * 60 * 60 },
+  /** Of a hundred people, how many a flow may hold out (`flows/holdout.ts`), and the days its goal may take. */
+  holdoutPercent: { min: 1, max: 50 },
+  goalDays: { min: 1, max: 30 },
   /** The path of a flow's key, and a value of it. A longer value counts as none. */
   flowKeyChars: 200,
   flowKeyValueChars: 200,

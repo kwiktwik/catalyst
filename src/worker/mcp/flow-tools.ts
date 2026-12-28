@@ -8,6 +8,7 @@ import { findStep } from '../flows/walk'
 import { convertRule } from '../services/convert'
 import { sourceCounts } from '../services/counts'
 import {
+  flowGoal,
   flowPeople,
   peopleAtFilters,
   peopleAtStep,
@@ -69,7 +70,7 @@ const definition = z
     error: 'Send the definition as an object.',
   })
   .describe(
-    'The whole flow: { "trigger", "entry", "exit_events", "steps" }. get_guide with {"step": "flows"} has the format and an example.',
+    'The whole flow: { "trigger", "entry", "exit_events", "steps" }, and options like "holdout_percent". get_guide with {"step": "flows"} has the format and an example.',
   )
 
 function flowUrl(context: ToolContext, id: string): string {
@@ -207,7 +208,7 @@ const readTools: Tool[] = [
     name: 'list_flow_people',
     title: 'List the people in a flow',
     description:
-      'Without "step_id": how many people wait at each step of the live version now, and how many passed it in 30 days. With it: who waits at that step, 50 a page, the one who goes on first on top.',
+      'Without "step_id": how many people wait at each step of the live version now, and how many passed it in 30 days; how many came in and how many were held out ("holdout_percent"); and for a flow with a "goal", how many of each did it in time. With it: who waits at that step, 50 a page, the one who goes on first on top.',
     input: z.strictObject({
       flow_id: flowId,
       step_id: id('the id of a step')
@@ -242,7 +243,11 @@ const readTools: Tool[] = [
           result: { flow_id, step_id, ...page },
         }
       }
-      const people = await flowPeople(env, productId, flow_id, Date.now())
+      const now = Date.now()
+      const [people, { goal }] = await Promise.all([
+        flowPeople(env, productId, flow_id, now),
+        flowGoal(env, productId, flow_id, now),
+      ])
       const live = people.version
       return {
         result: {
@@ -251,6 +256,9 @@ const readTools: Tool[] = [
           live_version: live?.number ?? null,
           days: people.days,
           entered: people.entered,
+          held_out: people.held_out,
+          /** `null` for a flow without a "goal". */
+          goal,
           steps: people.steps.map((step) => ({
             ...step,
             type: live && findStep(live.definition.steps, step.step_id)?.type,

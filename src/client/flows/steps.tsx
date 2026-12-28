@@ -417,6 +417,7 @@ export function Steps({ look, ...props }: Shared & { look: Look }) {
           draft.no_reentry_seconds
             ? `Not again for ${durationLabel(draft.no_reentry_seconds)}`
             : '',
+          draft.holdout_percent ? `Holds out ${draft.holdout_percent}%` : '',
         ]
           .filter(Boolean)
           .join(' · ') || null

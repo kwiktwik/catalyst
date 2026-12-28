@@ -126,6 +126,14 @@ const looseRows: Record<string, (product: string, i: number) => Row | null> = {
     result: 'done',
     created_at: at,
   }),
+  flow_holdouts: (product, i) => ({
+    id: `hold_${product}_${i}`,
+    product_id: product,
+    flow_id: `flow_${product}`,
+    event_id: `evt_${i}`,
+    user_id: 'u',
+    created_at: at,
+  }),
   flow_versions: (product, i) => ({
     id: `ver_${product}_${i}`,
     product_id: product,

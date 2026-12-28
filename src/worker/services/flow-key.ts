@@ -18,7 +18,7 @@ const eventsAsked = (steps: DraftStep[]): string[] =>
 export async function keyWarnings(
   env: Bindings,
   productId: string,
-  { key, trigger, exit_events, steps }: FlowDraft,
+  { key, trigger, exit_events, steps, goal }: FlowDraft,
   now: number,
 ): Promise<FlowWarning[]> {
   if (key === undefined || keyProblem(key) !== null) return []
@@ -38,6 +38,15 @@ export async function keyWarnings(
       field: 'key',
       means: 'Such an event does not count for the conditions that ask for it.',
     })),
+    ...(goal
+      ? [
+          {
+            name: goal.event,
+            field: 'goal.event',
+            means: 'Such an event does not count as the goal.',
+          },
+        ]
+      : []),
   ].filter(({ name }) => name !== '')
   if (uses.length === 0) return []
   const results = await env.DB.batch<{ total: number; without: number }>(

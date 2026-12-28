@@ -3,6 +3,7 @@ import { limits } from '../limits'
 import type { Condition, Scalar } from '../pipeline/match'
 import type { SendHours } from '../send-hours'
 import { Refusal } from '../services/refusal'
+import type { Goal } from './holdout'
 
 /**
  * What a flow is (docs/FLOWS.md): one trigger, nested steps and exit events,
@@ -64,6 +65,10 @@ export type FlowDraft = {
   no_reentry_seconds?: number
   /** Its messages do not count for the cap of the product, and the cap does not stop them (`message-cap.ts`). */
   not_counted?: true
+  /** So many of a hundred people who would enter get nothing (`holdout.ts`). */
+  holdout_percent?: number
+  /** What the People view counts on both sides. Days not entered yet are `null`. */
+  goal?: { event: string; days: number | null }
   steps: DraftStep[]
 }
 
@@ -129,6 +134,8 @@ export type Flow = {
   key?: string
   no_reentry_seconds?: number
   not_counted?: true
+  holdout_percent?: number
+  goal?: Goal
   steps: FlowStep[]
 }
 
@@ -421,6 +428,18 @@ export function readShape(raw: unknown): {
   if (typeof notCounted !== 'boolean') {
     refuse('not_counted', 'Send not_counted as true or false.')
   } else if (notCounted) draft.not_counted = true
+  // 0 is no holdout, as without it: the key is left out.
+  const holdout = raw.holdout_percent ?? 0
+  if (typeof holdout !== 'number') {
+    refuse('holdout_percent', 'Send holdout_percent as a number.')
+  } else if (holdout !== 0) draft.holdout_percent = holdout
+  const goal = raw.goal ?? null
+  if (isObject(goal)) {
+    const days = goal.days ?? null
+    if (days !== null && typeof days !== 'number') {
+      refuse('goal', 'Send the days of the goal as a number.')
+    } else draft.goal = { event: eventText(goal.event, 'goal.event'), days }
+  } else if (goal !== null) refuse('goal', 'Send the goal as { event, days }.')
   draft.steps = readSteps(raw.steps, 'steps', 1)
   const size = new TextEncoder().encode(JSON.stringify(draft)).length
   if (size > limits.flowDraftBytes) {

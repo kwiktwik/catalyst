@@ -478,6 +478,31 @@ export const flowRuns = sqliteTable(
   ],
 )
 
+/** One row for each time a flow would have let a person in and held them out instead (`flows/holdout.ts`). */
+export const flowHoldouts = sqliteTable(
+  'flow_holdouts',
+  {
+    /** From SHA-256(`flow_id:event_id`), as a run has it. */
+    id: text('id').primaryKey(),
+    productId: text('product_id').notNull(),
+    flowId: text('flow_id').notNull(),
+    /** The event that would have started it. */
+    eventId: text('event_id').notNull(),
+    userId: text('user_id').notNull(),
+    /** As `flow_runs.run_key`. */
+    runKey: text('run_key').notNull().default(''),
+    createdAt: integer('created_at', { mode: 'number' }).notNull(),
+  },
+  (table) => [
+    // The person's timeline, whether they were held out lately, and deleting them.
+    index('flow_holdouts_product_user').on(table.productId, table.userId),
+    // The counts of one flow (`services/flow-people.ts`).
+    index('flow_holdouts_flow_created').on(table.flowId, table.createdAt),
+    // The nightly prune (`pipeline/prune.ts`).
+    index('flow_holdouts_created').on(table.createdAt),
+  ],
+)
+
 /** The steps a run passed: when, and with what result. */
 export const flowRunSteps = sqliteTable(
   'flow_run_steps',

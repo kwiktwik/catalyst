@@ -46,6 +46,7 @@ X-Catalyst-Signature: sha256=<hex HMAC-SHA256(secret, timestamp + "." + body)>
 - `at` is when it happened. For delivered and read that is the provider's time.
 - `rule` is `null` for a flow's message, `flow` and `step_id` are `null` for a rule's. The name is the one it had at that time.
 - `reason` is set for failed and skipped: the code or sentence that Messages shows (`unsubscribed`, `no_address`, `rule_off`, …). `bounced` is a message that bounced for good; it can come after a `message.delivered`.
+- **Someone a flow held out** (docs/FLOWS.md, "Holdout and goal") gives one `message.skipped` with the reason `holdout` for the whole flow, not one per message. No message was made, so `delivery_id` and `step_id` are `null`; `flow`, `event_id` and `user_id` say which flow, for which event, and who.
 - `provider_message_id` is `null` when the provider gave none.
 - `transactional` says which kind of message it is: `true` for transactional, `false` for marketing (docs/UNSUBSCRIBE.md, "Kind of message").
 - A message on the slow ladder (docs/RULES.md, "Not now for this person") is no failure until the last try, so it can give more than one `message.sent`, each with its own `provider_message_id`.

@@ -80,13 +80,15 @@ function payloadOf(productId: string, row: EventRow) {
     }
   }
   const source = { id: row.rule_id, name: row.rule_name }
-  const inFlow = row.flow_step_id !== null
+  // Without a message it is about a person a flow held out (`flow-events.ts`).
+  const heldOut = row.delivery_id === ''
+  const inFlow = heldOut || row.flow_step_id !== null
   return {
     id: row.id,
     type: `message.${row.type}`,
     at: new Date(row.at).toISOString(),
     product_id: productId,
-    delivery_id: row.delivery_id,
+    delivery_id: heldOut ? null : row.delivery_id,
     rule: inFlow ? null : source,
     flow: inFlow ? source : null,
     step_id: row.flow_step_id,

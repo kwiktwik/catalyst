@@ -190,6 +190,7 @@ export function agentTaskOf(
         draft.key ?? '',
         ...messages.map((step) => step.send_hours?.time_zone_trait ?? ''),
       ],
+      goalEvent: draft.goal?.event || null,
       key: draft.key ?? null,
       messages: messages.map((step) => step.message),
       recipientTraits: [
