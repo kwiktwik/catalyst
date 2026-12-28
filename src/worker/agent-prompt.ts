@@ -435,6 +435,8 @@ export type PromptFlow = {
   otherEvents: string[]
   /** Of the trigger and of every condition step, like `traits.plan`. */
   paths: string[]
+  /** The property that says which order an event is about; every event of the flow carries it. */
+  key: string | null
   messages: Record<string, unknown>[]
   /** The traits its channels send to. */
   recipientTraits: string[]
@@ -504,6 +506,11 @@ export function buildFlowPrompt({
       '',
       `Send these too, with the same user_id and an event_id that stays the same for the same thing. The flow ends or changes its way when they happen: ${others.map((name) => JSON.stringify(name)).join(', ')}.`,
     )
+    if (flow.key !== null) {
+      lines.push(
+        `Each of them needs "${flow.key}" with the same value as in the event that starts the flow: it says which one they are about. Without it they do nothing.`,
+      )
+    }
   }
   return lines.join('\n')
 }

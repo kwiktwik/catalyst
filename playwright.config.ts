@@ -63,6 +63,7 @@ export default defineConfig({
         'flows-off.spec.ts',
         'sign-in.spec.ts',
         'transactional.spec.ts',
+        'flow-choices.spec.ts',
       ],
       use: { ...devices['Desktop Chrome'] },
     },
@@ -104,7 +105,11 @@ export default defineConfig({
     },
     {
       name: 'sign-in',
-      testMatch: ['sign-in.spec.ts', 'transactional.spec.ts'],
+      testMatch: [
+        'sign-in.spec.ts',
+        'transactional.spec.ts',
+        'flow-choices.spec.ts',
+      ],
       use: { ...devices['Desktop Chrome'], baseURL: signInURL },
     },
   ].filter(runs),

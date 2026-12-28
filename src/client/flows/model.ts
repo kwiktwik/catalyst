@@ -183,7 +183,8 @@ export function agentTaskOf(
         ...draft.exit_events,
         ...conditions.map((one) => one.event ?? ''),
       ],
-      paths: conditions.map((one) => one.path ?? ''),
+      paths: [...conditions.map((one) => one.path ?? ''), draft.key ?? ''],
+      key: draft.key ?? null,
       messages: messages.map((step) => step.message),
       recipientTraits: [
         ...messages.map((step) => {

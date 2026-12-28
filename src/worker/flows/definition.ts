@@ -55,6 +55,11 @@ export type FlowDraft = {
   trigger: { event: string; conditions: DraftCondition[] }
   entry: FlowEntry
   exit_events: string[]
+  /**
+   * One property, like `properties.order_id`: the person has a run per value of
+   * it, and only events with the same value end or change one (`key.ts`).
+   */
+  key?: string
   /** Someone who entered cannot enter again for so long, however that ended. */
   no_reentry_seconds?: number
   /** Its messages do not count for the cap of the product, and the cap does not stop them (`message-cap.ts`). */
@@ -121,6 +126,7 @@ export type Flow = {
   trigger: { event: string; conditions: Condition[] }
   entry: FlowEntry
   exit_events: string[]
+  key?: string
   no_reentry_seconds?: number
   not_counted?: true
   steps: FlowStep[]
@@ -397,6 +403,10 @@ export function readShape(raw: unknown): {
   draft.exit_events = readList(raw.exit_events, () =>
     refuse('exit_events', 'Send the exit events as a list of names.'),
   ).map((name, index) => eventText(name, `exit_events.${index}`))
+  const key = readText(raw.key, () =>
+    refuse('key', 'Send the key as the path of one property.'),
+  )
+  if (key !== '') draft.key = key
   const noReentry = raw.no_reentry_seconds ?? null
   if (typeof noReentry === 'number') draft.no_reentry_seconds = noReentry
   else if (noReentry !== null) {

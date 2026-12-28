@@ -25,6 +25,7 @@ import {
   type ReachCondition,
   type StepCondition,
 } from './definition'
+import { keyProblem } from './key'
 import { messagesBefore } from './walk'
 import { messageName, stepsInOrder } from './words'
 
@@ -41,7 +42,12 @@ export type FlowProblem = {
   message: string
 }
 
-export type FlowWarning = { step_id: string; message: string }
+export type FlowWarning = {
+  /** `null` for the trigger, the exit events and the key; `field` says which. */
+  step_id: string | null
+  field?: string
+  message: string
+}
 
 /** A message step whose channel and fields are right, to be held against the provider's template. */
 export type CheckedMessage = {
@@ -387,7 +393,8 @@ export function checkFlow(
     }
   }
 
-  const { trigger, entry, exit_events, no_reentry_seconds, not_counted } = draft
+  const { trigger, entry, exit_events, key, no_reentry_seconds, not_counted } =
+    draft
   const triggerProblem = eventNameProblem(
     trigger.event,
     'Choose the event that starts the flow.',
@@ -426,6 +433,9 @@ export function checkFlow(
     if (problem) add(null, `exit_events.${index}`, problem)
   })
 
+  const wrongKey = key === undefined ? null : keyProblem(key)
+  if (wrongKey) add(null, 'key', wrongKey)
+
   const { min, max } = limits.noReentrySeconds
   if (
     no_reentry_seconds !== undefined &&
@@ -459,6 +469,7 @@ export function checkFlow(
             trigger: { event: trigger.event, conditions: triggerConditions },
             entry,
             exit_events,
+            ...(key === undefined ? {} : { key }),
             ...(no_reentry_seconds === undefined ? {} : { no_reentry_seconds }),
             ...(not_counted ? { not_counted } : {}),
             steps,

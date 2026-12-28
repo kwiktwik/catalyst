@@ -565,6 +565,10 @@ export function exitEventSentence(eventName: string): string {
 export const enteredRecentlySentence =
   'The person entered this flow a short while ago, and it does not take them in again that soon.'
 
+/** A flow with a key needs its value in the event. */
+export const keyMissingSentence = (key: string): string =>
+  `This event has no usable ${key}, and the flow needs one to know which run it is about.`
+
 /** Why a flow's "has done X since entering" does not hold. */
 export function eventConditionSentence(condition: {
   event: string

@@ -2,6 +2,7 @@ import { z } from 'zod'
 import type { Bindings } from '../env'
 import type { ReasonCode } from '../explain'
 import type { Flow } from '../flows/definition'
+import { keyValueSql } from '../flows/key'
 import {
   askedIn,
   type MessageState,
@@ -69,21 +70,39 @@ export async function publishDeliveries(
   )
 }
 
-/** Which of `names` the person did after `occurredAt`, when they entered. An older event that arrives late is not one. */
+/**
+ * Which of `names` the person did after `occurredAt`, when they entered. An
+ * older event that arrives late is not one. In a flow with a key only events
+ * with the value of the event that started the run are.
+ */
 export async function eventsSince(
   env: Bindings,
   productId: string,
   userId: string,
   names: string[],
   occurredAt: number,
+  same: { key: string | undefined; eventId: string },
 ): Promise<Set<string>> {
   if (names.length === 0) return new Set()
   const { results } = await env.DB.prepare(
     `SELECT DISTINCT name FROM events
      WHERE product_id = ?1 AND user_id = ?2
-       AND name IN (SELECT value FROM json_each(?3)) AND occurred_at > ?4`,
+       AND name IN (SELECT value FROM json_each(?3)) AND occurred_at > ?4
+       ${
+         same.key === undefined
+           ? ''
+           : `AND ${keyValueSql('events.properties', '?5')} = (
+         SELECT ${keyValueSql('t.properties', '?5')} FROM events t
+         WHERE t.product_id = ?1 AND t.event_id = ?6)`
+       }`,
   )
-    .bind(productId, userId, JSON.stringify(names), occurredAt)
+    .bind(
+      productId,
+      userId,
+      JSON.stringify(names),
+      occurredAt,
+      ...(same.key === undefined ? [] : [same.key, same.eventId]),
+    )
     .all<{ name: string }>()
   return new Set(results.map((row) => row.name))
 }
@@ -222,6 +241,7 @@ export async function advanceRun(
     run.user_id,
     [...flow.exit_events, ...asked.events],
     source.occurred_at,
+    { key: flow.key, eventId: run.event_id },
   )
   if (flow.exit_events.some((name) => happened.has(name))) {
     return endRun(env, run, 'exit_event_happened', now)

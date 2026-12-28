@@ -18,6 +18,7 @@ import {
   reachFoundSentence,
 } from '../explain'
 import type { DraftStep, Flow } from '../flows/definition'
+import { type RunKey, readRunKey } from '../flows/key'
 import { findStep, type MessageState, type ReachState } from '../flows/walk'
 import { conditionTextIn, messageName } from '../flows/words'
 import { isoTime } from '../http'
@@ -212,6 +213,8 @@ type TimelineItem =
       flow_id: string
       flow_name: string | null
       flow_deleted: boolean
+      /** Which order, booking or cart it is about; `null` in a flow without a key. */
+      key: RunKey | null
       moment: FlowMoment
     }
   | {
@@ -269,8 +272,9 @@ async function flowItems(
     flow_id: string
     flow_name: string | null
     deleted_at: number | null
+    run_key: string
   }
-  const of = 'r.flow_id, f.name AS flow_name, f.deleted_at'
+  const of = 'r.flow_id, r.run_key, f.name AS flow_name, f.deleted_at'
   // CROSS JOIN: SQLite keeps the order, from the page's few ids. Left to choose,
   // it starts from every run and step of the product.
   const [runs, steps, versions] = await env.DB.batch([
@@ -328,6 +332,7 @@ async function flowItems(
       flow_id: from.flow_id,
       flow_name: from.flow_name,
       flow_deleted: from.flow_name === null || from.deleted_at !== null,
+      key: readRunKey(from.run_key),
       moment,
     })
   }

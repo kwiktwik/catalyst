@@ -333,6 +333,7 @@ async function flowMessage(
     row.user_id,
     flow.exit_events,
     run.entered_at,
+    { key: flow.key, eventId: row.event_id },
   )
   const exit = flow.exit_events.find((name) => happened.has(name))
   if (exit !== undefined) return { skip: 'exit_event_happened', detail: exit }

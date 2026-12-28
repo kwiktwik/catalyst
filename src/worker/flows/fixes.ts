@@ -28,6 +28,8 @@ function fixOf({ step_id, field }: FlowProblem): string {
       return `Set entry to ${flowEntries.map((one) => `"${one}"`).join(' or ')}.`
     case 'exit_events':
       return `Send exit_events as a list of at most ${limits.exitEventsPerFlow} event names, each once, as list_event_names has them. Leave it empty when nothing ends the flow early.`
+    case 'key':
+      return 'Set key to one property that the trigger, the exit events and the events the conditions ask for all carry, like "properties.order_id". Leave it out for one run per person.'
     case 'no_reentry_seconds':
       return `Set no_reentry_seconds to a whole number from ${limits.noReentrySeconds.min} to ${limits.noReentrySeconds.max}, or leave it out to let people in again at once.`
     case 'not_counted':

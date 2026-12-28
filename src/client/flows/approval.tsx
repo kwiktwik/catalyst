@@ -21,7 +21,13 @@ import { Callout, Detail, Details } from '../ui'
 import { flowDifferences } from './diff'
 import { StepIcon } from './icons'
 import { people } from './model'
-import { capWords, entryLabels, reentryWords, stepWords } from './step-words'
+import {
+  capWords,
+  entryLabels,
+  keyWords,
+  reentryWords,
+  stepWords,
+} from './step-words'
 import { allSteps } from './tree'
 
 /** On the approval page: what a person has to see before a flow is published or deleted. */
@@ -175,7 +181,10 @@ export function FlowDetails({
       ) : null}
       {details.warnings.map((warning) => (
         <Callout key={`${warning.step_id} ${warning.message}`} tone="warn">
-          Step {numbers.get(warning.step_id)}: {warning.message}
+          {warning.step_id === null
+            ? null
+            : `Step ${numbers.get(warning.step_id)}: `}
+          {warning.message}
         </Callout>
       ))}
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-2 xl:items-start">
@@ -202,6 +211,9 @@ export function FlowDetails({
             <Detail label="One person starts it">
               {entryLabels[next.entry]}
             </Detail>
+            {next.key ? (
+              <Detail label="One run per">{keyWords(next.key)}</Detail>
+            ) : null}
             <Detail label="Can enter again">
               {reentryWords(next.no_reentry_seconds)}
             </Detail>

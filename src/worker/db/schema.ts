@@ -396,6 +396,8 @@ export const flowRuns = sqliteTable(
     userId: text('user_id').notNull(),
     /** Copied from the version, for the unique index below. */
     entry: text('entry', { enum: flowEntries }).notNull(),
+    /** `properties.order_id=17`, for a flow with a key (`flows/key.ts`); `''` without. */
+    runKey: text('run_key').notNull().default(''),
     /** The wait the person is in. `null` before the first one and once the run is over. */
     stepId: text('step_id'),
     /** When a waiting run goes on. The cron never moves it, so it also says how late a run is. */
@@ -413,9 +415,9 @@ export const flowRuns = sqliteTable(
       .default(false),
   },
   (table) => [
-    // Of two events at the same moment only one starts a `once_at_a_time` run.
+    // Of two events at the same moment only one starts a `once_at_a_time` run, with a key one per value.
     uniqueIndex('flow_runs_one_active')
-      .on(table.flowId, table.userId)
+      .on(table.flowId, table.userId, table.runKey)
       .where(sql`status = 'active' AND entry = 'once_at_a_time'`),
     // Deleting one user (`user-data.ts`) and the nightly prune.
     index('flow_runs_product_user').on(table.productId, table.userId),

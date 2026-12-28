@@ -11,6 +11,7 @@ import { type Difference, kindWords, labelOf, valueText } from '../differences'
 import {
   capWords,
   entryLabels,
+  keyWords,
   reentryWords,
   type StepChannel,
   type StepKind,
@@ -87,6 +88,7 @@ export function flowDifferences(
     (list) => list.map(name).join('\n') || 'Nothing',
   )
 
+  compare('One run per', live.key, next.key, keyWords)
   compare(
     'Can enter again',
     live.no_reentry_seconds,

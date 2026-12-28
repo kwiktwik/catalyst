@@ -15,6 +15,10 @@ export const entryLabels: Record<FlowDraft['entry'], string> = {
   every_time: 'Every time',
 }
 
+/** Whether a person has one run, or one for each value of a property. */
+export const keyWords = (key: string | undefined): string =>
+  key === undefined ? 'Person' : `Value of ${key}`
+
 /** How long someone who entered cannot enter again. */
 export const reentryWords = (seconds: number | undefined): string =>
   seconds === undefined ? 'At once' : `After ${durationLabel(seconds)}`

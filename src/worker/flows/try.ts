@@ -7,13 +7,14 @@ import {
   eventConditionSentence,
   exitEventSentence,
   type Fix,
+  keyMissingSentence,
   messageFoundSentence,
   reachFoundSentence,
   tooOldForFlowSentence,
 } from '../explain'
 import { isoTime } from '../http'
 import { type CapStanding, readCap } from '../message-cap'
-import { laterUnlessEvent } from '../pipeline/dispatch'
+import { eventsSince } from '../pipeline/flow-runs'
 import { type Condition, type MatchInput, tooOld } from '../pipeline/match'
 import type { PreviewField } from '../pipeline/message'
 import { ruleOutcome } from '../pipeline/outcomes'
@@ -29,6 +30,7 @@ import {
 import { opensAt, type SendHours } from '../send-hours'
 import type { ChannelRow } from '../services/channels'
 import type { DraftStep, Flow, FlowStep, StepCondition } from './definition'
+import { keyValueSql, startValueSql } from './key'
 import { type MessageState, messageHolds } from './walk'
 import { messageName } from './words'
 
@@ -120,8 +122,20 @@ export async function tryFlow(
     properties: parseObject(event.properties),
     traits: parseObject(profile?.traits),
   }
-  const happened = (name: string) =>
-    laterUnlessEvent(env, productId, event.userId, name, event.occurredAt)
+  const who = { productId, userId: event.userId }
+  const same = { key: flow.key, eventId: event.eventId }
+  const happened = async (name: string) => {
+    const { occurredAt } = event
+    const did = await eventsSince(
+      env,
+      productId,
+      event.userId,
+      [name],
+      occurredAt,
+      same,
+    )
+    return did.has(name)
+  }
 
   const stops: FlowStop[] = []
   if (tooOld(event.occurredAt, event.receivedAt)) {
@@ -139,12 +153,33 @@ export async function tryFlow(
       },
     })
   }
+  // The run needs a value of its own.
+  const value =
+    flow.key === undefined
+      ? null
+      : await env.DB.prepare(
+          `SELECT ${keyValueSql('e.properties', '?3')} AS value FROM events e
+           WHERE e.product_id = ?1 AND e.event_id = ?2`,
+        )
+          .bind(productId, event.eventId, flow.key)
+          .first<string | null>('value')
+  if (flow.key !== undefined && value === null) {
+    stops.push({
+      code: 'condition_failed',
+      sentence: keyMissingSentence(flow.key),
+      fix: {
+        text: 'Send the property with this event, or leave the key out of the flow.',
+        link: null,
+      },
+    })
+  }
   if (flow.no_reentry_seconds !== undefined) {
     // Not the run this event started itself: Test asks about the event as if it came in now.
     const entered = await env.DB.prepare(
-      `SELECT 1 FROM flow_runs
+      `SELECT 1 FROM flow_runs r
        WHERE product_id = ?1 AND user_id = ?2 AND flow_id = ?3 AND event_id <> ?4
-         AND created_at > ?5 LIMIT 1`,
+         AND created_at > ?5
+         AND (?6 IS NULL OR ${startValueSql('r', '?6')} = ?7) LIMIT 1`,
     )
       .bind(
         productId,
@@ -152,6 +187,8 @@ export async function tryFlow(
         flowId,
         event.eventId,
         now - flow.no_reentry_seconds * 1000,
+        flow.key ?? null,
+        value,
       )
       .first()
     if (entered) {
@@ -192,7 +229,6 @@ export async function tryFlow(
     }
     if ('medium' in condition) {
       const { medium, transactional } = condition
-      const who = { productId, userId: event.userId }
       const found = await reachOn(env, who, input.traits, medium)
       const state = transactional ? found.transactional : found.marketing
       return state === 'reachable'

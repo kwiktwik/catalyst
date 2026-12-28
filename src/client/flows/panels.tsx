@@ -6,6 +6,7 @@ import {
   type MessageOp,
   messageOps,
 } from '../../worker/flows/definition'
+import { keyLabel } from '../../worker/flows/key'
 import { messagesBefore } from '../../worker/flows/walk'
 import { messageOpLabels } from '../../worker/flows/words'
 import { limits } from '../../worker/limits'
@@ -50,6 +51,7 @@ export function StartPanel({
   name,
   nameError,
   draft,
+  keysOn,
   onName,
   onDraft,
   seenEvents,
@@ -59,6 +61,8 @@ export function StartPanel({
   name: string
   nameError: string | undefined
   draft: FlowDraft
+  /** A flow can get a key here (`PREVIEW_FEATURES`). */
+  keysOn: boolean
   onName: (name: string) => void
   onDraft: (change: Partial<FlowDraft>) => void
   hasSuggestions: boolean
@@ -135,6 +139,32 @@ export function StartPanel({
           ))}
         </div>
       </fieldset>
+      {keysOn || draft.key !== undefined ? (
+        <div>
+          <label htmlFor="field-key" className={labelLook}>
+            One run per{' '}
+            <span className="font-normal text-muted">(optional)</span>
+          </label>
+          <input
+            id="field-key"
+            value={draft.key ?? ''}
+            placeholder="properties.order_id"
+            list={hasSuggestions ? 'flow-key-paths' : undefined}
+            onChange={(event) =>
+              onDraft({ key: event.target.value.trim() || undefined })
+            }
+            aria-invalid={fieldError('key') ? true : undefined}
+            className={`${inputLook} font-mono`}
+          />
+          <p className="mt-2 text-xs text-muted">
+            A property that says which order, booking or cart an event is about.
+            Someone with two orders is then inside once for each, and an event
+            that ends the flow ends it only for its own order. Every event the
+            flow uses has to carry it. Empty: one run per person.
+          </p>
+          <ErrorLine message={fieldError('key')} />
+        </div>
+      ) : null}
       <div>
         <label htmlFor="field-no_reentry_seconds" className={labelLook}>
           Not again for{' '}
@@ -165,6 +195,9 @@ export function StartPanel({
           Someone who entered cannot enter again for this long, counted from
           when they came in. 1 minute to {limits.noReentrySeconds.max / 86_400}{' '}
           days. Empty: they can enter again at once.
+          {draft.key
+            ? ` It counts for each ${keyLabel(draft.key)} by itself: another one starts the flow at once.`
+            : null}
         </p>
         <ErrorLine message={fieldError('no_reentry_seconds')} />
       </div>

@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import type { Bindings } from '../env'
 import type { Flow, FlowStep } from '../flows/definition'
+import { type RunKey, readRunKey } from '../flows/key'
 import { findStep } from '../flows/walk'
 import { isoTime } from '../http'
 import { limits } from '../limits'
@@ -146,7 +147,7 @@ export async function peopleAtStep(
   const after = timeCursor(query.after, 'after')
   const perPage = limits.peoplePerPage
   const { results } = await env.DB.prepare(
-    `SELECT r.id, r.user_id, r.due_at, r.created_at, v.number FROM flow_runs r
+    `SELECT r.id, r.user_id, r.due_at, r.created_at, r.run_key, v.number FROM flow_runs r
      LEFT JOIN flow_versions v ON v.id = r.version_id
      WHERE r.flow_id = ?1 AND r.status = 'active' AND r.step_id = ?2
        AND (?3 IS NULL OR (r.due_at, r.id) > (?3, ?4))
@@ -158,18 +159,21 @@ export async function peopleAtStep(
       user_id: string
       due_at: number
       created_at: number
+      run_key: string
       number: number | null
     }>()
   const page = results.slice(0, perPage)
   const last = page.at(-1)
   return {
     people: page.map((run) => ({
-      /** One person can be in a flow more than once, when it takes them every time. */
+      /** One person can be in a flow more than once, when it takes them every time or has a key. */
       run_id: run.id,
       user_id: run.user_id,
       entered_at: isoTime(run.created_at),
       wait_ends_at: isoTime(run.due_at),
       version: run.number,
+      /** Which order, booking or cart it is about; `null` in a flow without a key. */
+      key: readRunKey(run.run_key),
     })),
     next_after:
       results.length > perPage && last ? `${last.due_at}.${last.id}` : null,
@@ -183,11 +187,11 @@ export async function flowsOfPerson(
   userId: string,
 ) {
   const { results } = await env.DB.prepare(
-    `SELECT r.flow_id, f.name, r.version_id, r.step_id, count(*) AS times,
+    `SELECT r.flow_id, f.name, r.version_id, r.step_id, r.run_key, count(*) AS times,
        min(r.due_at) AS due_at, min(r.created_at) AS entered_at
      FROM flow_runs r JOIN flows f ON f.id = r.flow_id
      WHERE r.product_id = ?1 AND r.user_id = ?2 AND r.status = 'active'
-     GROUP BY r.flow_id, r.version_id, r.step_id
+     GROUP BY r.flow_id, r.version_id, r.step_id, r.run_key
      ORDER BY entered_at, r.flow_id, due_at`,
   )
     .bind(productId, userId)
@@ -196,6 +200,7 @@ export async function flowsOfPerson(
       name: string
       version_id: string
       step_id: string | null
+      run_key: string
       times: number
       due_at: number
       entered_at: number
@@ -207,6 +212,8 @@ export async function flowsOfPerson(
   type At = ReturnType<typeof placeOf> & {
     /** How many times they are at this step, in a flow that takes them every time. */
     times: number
+    /** As in `peopleAtStep`. */
+    key: RunKey | null
     entered_at: string
     /** When the first of them goes on. */
     wait_ends_at: string
@@ -222,6 +229,7 @@ export async function flowsOfPerson(
     flow.at.push({
       ...placeOf(versions.get(row.version_id)?.definition, row.step_id),
       times: row.times,
+      key: readRunKey(row.run_key),
       entered_at: isoTime(row.entered_at),
       wait_ends_at: isoTime(row.due_at),
     })

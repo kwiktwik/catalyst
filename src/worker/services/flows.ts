@@ -44,6 +44,7 @@ import {
   revisionField,
 } from './changes'
 import { type ChannelRow, listChannels } from './channels'
+import { keyWarnings } from './flow-key'
 import { invalid, notFound, Refusal } from './refusal'
 import { compareWithTemplate, transactionalOff } from './rule-writes'
 
@@ -361,7 +362,8 @@ function messageConditions(steps: DraftStep[]) {
 
 /**
  * With a part switched off nobody can set what belongs to it: no message
- * becomes transactional, and no condition asks about a message or a medium.
+ * becomes transactional, no condition asks about a message or a medium, and no
+ * flow gets a key.
  * What has it already, in the draft or as published, stays so.
  */
 async function checkSwitches(
@@ -375,12 +377,24 @@ async function checkSwitches(
   const asked = previewOn(env, 'message_conditions')
     ? []
     : messageConditions(draft.steps)
-  if (marked.length + asked.length === 0) return
+  const key = previewOn(env, 'flow_key') ? undefined : draft.key
+  if (marked.length + asked.length === 0 && key === undefined) return
   const published = row && (await lastPublished(env, row))
   const before = [
     ...(row ? draftOf(row).steps : []),
     ...((published?.definition.steps ?? []) as DraftStep[]),
   ]
+  if (
+    key !== undefined &&
+    !(row && draftOf(row).key === key) &&
+    published?.definition.key !== key
+  ) {
+    throw new Refusal(
+      400,
+      'invalid_key',
+      'One run per order is switched off in this installation, so a flow cannot get a key.',
+    )
+  }
   const wasMarked = new Set(transactionalSteps(before))
   const newlyMarked = marked.find((id) => !wasMarked.has(id))
   if (newlyMarked !== undefined) {
@@ -783,7 +797,15 @@ async function checkDraft(
       channel,
     ]),
   )
-  return { ...checkFlow(draft, channels), channels }
+  const checked = checkFlow(draft, channels)
+  return {
+    ...checked,
+    warnings: [
+      ...checked.warnings,
+      ...(await keyWarnings(env, productId, draft, Date.now())),
+    ],
+    channels,
+  }
 }
 
 /** The flow with these messages in place of its own, by step id. */

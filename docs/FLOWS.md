@@ -6,28 +6,30 @@ The var `PREVIEW_FEATURES` in `wrangler.jsonc` has `flows` in it. Taking it out 
 
 ## Where the code is
 
-| Part                                                             | File                                                                                                                                                                         |
-| ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| What a flow is; `readShape` and `readDraft`, what a save refuses | `src/worker/flows/definition.ts`                                                                                                                                             |
-| `checkFlow`, the full check                                      | `src/worker/flows/check.ts`                                                                                                                                                  |
-| `tryFlow`, the walk of Test                                      | `src/worker/flows/try.ts`                                                                                                                                                    |
-| List, read, create, edit, check, test, publish, turn off, delete | `src/worker/services/flows.ts`                                                                                                                                               |
-| Who is at which step, a person's flows, "Remove from flow"       | `src/worker/services/flow-people.ts`, `src/client/flows/people.tsx`                                                                                                          |
-| A rule becomes a flow: the draft, and the switch                 | `src/worker/services/convert.ts`, `src/worker/pipeline/converted.ts`                                                                                                         |
-| `walk`, a person's way from one wait to the next                 | `src/worker/flows/walk.ts`                                                                                                                                                   |
-| `decideFlows`, what an event starts and ends                     | `src/worker/pipeline/flow-events.ts`                                                                                                                                         |
-| Allowed hours: the check, the words, `opensAt`                   | `src/worker/send-hours.ts`, `src/client/send-hours.tsx`                                                                                                                      |
-| `advanceRun`, `tickRuns`, runs going on                          | `src/worker/pipeline/flow-runs.ts`                                                                                                                                           |
-| A flow's message before it is sent: `flowMessage`                | `src/worker/pipeline/dispatch.ts`                                                                                                                                            |
-| "Send to me"                                                     | `src/worker/services/flow-send.ts`                                                                                                                                           |
-| An agent's tools, and what a publish approval shows              | docs/MCP.md                                                                                                                                                                  |
-| Routes                                                           | `src/worker/api/flows.ts`, `src/worker/api/flow-people.ts`                                                                                                                   |
-| The builder                                                      | `src/client/flows/`; its pages are `Flow.tsx` and `Flows.tsx` in `src/client/pages/`                                                                                         |
-| The switch                                                       | `src/worker/preview.ts`                                                                                                                                                      |
-| The list of flows and rules, and its numbers                     | `src/client/pages/Rules.tsx`, `src/worker/services/counts.ts`                                                                                                                |
-| Limits                                                           | `src/worker/limits.ts`                                                                                                                                                       |
-| `flows`, `flow_versions`, `flow_runs`, `flow_run_steps`          | `src/worker/db/schema.ts`, `migrations/0015_flows.sql`, `migrations/0016_flow_engine.sql`, `migrations/0017_converted_rules.sql`, `migrations/0018_flow_request_id.sql`      |
-| Tests                                                            | `test/flow-*.test.ts`; `flows.spec.ts`, `flow-people.spec.ts`, `flow-why.spec.ts` and `flows-off.spec.ts` in `test/e2e/`; helpers in `test/flows.ts` and `test/converted.ts` |
+| Part                                                             | File                                                                                                                                                                                                                                             |
+| ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| What a flow is; `readShape` and `readDraft`, what a save refuses | `src/worker/flows/definition.ts`                                                                                                                                                                                                                 |
+| `checkFlow`, the full check                                      | `src/worker/flows/check.ts`                                                                                                                                                                                                                      |
+| `tryFlow`, the walk of Test                                      | `src/worker/flows/try.ts`                                                                                                                                                                                                                        |
+| List, read, create, edit, check, test, publish, turn off, delete | `src/worker/services/flows.ts`                                                                                                                                                                                                                   |
+| Who is at which step, a person's flows, "Remove from flow"       | `src/worker/services/flow-people.ts`, `src/client/flows/people.tsx`                                                                                                                                                                              |
+| A rule becomes a flow: the draft, and the switch                 | `src/worker/services/convert.ts`, `src/worker/pipeline/converted.ts`                                                                                                                                                                             |
+| The key of a flow: its check, its SQL, its warning               | `src/worker/flows/key.ts`, `src/worker/services/flow-key.ts`                                                                                                                                                                                     |
+| `reachOn`, whether a person can be reached on a medium           | `src/worker/reach.ts`                                                                                                                                                                                                                            |
+| `walk`, a person's way from one wait to the next                 | `src/worker/flows/walk.ts`                                                                                                                                                                                                                       |
+| `decideFlows`, what an event starts and ends                     | `src/worker/pipeline/flow-events.ts`                                                                                                                                                                                                             |
+| Allowed hours: the check, the words, `opensAt`                   | `src/worker/send-hours.ts`, `src/client/send-hours.tsx`                                                                                                                                                                                          |
+| `advanceRun`, `tickRuns`, runs going on                          | `src/worker/pipeline/flow-runs.ts`                                                                                                                                                                                                               |
+| A flow's message before it is sent: `flowMessage`                | `src/worker/pipeline/dispatch.ts`                                                                                                                                                                                                                |
+| "Send to me"                                                     | `src/worker/services/flow-send.ts`                                                                                                                                                                                                               |
+| An agent's tools, and what a publish approval shows              | docs/MCP.md                                                                                                                                                                                                                                      |
+| Routes                                                           | `src/worker/api/flows.ts`, `src/worker/api/flow-people.ts`                                                                                                                                                                                       |
+| The builder                                                      | `src/client/flows/`; its pages are `Flow.tsx` and `Flows.tsx` in `src/client/pages/`                                                                                                                                                             |
+| The switch                                                       | `src/worker/preview.ts`                                                                                                                                                                                                                          |
+| The list of flows and rules, and its numbers                     | `src/client/pages/Rules.tsx`, `src/worker/services/counts.ts`                                                                                                                                                                                    |
+| Limits                                                           | `src/worker/limits.ts`                                                                                                                                                                                                                           |
+| `flows`, `flow_versions`, `flow_runs`, `flow_run_steps`          | `src/worker/db/schema.ts`, `migrations/0015_flows.sql`, `migrations/0016_flow_engine.sql`, `migrations/0017_converted_rules.sql`, `migrations/0018_flow_request_id.sql`, `migrations/0030_message_conditions.sql`, `migrations/0031_run_key.sql` |
+| Tests                                                            | `test/flow-*.test.ts`; `flows.spec.ts`, `flow-people.spec.ts`, `flow-why.spec.ts`, `flow-choices.spec.ts` and `flows-off.spec.ts` in `test/e2e/`; helpers in `test/flows.ts` and `test/converted.ts`                                             |
 
 ## The definition
 
@@ -72,10 +74,25 @@ The var `PREVIEW_FEATURES` in `wrangler.jsonc` has `flows` in it. Taking it out 
 - "Since entering" and exit events compare `occurred_at` with the `occurred_at` of the trigger event, as a rule's "unless" does. An older event that arrives late does not count.
 - `entry` is `once_at_a_time` (the default) or `every_time`, how rules behave.
 - `no_reentry_seconds` keeps someone who entered from entering again for so long ([below](#not-again-for-a-while)). Left out, they can enter again at once.
+- `key`, like `properties.order_id`, gives a person [one run per order](#one-run-per-order). Left out, one run per person.
 - `message` holds the message fields of the channel's kind (docs/CHANNELS.md). A message step may also have `retry_hours`, like `[3, 6, 12]`: when to try again after the provider said "not now for this person" (docs/RULES.md, "Not now"). Left out, it is not tried again.
 - A message step may have `send_hours`: the hours of the day it may go out ([below](#allowed-hours)). Left out, any hour.
 - A message step may have `transactional: true`: an unsubscribe from marketing does not stop it, and the message cap leaves it out (docs/UNSUBSCRIBE.md, "Kind of message"). Left out, it is marketing.
 - `not_counted: true` on the flow leaves its messages out of the product's message cap: they do not count for it, and it does not stop them (docs/RULES.md, "Message cap"). Left out, they count like all others.
+
+## One run per order
+
+`"key": "properties.order_id"` on the flow, for someone who can have two orders, bookings or carts at once. One key per flow, off by default. `flow_key` in `PREVIEW_FEATURES` turns it on (docs/DEPLOY.md): without it a save that gives a flow a key is `400 invalid_key`, one that is there already stays, and live flows go on with theirs.
+
+- **A person is inside once per value.** With `once_at_a_time` a second event of the same order starts nothing (`already_in_flow`), one of another order starts a run of its own.
+- **Exit events and "has happened since" count only with the same value** as in the event that started the run. This holds everywhere they are looked for: when the event arrives, when the run goes on, before a send, and in Test.
+- **An event without the property** starts nothing (`condition_failed`, with the key as `path`), ends nothing and answers no condition. The check looks at the latest 100 events of each name from the last 7 days, samples left out, and warns when some lack it. Such a warning has `step_id: null` and a `field`.
+- **The value** is text, a number, `true` or `false`, of 1 to 200 characters. It is compared as text, so `17` and `"17"` are the same; capitals and spaces count. Anything else is no value.
+- **`no_reentry_seconds` counts per value.** Someone who came in for one order can come in for another at once, and not again for the first until the time is over. The start panel says so.
+- **A version decides for its own people.** A run ends by the key of the version it is on. Who may come in is decided by the live version's key, compared with the events that started the runs still there, whatever version those are on. So publishing a key, another one or none takes nobody in twice.
+- "Remove from flow", a stop and deleting a user take all runs of the person. `people_inside` counts runs, so someone with two orders counts twice. A step's list, a person's flows and their timeline say the value.
+
+`flow_runs.run_key` holds `properties.order_id=17`, or `''` without a key, and is part of the index `flow_runs_one_active`. The SQL that reads a value is in `src/worker/flows/key.ts`, in one place.
 
 ## Asking about a message, and about reaching someone
 
@@ -108,6 +125,7 @@ So a second channel can take over from the first: message, wait, condition with 
 With `no_reentry_seconds` (60 to 2592000, 1 minute to 30 days) a person who entered cannot enter that flow again for that time, whatever `entry` says.
 
 - It counts from when they last came in, on any version, however that ended: finished, an exit event, removed by someone, or still inside. An event received exactly that long after it starts the flow again.
+- In a flow with a key it counts [for each value](#one-run-per-order) by itself.
 - An event inside that time starts nothing and is recorded as `entered_recently` (docs/EVENTS.md), also for someone who is still inside. It does not make the time longer.
 - The live version's value counts, for people who came in before it was published too.
 - Test says it under `stops`, as if the event came in now. The run this very event started is not held against it.
@@ -135,7 +153,7 @@ Keys a flow does not have are left out of what is stored.
 }
 ```
 
-`step_id` is `null` for the trigger and the exit events. No problems means a whole flow. A message is also held against the provider's template, for a kind that lists them; when the provider cannot be asked, that is a warning. `?templates=skip` asks no provider: the builder checks after every save, and holds the lists itself.
+`step_id` is `null` for the trigger, the exit events and the key. No problems means a whole flow. A message is also held against the provider's template, for a kind that lists them; when the provider cannot be asked, that is a warning. `?templates=skip` asks no provider: the builder checks after every save, and holds the lists itself.
 
 Two messages with no wait between them, on any way through the flow, are a warning on the second one, because their order is not guaranteed.
 
@@ -351,7 +369,7 @@ No foreign keys, so an older Worker can still remove a product (docs/RETENTION.m
 | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `flows`          | Name, status (`draft`, `on`, `finishing`, `off`), the draft and its revision, the live version (`live_version_id`, or `converted_version_id` for one made from a rule), that rule, `tested_at`, and `request_id`, an agent's own id for the flow it made |
 | `flow_versions`  | A copy per publish, never changed                                                                                                                                                                                                                        |
-| `flow_runs`      | One person in one flow: the version, the wait they are in, `due_at`, the lease, and `active`, `finished` (came to the end) or `ended` with an `exit_reason`                                                                                              |
+| `flow_runs`      | One person in one flow: the version, the wait they are in, the value of the key, `due_at`, the lease, and `active`, `finished` (came to the end) or `ended` with an `exit_reason`                                                                        |
 | `flow_run_steps` | The steps a run passed: when, and `done`, or `yes` or `no` for a condition, with what it `found` of messages and mediums. How a message ended is in `deliveries`                                                                                         |
 
 ## When something is wrong

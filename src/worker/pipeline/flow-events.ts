@@ -3,6 +3,7 @@ import { sha256Hex } from '../crypto'
 import type { FlowEntry } from '../db/schema'
 import type { Bindings } from '../env'
 import type { Flow } from '../flows/definition'
+import { keyValueSql, runKeyOf, startValueSql } from '../flows/key'
 import { limits } from '../limits'
 import { convertedReason, liveVersionOf } from './converted'
 import { deliveryId } from './deliveries'
@@ -11,6 +12,7 @@ import { type MatchInput, tooOld } from './match'
 import {
   type FlowOutcome,
   flowOutcome,
+  keyMissing,
   mergeOutcomes,
   readOutcomes,
 } from './outcomes'
@@ -47,6 +49,9 @@ type LiveFlow = {
   trigger: string
   entry: FlowEntry
   no_reentry_seconds: number | null
+  key: string | null
+  /** What the event has at the key. */
+  key_value: string | null
   /** The rule it was made from. */
   source_rule_id: string | null
 }
@@ -81,6 +86,18 @@ const enteredRecently = `r.created_at > e.received_at - (
   )`
 
 /**
+ * The run `r` of the person counts for this event: its flow has no key now, or
+ * the event that started it has the same value there, whatever version it is on.
+ */
+const sameValue = `EXISTS (
+    SELECT 1 FROM json_each(?4) q WHERE q.value->>'flow' = r.flow_id AND (
+      q.value->>'key' IS NULL OR ${startValueSql('r', "q.value->>'key'")} = q.value->>'key_value')
+  )`
+
+/** SQL: the key of the version `v`. */
+const keyOfVersion = `json_extract(v.definition, '$.key')`
+
+/**
  * Two D1 calls. Throws when another run of the same event wrote in between,
  * or a flow got a new version; the caller tries again with a message of its own.
  */
@@ -101,7 +118,8 @@ export async function decideFlows(
     ofEvent(
       `SELECT f.id, v.id AS version_id, json_extract(v.definition, '$.trigger') AS trigger,
          json_extract(v.definition, '$.entry') AS entry,
-         json_extract(v.definition, '$.no_reentry_seconds') AS no_reentry_seconds, f.source_rule_id
+         json_extract(v.definition, '$.no_reentry_seconds') AS no_reentry_seconds, f.source_rule_id,
+         ${keyOfVersion} AS key, ${keyValueSql('e.properties', keyOfVersion)} AS key_value
        FROM events e
        JOIN flows f ON f.product_id = e.product_id AND f.status = 'on' AND f.deleted_at IS NULL
        JOIN flow_versions v ON v.id = ${liveVersionOf}
@@ -137,7 +155,12 @@ export async function decideFlows(
     : ((flows?.results ?? []) as LiveFlow[])
   const outcomes: FlowOutcome[] = listening.map((flow) => {
     const trigger = JSON.parse(flow.trigger) as Flow['trigger']
-    return flowOutcome(flow.id, trigger.conditions, input)
+    const outcome = flowOutcome(flow.id, trigger.conditions, input)
+    return outcome.result === 'matched' &&
+      flow.key !== null &&
+      flow.key_value === null
+      ? keyMissing(flow.id, flow.key, input)
+      : outcome
   })
   const starting = await Promise.all(
     listening
@@ -161,6 +184,8 @@ export async function decideFlows(
         flow.no_reentry_seconds === null
           ? null
           : flow.no_reentry_seconds * 1000,
+      key: flow.key,
+      key_value: flow.key_value,
     })),
   )
   const write = (sql: string, ...values: unknown[]) =>
@@ -172,7 +197,8 @@ export async function decideFlows(
       ...values,
     )
   const results = await env.DB.batch([
-    // Exits come before starts. Each run leaves on the exit events of the version it is on.
+    // Exits come before starts. Each run leaves on the exit events of the
+    // version it is on, and with a key there only on one with its own value.
     write(
       `UPDATE flow_runs SET status = 'ended', exit_reason = 'exit_event_happened', step_id = NULL,
          due_at = NULL, lease_until = NULL, updated_at = ?8
@@ -180,7 +206,12 @@ export async function decideFlows(
          AND EXISTS (SELECT 1 FROM events e WHERE ${undecided})
          AND EXISTS (
            SELECT 1 FROM flow_versions v, json_each(v.definition, '$.exit_events') x
-           WHERE v.id = flow_runs.version_id AND x.value = ?6
+           WHERE v.id = flow_runs.version_id AND x.value = ?6 AND (
+             ${keyOfVersion} IS NULL OR ${startValueSql('flow_runs', keyOfVersion)} = (
+               SELECT ${keyValueSql('e.properties', keyOfVersion)} FROM events e
+               WHERE e.product_id = ?1 AND e.event_id = ?2
+             )
+           )
          )
          AND (
            SELECT t.occurred_at FROM events t
@@ -192,22 +223,22 @@ export async function decideFlows(
       now,
     ),
     // The index `flow_runs_one_active` turns away a person who is inside. It
-    // does not see a run from when the flow took them every time. An event the
-    // rule behind the flow already used starts nothing.
+    // does not see a run from when the flow took them every time, or had
+    // another key. An event the rule behind the flow already used starts nothing.
     ...starting.map((flow) =>
       write(
         `INSERT INTO flow_runs (id, product_id, flow_id, version_id, event_id, user_id, entry,
-           due_at, lease_until, status, created_at, updated_at)
-         SELECT ?5, e.product_id, f.id, ?7, e.event_id, e.user_id, ?8, ?9, ?10, 'active', ?9, ?9
+           due_at, lease_until, status, created_at, updated_at, run_key)
+         SELECT ?5, e.product_id, f.id, ?7, e.event_id, e.user_id, ?8, ?9, ?10, 'active', ?9, ?9, ?12
          FROM events e JOIN flows f ON f.id = ?6 AND f.status = 'on' AND f.deleted_at IS NULL
          WHERE ${undecided} AND NOT (?8 = 'once_at_a_time' AND EXISTS (
            SELECT 1 FROM flow_runs r
            WHERE r.product_id = e.product_id AND r.user_id = e.user_id AND r.flow_id = f.id
-             AND r.status = 'active' AND r.entry = 'every_time'
+             AND r.status = 'active' AND ${sameValue}
          )) AND NOT EXISTS (
            SELECT 1 FROM flow_runs r
            WHERE r.product_id = e.product_id AND r.user_id = e.user_id AND r.flow_id = f.id
-             AND ${enteredRecently}
+             AND ${enteredRecently} AND ${sameValue}
          ) AND NOT EXISTS (SELECT 1 FROM deliveries d WHERE d.id = ?11)
          ON CONFLICT DO NOTHING`,
         flow.runId,
@@ -217,6 +248,7 @@ export async function decideFlows(
         now,
         now + limits.leaseQueuedMs,
         flow.ruleMessageId,
+        runKeyOf(flow.key, flow.key_value),
       ),
     ),
     // A run that started takes the event from the rule, too (`converted.ts`).
@@ -252,14 +284,14 @@ export async function decideFlows(
            ) THEN json_set(o.value, '$.result', CASE WHEN EXISTS (
              SELECT 1 FROM flow_runs r
              WHERE r.product_id = ?1 AND r.user_id = e.user_id AND r.flow_id = o.value->>'flow_id'
-               AND ${enteredRecently}
+               AND ${enteredRecently} AND ${sameValue}
            ) THEN 'entered_recently' ELSE 'already_in_flow' END)
            ELSE o.value END))
          FROM json_each(?6) o
          WHERE o.value->>'flow_id' IS NULL OR o.value->>'result' <> 'matched' OR EXISTS (
            SELECT 1 FROM flow_runs r
            WHERE r.product_id = ?1 AND r.user_id = e.user_id AND r.flow_id = o.value->>'flow_id'
-             AND (r.event_id = ?2 OR ((r.status = 'active' OR ${enteredRecently}) AND NOT EXISTS (
+             AND (r.event_id = ?2 OR ((r.status = 'active' OR ${enteredRecently}) AND ${sameValue} AND NOT EXISTS (
                SELECT 1 FROM flows f JOIN deliveries d ON d.rule_id = f.source_rule_id
                WHERE f.id = r.flow_id AND d.product_id = ?1 AND d.event_id = ?2
              )))
