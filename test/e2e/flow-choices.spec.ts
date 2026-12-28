@@ -1,4 +1,5 @@
 import { createProduct, expect, logIn, test } from './helpers'
+import { waitForStored } from './ingest'
 import {
   api,
   type LocalReceiver,
@@ -79,6 +80,8 @@ for (const { name: size, width, height } of sizes) {
         })
         expect(sent.status()).toBe(202)
       }
+      // The check looks at stored events, and runs again only when the draft changes.
+      await waitForStored(page.request, productId, 2)
       const close = async () => {
         if (size === 'phone') {
           await page.getByRole('button', { name: 'Close' }).click()
