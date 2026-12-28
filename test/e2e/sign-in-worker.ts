@@ -3,7 +3,7 @@ import worker from './channels-worker'
 
 /**
  * The Worker of `channels-worker.ts`, for `sign-in.spec.ts`,
- * `transactional.spec.ts`, `flow-choices.spec.ts` and for trying browser sign-in by hand (docs/MCP.md). Sign-in works on `PUBLIC_URL`
+ * `transactional.spec.ts`, `flow-choices.spec.ts`, `pace.spec.ts` and for trying browser sign-in by hand (docs/MCP.md). Sign-in works on `PUBLIC_URL`
  * only, and `.dev.vars` names the port of `pnpm dev`, so here it is the address
  * the request came to.
  */

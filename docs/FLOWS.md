@@ -29,7 +29,7 @@ The var `PREVIEW_FEATURES` in `wrangler.jsonc` has `flows` in it. Taking it out 
 | The list of flows and rules, and its numbers                     | `src/client/pages/Rules.tsx`, `src/worker/services/counts.ts`                                                                                                                                                                                    |
 | Limits                                                           | `src/worker/limits.ts`                                                                                                                                                                                                                           |
 | `flows`, `flow_versions`, `flow_runs`, `flow_run_steps`          | `src/worker/db/schema.ts`, `migrations/0015_flows.sql`, `migrations/0016_flow_engine.sql`, `migrations/0017_converted_rules.sql`, `migrations/0018_flow_request_id.sql`, `migrations/0030_message_conditions.sql`, `migrations/0031_run_key.sql` |
-| Tests                                                            | `test/flow-*.test.ts`; `flows.spec.ts`, `flow-people.spec.ts`, `flow-why.spec.ts`, `flow-choices.spec.ts` and `flows-off.spec.ts` in `test/e2e/`; helpers in `test/flows.ts` and `test/converted.ts`                                             |
+| Tests                                                            | `test/flow-*.test.ts`; `flows.spec.ts`, `flow-people.spec.ts`, `flow-why.spec.ts`, `flow-choices.spec.ts`, `pause.spec.ts` and `flows-off.spec.ts` in `test/e2e/`; helpers in `test/flows.ts` and `test/converted.ts`                            |
 
 ## The definition
 
