@@ -52,7 +52,11 @@ export async function queueMessageEvents(
   }
 }
 
-type EventRow = {
+/** The columns `payloadOf` reads. */
+export const payloadColumns = `id, type, at, delivery_id, rule_id, rule_name, flow_step_id, event_id,
+  user_id, provider_message_id, reason, body, transactional`
+
+export type EventRow = {
   id: string
   type: string
   at: number
@@ -69,7 +73,8 @@ type EventRow = {
   transactional: number | null
 }
 
-function payloadOf(productId: string, row: EventRow) {
+/** One event as JSON, the same when it is posted and when it is listed. */
+export function payloadOf(productId: string, row: EventRow) {
   if (row.body !== null) {
     return {
       id: row.id,
@@ -163,8 +168,7 @@ export async function postMessageEvents(
        SELECT id FROM message_events WHERE product_id = ?1 AND due_at <= ?2
        ORDER BY due_at, rowid LIMIT ${page}
      )
-     RETURNING id, type, at, delivery_id, rule_id, rule_name, flow_step_id, event_id,
-       user_id, provider_message_id, reason, body, transactional`,
+     RETURNING ${payloadColumns}`,
   )
     .bind(productId, now)
     .all<EventRow>()

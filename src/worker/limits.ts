@@ -131,6 +131,9 @@ export const limits = {
    * each delay, then given up.
    */
   messageEvents: {
+    /** How long each can be listed again, and how many a call lists at most. */
+    keptDays: 7,
+    listPage: 100,
     page: 20,
     atOnce: 5,
     leaseMs: 5 * 60_000,

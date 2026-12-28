@@ -67,6 +67,10 @@ curl -X POST https://<host>/v1/track/batch \
 
 `{ "user_id": "u_42", "medium": "email" }`: stop or allow messages to a user on one medium. `{ "addresses": ["asha@example.com"], "medium": "email" }` does it for up to 1000 addresses in one call, whoever has them. `"reach": "everything"` stops transactional messages too; without it an unsubscribe is from marketing. See docs/UNSUBSCRIBE.md.
 
+## `GET /v1/message-events`
+
+What became of messages in the last 7 days, for a server that missed the posts to its URL. See docs/MESSAGE_EVENTS.md.
+
 ## `DELETE /v1/users/:user_id`
 
 Removes a user's profile, events and deliveries. See docs/RETENTION.md.

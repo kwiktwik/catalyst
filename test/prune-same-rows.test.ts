@@ -76,6 +76,17 @@ const looseRows: Record<string, (product: string, i: number) => Row | null> = {
     user_id: 'u',
     due_at: at,
   }),
+  message_event_log: (product, i) => ({
+    product_id: product,
+    stored_at: at,
+    id: `mev_kept_${product}_${i}`,
+    type: 'sent',
+    at,
+    delivery_id: 'd',
+    rule_id: 'r',
+    event_id: 'e',
+    user_id: 'u',
+  }),
   message_caps: (product, i) => ({
     product_id: product,
     medium: `medium_${i}`,

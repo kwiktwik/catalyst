@@ -25,6 +25,7 @@ Plain HTTP and JSON, no SDK. \`Authorization: Bearer ck_…\`, a write key. It b
 - \`POST ${origin}/v1/track\`: one event. \`{"event": "order_paid", "user_id": "u_1", "event_id": "order_paid:o_1", "properties": {}}\`. \`202\` means accepted. The same \`event_id\` twice counts once, so a retry is safe.
 - \`POST ${origin}/v1/track/batch\`: up to ${limits.eventBatch.items} of them in one call, \`{"events": [ … ]}\`, for a job that has many at once. Each is answered by itself in \`results\`: \`202\` also when some were refused, so read \`refused\`.
 - \`POST ${origin}/v1/identify\`: facts about a user. \`{"user_id": "u_1", "traits": {"first_name": "Asha"}}\`. A \`null\` removes one.
+- \`GET ${origin}/v1/message-events?since=2026-12-19T08:30:00Z\`: what became of messages, of the last ${limits.messageEvents.keptDays} days, for a server that missed the posts to its URL. \`{"events", "next_after", "more"}\`; go on with \`?after=<next_after>\`. Needs a key with full access and a URL for message events in Settings.
 - \`POST ${origin}/v1/unsubscribe\` and \`/v1/resubscribe\`: \`{"user_id": "u_1", "medium": "email"}\`, or \`{"addresses": ["asha@example.com"], "medium": "email"}\` for up to ${limits.addressBatch.items} addresses, also of people the app has not sent yet.${
     previewOn(env, 'transactional')
       ? ' An unsubscribe stops marketing; with `"reach": "everything"` it stops transactional messages, like an order confirmation, too.'

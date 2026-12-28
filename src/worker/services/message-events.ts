@@ -2,7 +2,12 @@ import { eq, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { decryptString, encryptString } from '../crypto'
 import { getDb } from '../db/client'
-import { messageEvents, messageEventUrls, products } from '../db/schema'
+import {
+  messageEventLog,
+  messageEvents,
+  messageEventUrls,
+  products,
+} from '../db/schema'
 import type { Bindings } from '../env'
 import { isoTime } from '../http'
 import { limits } from '../limits'
@@ -124,7 +129,7 @@ export async function setMessageEvents(
   return readMessageEvents(env, productId)
 }
 
-/** Nothing is stored or posted from here on, and what still waited is gone. */
+/** Nothing is stored or posted from here on, and what still waited or could be listed is gone. */
 export async function removeMessageEvents(
   env: Bindings,
   productId: string,
@@ -137,5 +142,6 @@ export async function removeMessageEvents(
       .where(eq(messageEventUrls.productId, productId)),
     changed(env, productId, actor, Date.now()),
     db.delete(messageEvents).where(eq(messageEvents.productId, productId)),
+    db.delete(messageEventLog).where(eq(messageEventLog.productId, productId)),
   ])
 }

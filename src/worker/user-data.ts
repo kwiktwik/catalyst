@@ -8,6 +8,7 @@ import {
   flowHoldouts,
   flowRunSteps,
   flowRuns,
+  messageEventLog,
   messageEvents,
   profiles,
   providerResumes,
@@ -21,12 +22,39 @@ export type DeletedUser = {
   deliveries: number
 }
 
-const namedIn = (productId: string, userId: string) =>
-  and(
-    eq(messageEvents.productId, productId),
-    isNotNull(messageEvents.body),
-    sql`EXISTS (SELECT 1 FROM json_each(${messageEvents.body}, '$.user_ids') j WHERE j.value = ${userId})`,
+/** The events about the user, of those still to post or of those kept for the list. */
+function eventRemovals(
+  env: Bindings,
+  table: typeof messageEvents | typeof messageEventLog,
+  productId: string,
+  userId: string,
+) {
+  const db = getDb(env)
+  const named = and(
+    eq(table.productId, productId),
+    isNotNull(table.body),
+    sql`EXISTS (SELECT 1 FROM json_each(${table.body}, '$.user_ids') j WHERE j.value = ${userId})`,
   )
+  return [
+    db
+      .delete(table)
+      .where(and(eq(table.productId, productId), eq(table.userId, userId))),
+    // The events of a STOP from an address several users share name them all.
+    db
+      .delete(table)
+      .where(
+        and(named, sql`json_array_length(${table.body}, '$.user_ids') = 1`),
+      ),
+    db
+      .update(table)
+      .set({
+        body: sql`json_set(${table.body}, '$.user_ids', (
+          SELECT json_group_array(j.value) FROM json_each(${table.body}, '$.user_ids') j WHERE j.value <> ${userId}
+        ))`,
+      })
+      .where(named),
+  ] as const
+}
 
 /** The statements that remove a user. The last ones keep what was changed about the user, and what agents asked for, without saying whom. */
 function removals(env: Bindings, productId: string, userId: string) {
@@ -39,7 +67,6 @@ function removals(env: Bindings, productId: string, userId: string) {
       | typeof flowRuns
       | typeof flowRunSteps
       | typeof flowHoldouts
-      | typeof messageEvents
       | typeof providerResumes,
   ) => and(eq(table.productId, productId), eq(table.userId, userId))
   return [
@@ -49,24 +76,8 @@ function removals(env: Bindings, productId: string, userId: string) {
     db.delete(flowRunSteps).where(of(flowRunSteps)),
     db.delete(flowRuns).where(of(flowRuns)),
     db.delete(flowHoldouts).where(of(flowHoldouts)),
-    db.delete(messageEvents).where(of(messageEvents)),
-    // The events of a STOP from an address several users share name them all.
-    db
-      .delete(messageEvents)
-      .where(
-        and(
-          namedIn(productId, userId),
-          sql`json_array_length(${messageEvents.body}, '$.user_ids') = 1`,
-        ),
-      ),
-    db
-      .update(messageEvents)
-      .set({
-        body: sql`json_set(${messageEvents.body}, '$.user_ids', (
-          SELECT json_group_array(j.value) FROM json_each(${messageEvents.body}, '$.user_ids') j WHERE j.value <> ${userId}
-        ))`,
-      })
-      .where(namedIn(productId, userId)),
+    ...eventRemovals(env, messageEvents, productId, userId),
+    ...eventRemovals(env, messageEventLog, productId, userId),
     db.delete(providerResumes).where(of(providerResumes)),
     db
       .update(changes)

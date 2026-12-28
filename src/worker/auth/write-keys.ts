@@ -84,7 +84,7 @@ export const requireWriteKey = createMiddleware<AppEnv>(async (c, next) => {
   )
 })
 
-/** For the routes that undo what a person asked for, or remove them: a key made for sending events only gets `403`. */
+/** For the routes that undo what a person asked for, remove them, or read about people: a key made for sending events only gets `403`. */
 export const requireFullKey = createMiddleware<AppEnv>(async (c, next) => {
   if (c.var.writeKeyScope === 'full') return next()
   return apiError(

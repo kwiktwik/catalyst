@@ -22,7 +22,8 @@ The cron `0 3 * * *` (03:00 UTC) removes, in this order:
 3. events whose `received_at` is older than `EVENT_RETENTION_DAYS`, except one that a delivery in `scheduled`, `queued` or `sending` still points to, or that a person inside a flow entered with;
 4. runs of flows that finished or ended longer ago than `DELIVERY_RETENTION_DAYS`, and runs whose trigger event is gone, each after its steps, and `flow_holdouts` older than `DELIVERY_RETENTION_DAYS`;
 5. the log of changes (docs/CHANGES.md) and approvals (docs/MCP.md), and when people resumed at a provider (`provider_resumes`, docs/UNSUBSCRIBE.md), rows older than `DELIVERY_RETENTION_DAYS`;
-6. expired sessions.
+6. message events that were stored more than 7 days ago (`message_event_log`, docs/MESSAGE_EVENTS.md);
+7. expired sessions.
 
 It deletes 1000 rows at a time and at most 100,000 rows per table a run. What is left goes the next night. Profiles, event names, unsubscribes and bounced addresses of a live product are never pruned.
 
@@ -30,7 +31,7 @@ At the end it writes `prune_last_run_at` and `prune_last_counts` (JSON, rows per
 
 A new table with a `product_id` must be added to `productTables` in `prune.ts`, or a deleted product keeps its rows there and is never removed. It has no foreign key to `products`, so add it to `looseTables` too: after a rollback, an older Worker removes a product without knowing the table, and the next prune then removes the rows left behind. Such a table needs an index that starts with `product_id`: the prune steps through it from one product to the next and reads only the rows of products that are gone. Without one, it reads the whole table once per product.
 
-The five flow tables (docs/FLOWS.md) are in both lists, and so are the two of message events, `message_caps`, `channel_tries` (what a pace counts, kept for two days), `provider_resumes` and `bounced_addresses`. The versions of a live product's flows are kept.
+The five flow tables (docs/FLOWS.md) are in both lists, and so are the three of message events, `message_caps`, `channel_tries` (what a pace counts, kept for two days), `provider_resumes` and `bounced_addresses`. The versions of a live product's flows are kept.
 
 The vars are read by `retention` in `limits.ts`: missing or not a number means 90 (events) and 180 (deliveries), and anything under 31 means 31, so an event always outlives the longest wait (30 days). How to change them: docs/DEPLOY.md.
 
@@ -44,7 +45,7 @@ curl -X DELETE https://<host>/v1/users/u_42 -H "Authorization: Bearer ck_…"
 # 200 {"ok":true,"user_id":"u_42","deleted":{"profiles":1,"events":12,"deliveries":3}}
 ```
 
-URL-encode the id. It removes the user's profile, events, deliveries, message events not posted yet (docs/MESSAGE_EVENTS.md), `provider_resumes` and places in flows (`flow_runs`, `flow_run_steps`, `flow_holdouts`) in this product, in one batch; the answer counts the first three. A delivery that was waiting has no row left, so it is never sent; one already being sent cannot be called back. A second call answers `200` with zeros.
+URL-encode the id. It removes the user's profile, events, deliveries, message events not posted yet and those kept to be read again (docs/MESSAGE_EVENTS.md), `provider_resumes` and places in flows (`flow_runs`, `flow_run_steps`, `flow_holdouts`) in this product, in one batch; the answer counts the first three. A delivery that was waiting has no row left, so it is never sent; one already being sent cannot be called back. A second call answers `200` with zeros.
 
 `suppressions` rows stay: a person who unsubscribed is still not messaged if you send them again. So do the addresses in `address_suppressions`, which name no user; `POST /v1/resubscribe` with `addresses` removes them, except complaints. The addresses in `bounced_addresses` stay too, with the provider's words: they still cannot be delivered to. What people changed about the user stays in the log, without the user's id or any detail (docs/CHANGES.md). What agents asked about them stays with its status, without the id, the stored action and its result (docs/MCP.md).
 

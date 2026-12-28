@@ -828,6 +828,51 @@ export const messageEvents = sqliteTable(
 )
 
 /**
+ * Every message event of the last days (`limits.messageEvents.keptDays`), posted
+ * or not, for the customer's server to list (`services/message-event-list.ts`).
+ * The trigger `message_events_log` (migration 0036) copies each one as it is
+ * stored, so whatever writes to `message_events` need not know of it.
+ */
+export const messageEventLog = sqliteTable(
+  'message_event_log',
+  {
+    /** Never given out twice, or a cursor could pass over a row that got the number of a deleted one. */
+    seq: integer('seq', { mode: 'number' }).primaryKey({ autoIncrement: true }),
+    productId: text('product_id').notNull(),
+    /** By the clock of the database, and never earlier than the one before it of the same product. */
+    storedAt: integer('stored_at', { mode: 'number' }).notNull(),
+    /** From here on as in `message_events`. */
+    id: text('id').notNull(),
+    type: text('type').notNull(),
+    at: integer('at', { mode: 'number' }).notNull(),
+    deliveryId: text('delivery_id').notNull(),
+    ruleId: text('rule_id').notNull(),
+    ruleName: text('rule_name'),
+    flowStepId: text('flow_step_id'),
+    eventId: text('event_id').notNull(),
+    userId: text('user_id').notNull(),
+    providerMessageId: text('provider_message_id'),
+    reason: text('reason'),
+    body: text('body'),
+    transactional: integer('transactional', { mode: 'boolean' }),
+  },
+  (table) => [
+    // The list, and the time of the one before.
+    index('message_event_log_product_stored').on(
+      table.productId,
+      table.storedAt,
+    ),
+    // Deleting one user (`user-data.ts`), and the events that name them inside.
+    index('message_event_log_product_user').on(table.productId, table.userId),
+    index('message_event_log_product_body')
+      .on(table.productId)
+      .where(sql`body IS NOT NULL`),
+    // The nightly prune (`pipeline/prune.ts`).
+    index('message_event_log_stored').on(table.storedAt),
+  ],
+)
+
+/**
  * The most messages one person gets on a medium (`message-cap.ts`). No row: no
  * cap. No foreign key, as in `agent_keys`.
  */
