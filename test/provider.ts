@@ -3,7 +3,7 @@ import { call } from './api'
 import { channelsPath } from './channels'
 
 /**
- * A fake Meta Graph API and a fake Resend API (KWIK-1730). It replaces the
+ * A fake Meta Graph API, Resend API and Cloudflare API (KWIK-1730). It replaces the
  * Worker's global `fetch` (the Worker runs in this isolate), keeps every
  * request, and answers each one with what the test chose. No request leaves
  * the test. Call `vi.unstubAllGlobals()` after each test.
@@ -100,6 +100,24 @@ export const resendConfig = {
   from: 'Catalyst Test <hello@mail.example.com>',
 }
 
+/** An account ID and a token in the shape Cloudflare gives them; never real. */
+export const cloudflareConfig = {
+  account_id: '0123456789abcdef0123456789abcdef',
+  api_token: 'cfat_test_000000000000000000000000000000',
+  from: 'Catalyst Test <hello@mail.example.com>',
+}
+
+/** What Cloudflare answers `GET /accounts/<id>/email/sending/limits` with a working token. */
+export const cloudflareLimits = {
+  status: 200,
+  body: {
+    success: true,
+    errors: [],
+    messages: [],
+    result: { quota: { unit: 'day', value: 1000 } },
+  },
+} as const
+
 /** What Meta answers `GET /<phone_number_id>` with a working token. */
 export const metaPhoneNumber = {
   status: 200,
@@ -143,6 +161,50 @@ export function resendError(
   return { status, body: { statusCode: status, name, message } }
 }
 
+/** Cloudflare's error envelope (developers.cloudflare.com/api). */
+export function cloudflareError(
+  status: number,
+  code: number,
+  message: string,
+): ProviderReply {
+  return {
+    status,
+    body: {
+      success: false,
+      errors: [{ code, message }],
+      messages: [],
+      result: null,
+    },
+  }
+}
+
+/** Cloudflare's answer to a send: the address is in one of its four lists. */
+export function cloudflareSent(
+  id: string,
+  list:
+    | 'delivered'
+    | 'queued'
+    | 'permanent_bounces'
+    | 'suppressed_recipients' = 'queued',
+): ProviderReply {
+  return {
+    status: 200,
+    body: {
+      success: true,
+      errors: [],
+      messages: [],
+      result: {
+        message_id: `<${id}@mail.example.com>`,
+        delivered: [],
+        permanent_bounces: [],
+        queued: [],
+        suppressed_recipients: [],
+        [list]: ['ada@example.com'],
+      },
+    },
+  }
+}
+
 /** Meta's answer to a template send. */
 export function metaSent(wamid: string): ProviderReply {
   return {
@@ -169,7 +231,7 @@ export type ChannelResult =
 export function connect(
   session: string,
   productId: string,
-  kind: 'whatsapp_cloud' | 'email_resend',
+  kind: 'whatsapp_cloud' | 'email_resend' | 'email_cloudflare',
   config: Record<string, unknown>,
   name = kind === 'whatsapp_cloud' ? 'WhatsApp' : 'Email',
 ): Promise<Response> {
@@ -182,7 +244,7 @@ export function connect(
 export async function connectOk(
   session: string,
   productId: string,
-  kind: 'whatsapp_cloud' | 'email_resend',
+  kind: 'whatsapp_cloud' | 'email_resend' | 'email_cloudflare',
   config: Record<string, unknown>,
 ): Promise<{ id: string; status: string }> {
   const response = await connect(session, productId, kind, config)

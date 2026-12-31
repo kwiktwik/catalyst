@@ -79,6 +79,7 @@ test('T1: the connect list shows the registry kinds and the webhook form shows i
     'webhook',
     'whatsapp_cloud',
     'email_resend',
+    'email_cloudflare',
     'fake',
   ])
 

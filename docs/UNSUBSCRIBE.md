@@ -16,7 +16,7 @@ A person who gets a message can stop them, and Catalyst then sends that person n
 | The token and the link                                            | `src/worker/unsubscribe/token.ts`, `signUnsubscribe` in `crypto.ts` |
 | The public pages `/u/:token`                                      | `src/worker/unsubscribe/routes.ts`, `page.ts`                       |
 | The check before a send                                           | `src/worker/pipeline/dispatch.ts`                                   |
-| `List-Unsubscribe` headers and the email footer                   | `src/worker/channels/email-resend.ts`                               |
+| `List-Unsubscribe` headers and the email footer                   | `src/worker/channels/email.ts`                                      |
 | `POST /v1/unsubscribe`, `POST /v1/resubscribe`                    | `src/worker/ingest/index.ts`                                        |
 | What a person gets, on their page, `…/users/:userId/suppressions` | `src/client/pages/Person.tsx`, `src/worker/api/events.ts`           |
 
@@ -66,7 +66,7 @@ This part is switched on by `transactional` in `PREVIEW_FEATURES` (docs/DEPLOY.m
 
 ## Bounced addresses
 
-When a message bounces for good, the address cannot be delivered to, and sending to it again harms how all your messages are delivered. So Catalyst keeps the address in `bounced_addresses`, one row per `(product_id, medium, address)`, and every later message to it is `skipped: address_bounced` without a call to the provider. Transactional messages too: this is about the address, not about what the person wants. It is checked before the unsubscribes, in the same places: a send, **Send test** (`409 address_bounced`), Test of a rule or flow, and a flow's `reachable`. It needs a channel with delivery updates on (docs/CHANNELS.md).
+When a message bounces for good, the address cannot be delivered to, and sending to it again harms how all your messages are delivered. So Catalyst keeps the address in `bounced_addresses`, one row per `(product_id, medium, address)`, and every later message to it is `skipped: address_bounced` without a call to the provider. Transactional messages too: this is about the address, not about what the person wants. It is checked before the unsubscribes, in the same places: a send, **Send test** (`409 address_bounced`), Test of a rule or flow, and a flow's `reachable`. It needs a channel with delivery updates on (docs/CHANNELS.md); only a provider that names the bounce in its answer to the send does without. The address counts for the medium, so a bounce on one email channel stops it on every other.
 
 - **A bounce that is only for now** (a full mailbox) is shown on the message and stops nothing.
 - **It is about the address the message went to.** A person with a new address gets messages there. Going back to the old address stops them again.
@@ -87,7 +87,7 @@ A person who marks a message as spam gets nothing more on that medium, transacti
 - payload: base64url of the JSON array `[product_id, medium, user_id]`
 - signature: base64url of HMAC-SHA256 over the payload's text, with a key derived from `ENCRYPTION_KEY` by HKDF (info `catalyst-unsubscribe`)
 
-It does not expire, and the same person always gets the same link. The link of a user id that was merged into another person unsubscribes that person (docs/MERGE.md). A rule puts it in a message with `{{ unsubscribe_url }}`. An email gets it without that (docs/CHANNELS.md, kind `email_resend`); a WhatsApp message has it only when the rule passes it as a template variable.
+It does not expire, and the same person always gets the same link. The link of a user id that was merged into another person unsubscribes that person (docs/MERGE.md). A rule puts it in a message with `{{ unsubscribe_url }}`. An email gets it without that (docs/CHANNELS.md, the email kinds); a WhatsApp message has it only when the rule passes it as a template variable.
 
 | Request                      | Does                                                                                                                                                                |
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

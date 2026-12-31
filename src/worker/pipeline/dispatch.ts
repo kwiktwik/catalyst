@@ -1,5 +1,5 @@
 import { addressOf, addressSpelling } from '../addresses'
-import { isBounced } from '../bounces'
+import { bounceAddress, isBounced } from '../bounces'
 import {
   type ChannelAdapter,
   type EventRow,
@@ -311,8 +311,9 @@ function resultUpdate(
        WHERE id = ?1 AND status = 'sending'`,
     ).bind(row.id, errorText(result), now + delay, now)
   }
+  const bounced = result.bounced ? 'bounced_at = ?4,' : ''
   return env.DB.prepare(
-    `UPDATE deliveries SET ${maybe} status = 'failed', reason = ?2, last_error = ?3, lease_until = NULL, updated_at = ?4
+    `UPDATE deliveries SET ${maybe} ${bounced} status = 'failed', reason = ?2, last_error = ?3, lease_until = NULL, updated_at = ?4
      WHERE id = ?1 AND status = 'sending'`,
   ).bind(row.id, result.reason, result.detail ?? null, now)
 }
@@ -716,6 +717,19 @@ export async function dispatch(
     )
   }
   await env.DB.batch(writes)
+  if (!result.ok && result.bounced && to !== null) {
+    const bouncedTo = addressSpelling(adapter, to)
+    if (bouncedTo !== null) {
+      await bounceAddress(
+        env,
+        row.product_id,
+        adapter,
+        bouncedTo,
+        { deliveryId: row.id, reason: result.detail ?? '', at: now },
+        now,
+      )
+    }
+  }
   // The person stopped these messages at the provider. Read from the answer
   // only where the provider's updates are read, so all stops come one way.
   if (!result.ok && result.optedOut && to !== null) {

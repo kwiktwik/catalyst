@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { emailCases, whatsappCases } from './provider-cases'
+import { cloudflareCases, emailCases, whatsappCases } from './provider-cases'
 
 /**
  * KWIK-1730 T11: docs/CHANNELS.md has a section per kind, and every answer the
@@ -50,6 +50,11 @@ describe.each([
     kind: 'email_resend',
     cases: emailCases,
     needs: ['verified domain', 'API key', '**From**', '`email`'],
+  },
+  {
+    kind: 'email_cloudflare',
+    cases: cloudflareCases,
+    needs: ['Account ID', 'API token', '**From**', '`email`', 'queue'],
   },
 ])('T11: docs/CHANNELS.md, kind $kind', ({ kind, cases, needs }) => {
   const text = section(kind)

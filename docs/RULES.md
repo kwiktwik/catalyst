@@ -112,6 +112,8 @@ Every step is safe to run twice. The same `event_id` posted twice makes one deli
 
    A result with `channelBroken` also sets the channel to `error` with the reason, in the same batch.
 
+   A result with `bounced` (the provider named the bounce in its answer) stops the address, as a report of one does (docs/UNSUBSCRIBE.md, "Bounced addresses").
+
 A channel whose stored config no longer opens (`ENCRYPTION_KEY` changed) ends the delivery `failed` and sets the channel to `error`, without calling the adapter.
 
 ### Not now
@@ -250,7 +252,7 @@ Every sentence and its fix are in `src/worker/explain.ts`, the one place: screen
 | `missing_variable`                                                                                   | A variable has no value and no default                                                                                  | the rule      |
 | `frequency_cap`                                                                                      | The person already got as many messages as the product's cap allows                                                     | Settings      |
 | `invalid_address`                                                                                    | The provider says the address is not valid                                                                              | the person    |
-| `bounced`                                                                                            | The message was accepted, and bounced for good (docs/CHANNELS.md, "Provider callbacks")                                 | the person    |
+| `bounced`                                                                                            | The address bounced for good: a report said so (docs/CHANNELS.md, "Provider callbacks"), or the answer to the send      | the person    |
 | `provider_rejected`                                                                                  | The provider refused the message (no built-in kind writes it)                                                           | the rule      |
 | `provider_unavailable`                                                                               | The provider could not be reached (no built-in kind writes it)                                                          | the channel   |
 | `retries_exhausted`                                                                                  | The sixth attempt failed                                                                                                | the channel   |

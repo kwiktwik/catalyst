@@ -13,6 +13,7 @@ import {
   templatesQuery,
 } from '../message-editor'
 import { MessageKindInput } from '../message-kind'
+import { takesMessageOf } from '../message-move'
 import { useRuleList, useTransactionalOn } from '../pages/Product'
 import { RetryHoursInput } from '../retry-hours'
 import {
@@ -119,8 +120,10 @@ export function RuleEditor({
     channelId: rule?.channel_id,
     message: rule?.message,
   }))
+  // A message that came along from another channel, until it is saved.
+  const [carried, setCarried] = useState<typeof stored | null>(null)
   const startMessageOf = (id: string) =>
-    stored.channelId === id ? stored.message : undefined
+    [carried, stored].find((one) => one?.channelId === id)?.message
   const [message, setMessage] = useState<Message>(
     startMessageOf(channelId) ?? {},
   )
@@ -187,6 +190,7 @@ export function RuleEditor({
         setSaved(fingerprint(sent))
         setBase(data.rule.revision)
         setStored({ channelId: sent.channel_id, message: sent.message })
+        setCarried(null)
       })
       toast(rule ? 'Saved' : 'Rule created')
       if (!rule) onCreated(data.rule)
@@ -359,8 +363,19 @@ export function RuleEditor({
                   value={channelId}
                   onChange={(event) => {
                     const next = event.target.value
+                    const nextKind = kinds.find(
+                      (item) =>
+                        item.kind ===
+                        channels.find((one) => one.id === next)?.kind,
+                    )
+                    const keeps = takesMessageOf(kind, nextKind)
+                    setCarried(keeps ? { channelId: next, message } : null)
                     setChannelId(next)
-                    setMessage(startMessageOf(next) ?? {})
+                    if (!keeps) {
+                      setMessage(
+                        (stored.channelId === next && stored.message) || {},
+                      )
+                    }
                   }}
                   aria-invalid={fieldError('channel_id') ? true : undefined}
                   className={inputLook}

@@ -1,6 +1,6 @@
 # Channels
 
-A channel kind is a way to send: `webhook`, `whatsapp_cloud` (WhatsApp) and `email_resend` (Email). A **channel** is one kind plus one customer's credentials, connected to one product.
+A channel kind is a way to send: `webhook`, `whatsapp_cloud` (WhatsApp), `email_resend` (Email) and `email_cloudflare` (Cloudflare Email). A **channel** is one kind plus one customer's credentials, connected to one product.
 
 Every kind implements one interface. The routes, the screens and the pipeline (docs/RULES.md) read the registry and the fields a kind declares. None of them names a kind. So **adding a kind is one new file and one line**, with no migration, route, screen or pipeline change. A kind that needs more has found a hole in the interface: say so in the PR description and update this document and PRD section 7.
 
@@ -14,6 +14,8 @@ Every kind implements one interface. The routes, the screens and the pipeline (d
 | The `webhook` kind                                                    | `src/worker/channels/webhook.ts`                                                                     |
 | The `whatsapp_cloud` kind                                             | `src/worker/channels/whatsapp-cloud.ts`, `whatsapp-cloud-templates.ts`, `whatsapp-cloud-callback.ts` |
 | The `email_resend` kind                                               | `src/worker/channels/email-resend.ts`, `email-resend-callback.ts`                                    |
+| The `email_cloudflare` kind                                           | `src/worker/channels/email-cloudflare.ts`                                                            |
+| What email kinds share: message fields, addresses, unsubscribe footer | `src/worker/channels/email.ts`                                                                       |
 | What templates have in common: match, check, preview                  | `src/worker/channels/templates.ts`                                                                   |
 | AES-256-GCM, HKDF, HMAC                                               | `src/worker/crypto.ts`                                                                               |
 | Table `channels`                                                      | `src/worker/db/schema.ts`, `migrations/0004_channels.sql`                                            |
@@ -82,6 +84,8 @@ Import channels from `src/worker/channels` (the `index.ts`), never from `registr
 
 3. Add a section for the kind to this document.
 
+A second kind on a medium that is there already should have the same `messageFields` as the first: then a message keeps its text when a rule or a flow step moves from one to the other, in the editors and through the API. For email take them from `src/worker/channels/email.ts`, with the unsubscribe headers and footer.
+
 That is all. `GET /api/channel-kinds` now lists it, the Channels screen offers it under "Connect a channel" and draws its forms, and the routes encrypt, verify and test it. Run `pnpm check` and `pnpm build`.
 
 Connecting is three steps: choose a kind (`/channels/new`), then **What you need and where to find it** (the kind's `setup`) and **Fill in and check** (`/channels/new/<kind>`). Opened from Home, it leads back to Home.
@@ -129,11 +133,14 @@ Each channel has a card with its name, kind, Working or the error, when it last 
 - **`channelBroken: true`**, together with `retryable: false`: every later message on this channel will fail too, whoever it is for, until a person fixes the credentials. An expired or revoked token, an account that was closed, an endpoint that is gone. The channel turns to `error` with `reason`, and the screen shows a Reconnect button. Do not set it for a problem with one message or one recipient.
 - **`notNow: true`**, together with `retryable: false`: the provider holds this message back from this person for now, and may take it in some hours. With a slow ladder on the message (docs/RULES.md, "Not now") it is tried again; without one the rest of the result decides. A `receipt` that says `failed` can have it too.
 - **`optedOut: true`**, together with `retryable: false`: the person told the provider that they want no more of these messages. On a channel with delivery updates on it is their unsubscribe too. A `receipt` that says `failed` can have it, with the `address` when the provider says it.
+- **`bounced: true`**, together with `retryable: false` and the reason `bounced`: the provider said at once that the address cannot be delivered to. Nothing more goes to the address (docs/UNSUBSCRIBE.md, "Bounced addresses"), also without delivery updates. Put the provider's words in `detail`.
 - `reason` is one sentence a person can act on; it is shown on the screen. `detail` is optional, for the raw provider answer (keep it short, at most a few hundred characters).
 
 ### When `idempotent` may be `true`
 
 A send whose outcome is unknown (Catalyst crashed after calling the provider and before storing the answer) is retried only when the adapter is `idempotent`; otherwise it ends as `failed` with `outcome_unknown` (PRD section 6). So set `true` only when a second request with the same `deliveryId` cannot make a second message: the provider dedupes on an idempotency key you send (`Idempotency-Key` on Resend), or the receiver is told to dedupe on it (the webhook's `Idempotency-Key` and `delivery_id`). When in doubt, `false`: one missed message is better than a duplicate.
+
+That rule is about a crash. A timeout that `send` reports as retryable is sent again, whatever `idempotent` says, and so is a `send` that takes longer than `limits.sendTimeoutMs`. A kind that must never send twice stops waiting a little earlier and answers `retryable: false`, `noAnswer: true` and the reason `outcome_unknown` itself, as `email_cloudflare` does.
 
 ## Templates
 
@@ -426,3 +433,93 @@ Resend answers errors as `{ "statusCode", "name", "message" }`. `reason` is the 
 | `409 concurrent_idempotent_requests` (a request with this delivery id is still in flight at Resend)                                   | retryable; the same key cannot send twice     |
 | `401` (key invalid, deleted or missing); `403 restricted_api_key` (key not active), `403 suspended_api_key`, `403 invalid_permission` | not retryable, **`channelBroken`**: Reconnect |
 | Any other `4xx`: `403 validation_error` (domain not verified, testing only to your own address), `422` missing or invalid field, …    | not retryable, Resend's message               |
+
+## Kind `email_cloudflare`
+
+`src/worker/channels/email-cloudflare.ts`. Label **Cloudflare Email**, medium `email`, address trait `email`, **not** idempotent. It sends through [Cloudflare Email Service](https://developers.cloudflare.com/email-service/) with the customer's own account and token. The medium is the one of `email_resend`, so one unsubscribe, bounce or complaint covers both kinds, and a message moved from one to the other keeps its subject and text.
+
+**Cloudflare allows transactional email only**, checked December 2026: its [FAQ](https://developers.cloudflare.com/email-service/reference/faq/) answers "Can I use Email Service for marketing emails?" with no, and its [terms](https://www.cloudflare.com/service-specific-terms-developer-platform/) allow emails "sent in response to a specific customer interaction". It may limit or suspend an account that sends others. Catalyst does not check what a message is about: send newsletters and offers through another email channel.
+
+### What the customer needs from Cloudflare
+
+| Value                   | Where to find it                                                                                                                                                                     |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| A sending domain        | Cloudflare dashboard → Compute → Email Service → Email Sending, then add the domain. The Workers Paid plan is needed to send to any address; without it only to ones verified there. |
+| **Account ID**          | Workers & Pages → Account Details. 32 characters.                                                                                                                                    |
+| **API token**           | Manage account → Settings → Account API tokens → Create token, with one permission: Email Sending, Edit.                                                                             |
+| **From**                | `Name <address@your-domain>` or `address@your-domain`, on the sending domain.                                                                                                        |
+| Reply-to                | Optional. One address replies go to.                                                                                                                                                 |
+| Delivery updates secret | Optional, for "Delivery updates" below. The customer makes it up: at least 32 characters, no spaces.                                                                                 |
+
+**Connect** (verify): checks the shape of each value, then calls `GET https://api.cloudflare.com/client/v4/accounts/<account id>/email/sending/limits` with the token. `2xx` is ok. Anything else is refused with what Cloudflare said, and nothing is saved. A token that may only read passes too, and so does a From on another domain: the first send then fails with the reason.
+
+### Message
+
+The fields, the unsubscribe headers and the footer are those of `email_resend`, from the same code: on every email that is not transactional, on none that is. Write `text` too: Cloudflare does not make one from the HTML.
+
+### Send
+
+- `POST https://api.cloudflare.com/client/v4/accounts/<account id>/email/sending/send` with `Authorization: Bearer <token>` and `{ "from", "to": ["<address>"], "subject", "html", "text"?, "reply_to"?, "headers"? }`. `from` is `{ "name", "address" }` when it has a name.
+- `providerMessageId` is Cloudflare's `message_id` without its angle brackets.
+- **A send with an unknown outcome is never repeated.** The API takes no idempotency key (December 2026), so a second request could be a second email. No answer within 9 seconds, a cut connection, or a `5xx` that is not one of Email Service's own errors ends as `failed: outcome_unknown`. It counts for the message cap, and a flow sends nothing in its place. Look the email up at Cloudflare. With `email_resend` the same send is tried again and arrives once.
+- **The daily limit is one for the whole account**, all of its domains and other systems included, and a new account starts low. At the limit Cloudflare answers `429`: Catalyst tries again up to 5 times over about 8.6 hours, then the message ends `failed: retries_exhausted`. To stay under the limit give the channel a pace ("Pace" above). The Cloudflare API also takes at most 1,200 requests in 5 minutes per token.
+
+### Delivery updates
+
+Cloudflare calls no URL. It writes its reports to a [queue](https://developers.cloudflare.com/email-service/reference/event-subscriptions/) in the customer's account, so a small Worker there posts them to Catalyst. Off until the **Delivery updates secret** is saved on the channel: until then every report is refused with `403`. Channels → **Delivery updates** has the callback URL and these steps:
+
+1. Make up the secret and save it in the channel.
+2. Create a Worker with this code, and two variables: `CALLBACK_URL`, the callback URL, and `CALLBACK_SECRET`, of the type Secret.
+
+   ```js
+   export default {
+     async queue(batch, env) {
+       const answer = await fetch(env.CALLBACK_URL, {
+         method: "POST",
+         headers: {
+           Authorization: `Bearer ${env.CALLBACK_SECRET}`,
+           "Content-Type": "application/json",
+         },
+         body: JSON.stringify(batch.messages.map((message) => message.body)),
+       });
+       // Then the queue delivers the batch again.
+       if (!answer.ok) throw new Error(`Catalyst answered ${answer.status}`);
+     },
+   };
+   ```
+
+3. Create a queue with this Worker as its consumer, 100 retries, and a retry delay of 300 seconds.
+4. On the queue, Subscriptions → Subscribe to events: Email Sending, the domain of From, all events.
+
+When Catalyst itself runs in the same Cloudflare zone as that Worker, a plain `fetch` between the two does not arrive: give the Worker the compatibility flag `global_fetch_strictly_public`.
+
+A report is taken only with `Authorization: Bearer <the secret>`, else `403`. The body is a JSON array of events, else `400`.
+
+| Event (`cf.email.sending.message.…`) | What Catalyst does                                                                                                    |
+| ------------------------------------ | --------------------------------------------------------------------------------------------------------------------- |
+| `delivered`                          | The message reads Delivered.                                                                                          |
+| `deferred`                           | Shown on the message until it is delivered. Cloudflare goes on trying.                                                |
+| `bounced`, `bounce.type` `hard`      | The message reads Bounced, with the words of the mail server. Nothing more goes to the address, on any email channel. |
+| `bounced`, `bounce.type` `soft`      | The message failed, with those words: Cloudflare gave up. The address is not stopped.                                 |
+| `failed`, `rejected`                 | The message failed, with the reason. The address is not stopped, also when it is on Cloudflare's own list.            |
+| `complained`                         | The message says that it was marked as spam. Nothing more goes to the address, on any email channel.                  |
+
+- A report about an email that Catalyst did not send changes nothing, so other systems can use the same domain.
+- Reports come twice and out of order. A bounce for good stays, also when "delivered" comes after it.
+- An answer to a send may name the bounce at once. That stops the address too, with or without delivery updates.
+- **Cloudflare keeps its own list** (Email Sending → Suppressions). It also holds addresses for a day after a soft bounce, and ones a person added, so an address on it does not count as bounced here. An address that a person allows again in Catalyst has to come off that list too.
+
+### Result mapping
+
+Cloudflare answers errors as `{ "success": false, "errors": [{ "code", "message" }] }`. The `message` is a name with `email.sending.error.` before it, left out below. `reason` is a sentence for it, `detail` the full name. Names from its [REST API page](https://developers.cloudflare.com/email-service/api/send-emails/rest-api/), checked December 2026.
+
+| Answer                                                                                                                              | `SendResult`                                           |
+| ----------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| `2xx`                                                                                                                               | sent, `providerMessageId` = `message_id`               |
+| `2xx` with the address in `permanent_bounces`                                                                                       | not retryable, **`bounced`**: the address is stopped   |
+| `2xx` with the address in `suppressed_recipients`; `400 email.recipient_suppressed`                                                 | not retryable, the address is on Cloudflare's own list |
+| `429` (rate limit, daily limit), `500 internal_server`, `503 authentication.upstream`, `409 email.sending_not_ready` (domain setup) | retryable: Cloudflare says that no email was sent      |
+| Any other `5xx`, timeout, network error                                                                                             | not retryable, `outcome_unknown`: it may have gone out |
+| `403 email.recipient_plan_restricted` (Workers Free plan)                                                                           | not retryable                                          |
+| `401`; Any other `403`: the token, its permission, the account, sending switched off, the domain of From                            | not retryable, **`channelBroken`**: Reconnect          |
+| Any other `4xx`: `email.too_big`, `email.invalid`, `invalid_request_schema`, …                                                      | not retryable                                          |

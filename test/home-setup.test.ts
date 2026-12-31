@@ -249,7 +249,7 @@ it('4.4: every built-in kind says what it needs and where to find it', async () 
     kinds: { kind: string; setup?: { need: string; where: string }[] }[]
   }
   const builtIn = kinds.filter((kind) => kind.kind !== 'fake')
-  expect(builtIn).toHaveLength(3)
+  expect(builtIn).toHaveLength(4)
   for (const { kind, setup } of builtIn) {
     expect(setup?.length, kind).toBeGreaterThan(0)
     for (const item of setup ?? []) {

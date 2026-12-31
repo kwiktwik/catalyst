@@ -10,6 +10,7 @@ import {
   templatesQuery,
 } from '../message-editor'
 import { MessageKindInput } from '../message-kind'
+import { takesMessageOf } from '../message-move'
 import { useTransactionalOn } from '../pages/Product'
 import { RetryHoursInput } from '../retry-hours'
 import type { Channel, Kind } from '../rules/model'
@@ -49,6 +50,11 @@ export function MessagePanel({
   const transactionalOn = useTransactionalOn()
   // The step as it was when this opened: going back to its channel brings its message back.
   const [opened] = useState(step)
+  // What the inputs of a channel start with.
+  const [start, setStart] = useState({
+    channelId: step.channel_id ?? '',
+    message: step.message as Message,
+  })
   // Text that is no list of numbers is not in the step: it says so here.
   const [badHours, setBadHours] = useState(false)
   const channelId = step.channel_id ?? ''
@@ -123,16 +129,23 @@ export function MessagePanel({
           onChange={(event) => {
             const next = event.target.value
             const { retry_hours, ...rest } = step
-            const says = kinds.find(
+            const nextKind = kinds.find(
               (one) =>
                 one.kind === channels.find((item) => item.id === next)?.kind,
-            )?.saysNotNow
+            )
+            const says = nextKind?.saysNotNow
+            const nextMessage = takesMessageOf(kind, nextKind)
+              ? step.message
+              : opened.channel_id === next
+                ? opened.message
+                : {}
+            setStart({ channelId: next, message: nextMessage })
             onChange({
               ...rest,
               // Kept for a channel that has the input for it.
               ...(says && retry_hours ? { retry_hours } : {}),
               channel_id: next || null,
-              message: opened.channel_id === next ? opened.message : {},
+              message: nextMessage,
             })
           }}
           aria-invalid={fieldError('channel_id') ? true : undefined}
@@ -170,7 +183,7 @@ export function MessagePanel({
             hasTemplates={kind.templates === true}
             message={message}
             startMessage={
-              opened.channel_id === channelId ? opened.message : undefined
+              start.channelId === channelId ? start.message : undefined
             }
             errorFor={fieldError}
             onChange={(next) => setMessage(next(message))}

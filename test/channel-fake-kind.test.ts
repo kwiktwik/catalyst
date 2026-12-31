@@ -49,6 +49,7 @@ it('T8: a kind added in one file and one line is listed, connected and test-sent
     'webhook',
     'whatsapp_cloud',
     'email_resend',
+    'email_cloudflare',
     'fake',
   ])
   expect(list.at(-1)).toEqual({
