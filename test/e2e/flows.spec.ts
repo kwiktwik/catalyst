@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test'
 import { accountId, phoneNumberId } from '../fixtures/whatsapp-templates'
-import { createProduct, expect, logIn, test } from './helpers'
+import { chooseMore, createProduct, expect, logIn, test } from './helpers'
 import { sendEvents, waitForStored } from './ingest'
 import {
   api,
@@ -1188,6 +1188,13 @@ test('KWIK-2553: a second email provider is connected, and a message moved to it
   await page.getByLabel('From', { exact: true }).fill('shop@mail.example.com')
   await page.getByRole('button', { name: 'Connect' }).click()
   await expect(page.getByText('Second email')).toBeVisible()
+  await chooseMore(page, 'Second email', 'Delivery updates')
+  await expect(page.getByText(/create a Worker with this code/)).toBeVisible()
+  for (const { name, width, height } of sizes) {
+    await page.setViewportSize({ width, height })
+    await check(page, 'cloudflare email delivery updates', name)
+  }
+  await page.setViewportSize({ width: 1280, height: 800 })
   const { body } = await api<{ channels: { id: string; name: string }[] }>(
     page,
     'GET',
