@@ -10,6 +10,7 @@
 import './webhook'
 import './whatsapp-cloud'
 import './email-resend'
+import './email-cloudflare'
 
 export {
   getChannel,

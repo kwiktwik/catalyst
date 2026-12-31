@@ -12,7 +12,7 @@ import {
 
 /**
  * The Worker as `src/worker/index.ts` builds it, for `channels.spec.ts`, with
- * five test-only additions:
+ * six test-only additions:
  *
  * - the fake kind of `test/fixtures/fake-channel.ts`, added by one
  *   `registerChannel` call (T8);
@@ -22,6 +22,8 @@ import {
  *   `http://127.0.0.1:<port>/...`;
  * - calls to Resend go to that receiver too, on the port in the API key
  *   (`re_e2e_<port>`). Any other key fails, so no spec can reach Resend;
+ * - a fake Cloudflare API that accepts every token and every email, so nothing
+ *   reaches Cloudflare;
  * - a fake Graph API with one account's templates, so nothing reaches Meta;
  * - `POST /api/test-d1` runs the SQL in its body. A write to the file from
  *   outside (`d1` in `local-d1.ts`) locks it, and a request of another test
@@ -57,6 +59,10 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const port = /^Bearer re_e2e_(\d+)$/.exec(key)?.[1]
     if (!port) return Promise.reject(new TypeError('No local Resend.'))
     return realFetch(`http://127.0.0.1:${port}${url.pathname}`, init)
+  }
+  if (url.hostname === 'api.cloudflare.com') {
+    const message_id = `<${crypto.randomUUID()}@mail.example.com>`
+    return Response.json({ success: true, errors: [], result: { message_id } })
   }
   if (url.hostname === 'graph.facebook.com') {
     const headers = new Headers(

@@ -1,4 +1,12 @@
 import { limits } from '../limits'
+import {
+  emailContent,
+  emailMessageFields,
+  invalidAddress,
+  isEmailAddress,
+  normaliseEmail,
+  senderProblem,
+} from './email'
 import { receiveReports, signingKey } from './email-resend-callback'
 import { registerChannel } from './registry'
 import type { ChannelAdapter, SendResult } from './types'
@@ -29,20 +37,6 @@ function readConfig(config: Record<string, unknown>): ResendConfig {
     replyTo: text(config.reply_to),
     signingSecret: text(config.signing_secret),
   }
-}
-
-const addressPattern = /^[^\s@<>",;]+@[^\s@<>",;]+\.[^\s@<>",;]+$/
-
-/** `true` for a value shaped like one email address. */
-export function isEmailAddress(value: string): boolean {
-  return addressPattern.test(value)
-}
-
-/** `address@domain` or `Name <address@domain>`. */
-function isSender(value: string): boolean {
-  if (isEmailAddress(value)) return true
-  const match = /^[^<>]+<([^<>]+)>$/.exec(value)
-  return match?.[1] !== undefined && isEmailAddress(match[1].trim())
 }
 
 type Answer =
@@ -178,31 +172,6 @@ export function resultOf(answer: Answer): SendResult {
   return { ok: false, retryable: false, reason, detail }
 }
 
-/**
- * The unsubscribe footer on the HTML and the text. None when the rule's own
- * HTML already shows the link (`{{ unsubscribe_url }}`, rendered by now).
- */
-function withFooter(
-  html: string,
-  text: string,
-  url: string,
-): { html: string; text: string } {
-  if (html.includes(url)) return { html, text }
-  const line = `<p style="margin:24px 0 0;font-size:12px;color:#6b6b6b">Don't want these emails? <a href="${url}" style="color:#6b6b6b">Unsubscribe</a></p>`
-  const bodyEnd = html.toLowerCase().lastIndexOf('</body>')
-  return {
-    html:
-      bodyEnd === -1
-        ? `${html}\n${line}`
-        : `${html.slice(0, bodyEnd)}${line}\n${html.slice(bodyEnd)}`,
-    // An empty text stays empty: Resend then writes it from the HTML, footer included.
-    text:
-      text.trim() === '' || text.includes(url)
-        ? text
-        : `${text}\n\nDon't want these emails? Unsubscribe: ${url}`,
-  }
-}
-
 export const emailResend: ChannelAdapter = {
   kind: 'email_resend',
   medium: 'email',
@@ -258,47 +227,15 @@ export const emailResend: ChannelAdapter = {
       help: "Starts with whsec_. Resend shows it after you added the callback URL (Delivery updates on this channel). With it, Catalyst accepts Resend's reports, and stops sending to addresses that bounce or complain.",
     },
   ],
-  messageFields: [
-    {
-      key: 'subject',
-      label: 'Subject',
-      type: 'text',
-      required: true,
-      templated: 'text',
-    },
-    {
-      key: 'html',
-      label: 'HTML body',
-      type: 'textarea',
-      required: true,
-      help: 'Values from the event are HTML-escaped.',
-      templated: 'html',
-    },
-    {
-      key: 'text',
-      label: 'Plain text body',
-      type: 'textarea',
-      required: false,
-      help: 'Shown by mail apps that do not show HTML.',
-      templated: 'text',
-    },
-  ],
+  messageFields: emailMessageFields,
 
   async verify(raw) {
     const config = readConfig(raw)
     if (config.apiKey === '') {
       return { ok: false, reason: 'Paste the Resend API key.' }
     }
-    if (!isSender(config.from)) {
-      return {
-        ok: false,
-        reason:
-          'Write From as Name <address@your-domain> or address@your-domain.',
-      }
-    }
-    if (config.replyTo !== '' && !isEmailAddress(config.replyTo)) {
-      return { ok: false, reason: 'Reply-to must be one email address.' }
-    }
+    const problem = senderProblem(config.from, config.replyTo)
+    if (problem) return { ok: false, reason: problem }
     if (config.signingSecret !== '' && !signingKey(config.signingSecret)) {
       return {
         ok: false,
@@ -323,32 +260,11 @@ export const emailResend: ChannelAdapter = {
   async send({ deliveryId, config: raw, to, message, unsubscribeUrl }) {
     const config = readConfig(raw)
     const address = to?.trim() ?? ''
-    if (!isEmailAddress(address)) {
-      return {
-        ok: false,
-        retryable: false,
-        reason: 'invalid_address',
-        detail: `"${address}" is not an email address.`,
-      }
-    }
-    const text = (value: unknown) => (typeof value === 'string' ? value : '')
-    const written = { html: text(message.html), text: text(message.text) }
-    const content = unsubscribeUrl
-      ? withFooter(written.html, written.text, unsubscribeUrl)
-      : written
+    if (!isEmailAddress(address)) return invalidAddress(address)
     const body: Record<string, unknown> = {
       from: config.from,
       to: [address],
-      subject: text(message.subject),
-      html: content.html,
-    }
-    if (content.text.trim() !== '') body.text = content.text
-    if (unsubscribeUrl) {
-      // RFC 8058: the mail app's own Unsubscribe button posts to the link.
-      body.headers = {
-        'List-Unsubscribe': `<${unsubscribeUrl}>`,
-        'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
-      }
+      ...emailContent({ message, unsubscribeUrl }),
     }
     if (config.replyTo !== '') body.reply_to = config.replyTo
     const answer = await call('/emails', config.apiKey, {
@@ -359,10 +275,7 @@ export const emailResend: ChannelAdapter = {
     return resultOf(answer)
   },
 
-  normaliseAddress(raw) {
-    const address = raw.trim().toLowerCase()
-    return isEmailAddress(address) ? address : null
-  },
+  normaliseAddress: normaliseEmail,
 
   callback: {
     does: 'Shows on Messages whether each email was delivered or bounced. Nothing more goes to an address that bounced for good, or whose owner marked an email as spam.',

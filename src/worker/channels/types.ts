@@ -99,6 +99,8 @@ export type SendResult =
       notNow?: true
       /** The person told the provider that they want no more of these messages. */
       optedOut?: true
+      /** The provider said at once that the address bounced for good. With the reason `bounced`, and its words in `detail`. */
+      bounced?: true
     }
 
 /** The event a send is about, in the JSON shape `/api` uses. */

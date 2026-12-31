@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test'
 import { accountId, phoneNumberId } from '../fixtures/whatsapp-templates'
-import { createProduct, expect, logIn, test } from './helpers'
+import { chooseMore, createProduct, expect, logIn, test } from './helpers'
 import { sendEvents, waitForStored } from './ingest'
 import {
   api,
@@ -1162,4 +1162,87 @@ test('KWIK-2504: allowed hours on a message and a flow left out of the cap are s
   await page.getByRole('button', { name: 'Show the path' }).click()
   await expect(page.getByText(/Would wait for its hours/).first()).toBeVisible()
   await check(page, 'flow test held', 'laptop')
+})
+
+test('KWIK-2553: a second email provider is connected, and a message moved to it and back keeps its subject and text', async ({
+  page,
+}) => {
+  const made = await shop(page)
+  await page.goto(`/products/${made.productId}/channels/new`)
+  await page.getByRole('link', { name: /^Cloudflare Email/ }).click()
+  await expect(
+    page.getByRole('heading', { name: 'Connect Cloudflare Email' }),
+  ).toBeVisible()
+  for (const { name, width, height } of sizes) {
+    await page.setViewportSize({ width, height })
+    await check(page, 'connect cloudflare email', name)
+  }
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.getByLabel('Name', { exact: true }).fill('Second email')
+  await page
+    .getByRole('textbox', { name: 'Account ID' })
+    .fill('0123456789abcdef0123456789abcdef')
+  await page
+    .locator('input[name="config.api_token"]')
+    .fill('cfat_test_0000000000000000')
+  await page.getByLabel('From', { exact: true }).fill('shop@mail.example.com')
+  await page.getByRole('button', { name: 'Connect' }).click()
+  await expect(page.getByText('Second email')).toBeVisible()
+  await chooseMore(page, 'Second email', 'Delivery updates')
+  await expect(page.getByText(/create a Worker with this code/)).toBeVisible()
+  for (const { name, width, height } of sizes) {
+    await page.setViewportSize({ width, height })
+    await check(page, 'cloudflare email delivery updates', name)
+  }
+  await page.setViewportSize({ width: 1280, height: 800 })
+  const { body } = await api<{ channels: { id: string; name: string }[] }>(
+    page,
+    'GET',
+    `/api/products/${made.productId}/channels`,
+  )
+  const second = body.channels.find((one) => one.name === 'Second email')?.id
+  if (!second) throw new Error('the channel is not in the list')
+
+  // A step of a flow. What is typed and not saved yet goes along too.
+  const channel = page.locator('#field-channel_id')
+  const id = await openFlow(page, made, [email('m', made.channelId, 'Hi')])
+  await page.goto(`/products/${made.productId}/flows/${id}?step=m`)
+  await page.getByLabel('Subject').fill('Your cart')
+  const step = async () => (await readFlow(page, made, id)).draft.steps[0]
+  const message = { subject: 'Your cart', html: '<p>Hi</p>' }
+  for (const channel_id of [second, made.channelId]) {
+    await channel.selectOption(channel_id)
+    await expect(page.getByLabel('Subject')).toHaveValue('Your cart')
+    await expect.poll(step).toMatchObject({ channel_id, message })
+  }
+
+  // A rule.
+  const { body: created } = await api<{ rule: { id: string } }>(
+    page,
+    'POST',
+    `/api/products/${made.productId}/rules`,
+    {
+      name: 'Receipt',
+      event_name: 'order_paid',
+      channel_id: made.channelId,
+      message: { subject: 'Hi', html: '<p>Hi</p>' },
+    },
+  )
+  const ruleId = created.rule.id
+  const rule = async () =>
+    (
+      await api<{ rules: Record<string, unknown>[] }>(
+        page,
+        'GET',
+        `/api/products/${made.productId}/rules`,
+      )
+    ).body.rules.find((one) => one.id === ruleId)
+  await page.goto(`/products/${made.productId}/rules/${ruleId}`)
+  await page.getByLabel('Subject').fill('Your cart')
+  for (const channel_id of [second, made.channelId]) {
+    await channel.selectOption(channel_id)
+    await expect(page.getByLabel('Subject')).toHaveValue('Your cart')
+    await page.getByRole('button', { name: /^Save/ }).first().click()
+    await expect.poll(rule).toMatchObject({ channel_id, message })
+  }
 })
