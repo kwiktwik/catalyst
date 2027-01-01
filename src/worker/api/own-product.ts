@@ -32,6 +32,22 @@ export const ownProduct = createMiddleware<AppEnv>(async (c, next) => {
   return next()
 })
 
+/**
+ * Every `/api` route needs the person's session, and a key is none. With this,
+ * a request that carries a key as well is refused too: only a person does `what`.
+ */
+export function onlyPerson(what: string) {
+  return createMiddleware<AppEnv>(async (c, next) => {
+    if (c.req.header('authorization') === undefined) return next()
+    return apiError(
+      c,
+      403,
+      'person_only',
+      `Only a person can ${what}, in the browser where they are logged in. No key can.`,
+    )
+  })
+}
+
 /** Who writes through `/api`: the person of the session. */
 export function actorOf(c: Context<AppEnv>): Actor {
   return { type: 'person', id: c.var.account.id }

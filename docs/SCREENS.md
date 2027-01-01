@@ -28,6 +28,11 @@ All under `/products/:productId`. Flows lists the flows and the rules (docs/FLOW
 | Agents   | `/agents`, `/approvals/:approvalId` (a request of an agent; only links lead there)              |
 | Settings | `/settings`, `/settings/keys`, `/settings/keys/new`                                             |
 
+Two screens have a part for moving a product to another account (docs/ACCOUNTS.md, "Move a product"):
+
+- **Settings → General**, "Move to another account", above "Delete this product": a form with the other email and the product's name, or while an offer waits, who it waits for, until when, and **Cancel the move**.
+- **`/products`** lists what is offered to this account above its own products, with **Accept** and **Decline**. Someone with no product yet sees it above the question for a first product's name.
+
 Old addresses go to the new ones and keep their query, so saved links work: `/rules` to `/flows`, `/setup` to `/home`, `/activity` to `/messages`, `/keys` to `/settings/keys`, `/users/:userId` to `/people/:userId`. When you move a screen, add its old address there and to the redirect test.
 
 ## Look

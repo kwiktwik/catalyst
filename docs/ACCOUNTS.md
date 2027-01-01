@@ -4,18 +4,19 @@ A person logs in through a login provider, creates products, and creates write k
 
 ## Where the code is
 
-| Part                                                                  | File                                                                                        |
-| --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| Tables `accounts`, `identities`, `sessions`, `products`, `write_keys` | `src/worker/db/schema.ts`, `migrations/`                                                    |
-| `/api/auth` routes and `AUTH_LIMITER`                                 | `src/worker/auth/routes.ts`                                                                 |
-| Login providers                                                       | `src/worker/auth/providers/`                                                                |
-| Session cookie and the session check                                  | `src/worker/auth/session.ts`                                                                |
-| Write-key check of `/v1` and its cache                                | `src/worker/auth/write-keys.ts`                                                             |
-| `/api/products` and the key routes                                    | `src/worker/api/products.ts`, the ownership check `src/worker/api/own-product.ts`           |
-| Origin check, which routes need a session                             | `src/worker/app.ts`                                                                         |
-| `GET /v1/ping` (and `track`, `identify`: `docs/EVENTS.md`)            | `src/worker/ingest/index.ts`                                                                |
-| Every number (30 days, 60 s, 5 keys)                                  | `src/worker/limits.ts`                                                                      |
-| Screens                                                               | `src/client/pages/` (`Login`, `Products`, `Product`, `Home`, `Keys`), `src/client/auth.tsx` |
+| Part                                                                  | File                                                                                             |
+| --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| Tables `accounts`, `identities`, `sessions`, `products`, `write_keys` | `src/worker/db/schema.ts`, `migrations/`                                                         |
+| `/api/auth` routes and `AUTH_LIMITER`                                 | `src/worker/auth/routes.ts`                                                                      |
+| Login providers                                                       | `src/worker/auth/providers/`                                                                     |
+| Session cookie and the session check                                  | `src/worker/auth/session.ts`                                                                     |
+| Write-key check of `/v1` and its cache                                | `src/worker/auth/write-keys.ts`                                                                  |
+| `/api/products` and the key routes                                    | `src/worker/api/products.ts`, the ownership check `src/worker/api/own-product.ts`                |
+| Origin check, which routes need a session                             | `src/worker/app.ts`                                                                              |
+| Moving a product to another account                                   | `src/worker/services/product-moves.ts`, `src/worker/api/product-moves.ts`, table `product_moves` |
+| `GET /v1/ping` (and `track`, `identify`: `docs/EVENTS.md`)            | `src/worker/ingest/index.ts`                                                                     |
+| Every number (30 days, 60 s, 5 keys)                                  | `src/worker/limits.ts`                                                                           |
+| Screens                                                               | `src/client/pages/` (`Login`, `Products`, `Product`, `Home`, `Keys`), `src/client/auth.tsx`      |
 
 ## Login providers
 
@@ -66,7 +67,28 @@ Set the var `ALLOW_SIGNUP` in `wrangler.jsonc` to `"false"` (any value but `"tru
 
 With no product yet, `/products` asks one question, the product's name, and opens the new product's Home (docs/HOME.md).
 
-`GET /api/products`, `POST /api/products` (`name`), `GET /api/products/:id`, `PATCH /api/products/:id` (rename). A product belongs to the account that created it. Every `/api/products/:id/…` route first checks that the product belongs to the session's account and has no `deleted_at`; anything else answers `404 not_found`, so another account cannot tell the product exists. `DELETE /api/products/:id` sets `deleted_at`, and `GET /api/products/:id/settings` is what the Settings screen shows: docs/RETENTION.md. The menu, the addresses and the shared parts of the screens: docs/SCREENS.md.
+`GET /api/products`, `POST /api/products` (`name`), `GET /api/products/:id`, `PATCH /api/products/:id` (rename). A product belongs to the account that created it, until it is moved to another one. Every `/api/products/:id/…` route first checks that the product belongs to the session's account and has no `deleted_at`; anything else answers `404 not_found`, so another account cannot tell the product exists. `DELETE /api/products/:id` sets `deleted_at`, and `GET /api/products/:id/settings` is what the Settings screen shows: docs/RETENTION.md. The menu, the addresses and the shared parts of the screens: docs/SCREENS.md.
+
+### Move a product
+
+**Settings → General → Move to another account.** The owner types the other account's email and the product's name. That person finds the product on `/products` and accepts or declines. Everything of a product hangs off its id, so a move changes `products.account_id` and nothing else: no flow, key or message notices.
+
+| Route                                           | Who              | What it does                                                    |
+| ----------------------------------------------- | ---------------- | --------------------------------------------------------------- |
+| `GET /api/products/:id/move`                    | The owner        | `{ move: { to, created_at, expires_at } }`, or `null`           |
+| `POST /api/products/:id/move` (`email`, `name`) | The owner        | Offers it. 10 a minute per account (`AUTH_LIMITER`), then `429` |
+| `DELETE /api/products/:id/move`                 | The owner        | Takes the offer back                                            |
+| `GET /api/moves`                                | The other person | `{ moves: [{ id, product_name, from, expires_at }] }`           |
+| `POST /api/moves/:moveId/accept`, `…/decline`   | The other person | The product is theirs, or the offer is gone                     |
+
+- The other account must exist: that person has logged in once. If not, the answer is `400 invalid_email`; no account is made and no email is sent.
+- An offer ends by itself after 7 days (`productMoveMs`). A product has one at a time: the second is `409 move_waiting`. A row in `product_moves` is an offer that waits; the answer removes it, and the nightly prune removes one that ran out.
+- An offer that was cancelled, answered or ran out, one of a deleted product, and one for somebody else all answer `404 not_found`.
+- On Accept the owner, the log and the offer change in one batch. The old owner then gets `404` for the product and every link into it.
+- A request with an `Authorization` header answers `403 person_only` on all of these, with a session or without. No tool of `/mcp` does any of it.
+- **Write keys, agent keys and agents that signed in with the browser keep working**, also those the old owner still has. Revoke what the new owner should not share, before or after. Why a sign-in goes on: docs/MCP.md, "Browser sign-in".
+- An approval that waits stays open, and the new owner decides it.
+- Each step is a row in the log (docs/CHANGES.md). Older rows name the old owner by email.
 
 ## Write keys
 

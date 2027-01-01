@@ -25,7 +25,8 @@ The cron `0 3 * * *` (03:00 UTC) removes, in this order:
 5. runs of flows that finished or ended longer ago than `DELIVERY_RETENTION_DAYS`, and runs whose trigger event is gone, each after its steps, and `flow_holdouts` older than `DELIVERY_RETENTION_DAYS`;
 6. the log of changes (docs/CHANGES.md) and approvals (docs/MCP.md), and when people resumed at a provider (`provider_resumes`, docs/UNSUBSCRIBE.md), rows older than `DELIVERY_RETENTION_DAYS`;
 7. message events that were stored more than 7 days ago (`message_event_log`, docs/MESSAGE_EVENTS.md);
-8. expired sessions.
+8. offers of a product to another account that ran out (`product_moves`, docs/ACCOUNTS.md);
+9. expired sessions.
 
 It deletes 1000 rows at a time and at most 100,000 rows per table a run. What is left goes the next night. Profiles, event names, unsubscribes, bounced addresses and merges of a live product are never pruned.
 
@@ -33,7 +34,7 @@ At the end it writes `prune_last_run_at` and `prune_last_counts` (JSON, rows per
 
 A new table with a `product_id` must be added to `productTables` in `prune.ts`, or a deleted product keeps its rows there and is never removed. It has no foreign key to `products`, so add it to `looseTables` too: after a rollback, an older Worker removes a product without knowing the table, and the next prune then removes the rows left behind. Such a table needs an index that starts with `product_id`: the prune steps through it from one product to the next and reads only the rows of products that are gone. Without one, it reads the whole table once per product.
 
-The five flow tables (docs/FLOWS.md) are in both lists, and so are the three of message events, `message_caps`, `channel_tries` (what a pace counts, kept for two days), `provider_resumes`, `bounced_addresses` and `user_merges`. The versions of a live product's flows are kept.
+The five flow tables (docs/FLOWS.md) are in both lists, and so are the three of message events, `message_caps`, `channel_tries` (what a pace counts, kept for two days), `provider_resumes`, `bounced_addresses`, `user_merges` and `product_moves`. The versions of a live product's flows are kept.
 
 The vars are read by `retention` in `limits.ts`: missing or not a number means 90 (events) and 180 (deliveries), and anything under 31 means 31, so an event always outlives the longest wait (30 days). How to change them: docs/DEPLOY.md.
 

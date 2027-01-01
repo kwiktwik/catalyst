@@ -142,6 +142,56 @@ for (const { name: size, width, height } of sizes) {
       }
     })
 
+    test('a product moves to another account', async ({ page }) => {
+      const name = `Shop ${longName}`
+      const to = await logIn(page)
+      const logOut = () => page.getByRole('button', { name: 'Log out' }).click()
+      await logOut()
+      const from = await logIn(page)
+      const productId = await createProduct(page, name)
+      const settings = `/products/${productId}/settings`
+      const form = page.getByRole('form', { name: 'Move to another account' })
+      const offer = page.getByText(`${from} wants to give you ${name}`)
+      const startIt = async () => {
+        await form.getByLabel('Email of the other account').fill(to)
+        await form.getByLabel(/^Type/).fill(name)
+        await form.getByRole('button', { name: 'Move product' }).click()
+        await expect(page.getByText(`Waiting for ${to}`)).toBeVisible()
+      }
+
+      await page.goto(settings)
+      await form.getByLabel('Email of the other account').fill('no@example.com')
+      await form.getByLabel(/^Type/).fill(name)
+      await form.getByRole('button', { name: 'Move product' }).click()
+      await expect(page.getByText('No account here has this')).toBeVisible()
+      await check(page, 'settings move refused', size)
+      await startIt()
+      await check(page, 'settings move waiting', size)
+      await page.getByRole('button', { name: 'Cancel the move' }).click()
+      await startIt()
+      await logOut()
+
+      // The other account has no product yet, and sees the offer all the same.
+      await logIn(page, to)
+      await expect(offer).toBeVisible()
+      await check(page, 'products offered', size)
+      await page.getByRole('button', { name: /^Accept/ }).click()
+      await expect(page.getByRole('link', { name: /^Shop/ })).toBeVisible()
+      await expect(offer).toHaveCount(0)
+      await page.goto(`/products/${productId}/agents`)
+      await expect(
+        page.getByText(`from ${from} to ${to}`).first(),
+      ).toBeVisible()
+      await check(page, 'agents after a move', size)
+      await logOut()
+
+      await logIn(page, from)
+      await page.goto(settings)
+      await expect(
+        page.getByText('There is no product with this id.'),
+      ).toBeVisible()
+    })
+
     test('screens with something in them', async ({ page }) => {
       await logIn(page)
       const { productId, whatsApp } = await fullProduct(page)

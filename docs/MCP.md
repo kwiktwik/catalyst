@@ -93,6 +93,7 @@ From then on the agent is a row like any key: same list, limit of 10, access, `A
 
 - **The row in D1 decides, not the token.** `/mcp` reads it on every call and `/oauth/token` on every refresh. So **Revoke** works on the next call, although KV can take a minute to forget. Deleting the product does the same.
 - **It ends 30 days after the agent last fetched a token** (`agentSignInMs`). An agent in use does that every hour. Then Agents says "Signed out", and it no longer counts against the limit.
+- **It stays when the product moves to another account** (docs/ACCOUNTS.md). The row belongs to the product. The account that signed in is only part of the grant's name in `OAUTH_KV`, which **Revoke** reads from the log to remove the tokens. A code that the old owner allowed but the agent had not yet exchanged gives nothing after the move: `invalid_grant`.
 - **The same client again on the same product** replaces its row. On another product it is a second agent.
 - **One client keeps one sign-in per address.** Two folders with two products on one computer may share it, so every copied block has the agent compare the `product_id` of `check_setup` before it goes on.
 - **The page cannot be framed or forged.** `frame-ancestors 'none'` and `X-Frame-Options: DENY`; the answer needs Catalyst's own `Origin`, the session, a value that works once within 10 minutes, and the cookie that was set with the page. It has no script, and the agent's name is escaped and loses its control characters.
@@ -157,7 +158,7 @@ A request with an `Origin` is not refused. The key never travels by itself as a 
 - **Pace** (docs/CHANNELS.md), only while `channel_pace` is switched on: `request_channel_change` takes `pace`, and the person saves it. `list_channels` shows it, and a message that waits for it has `waits_for: "pace"`.
 - **Merging** (docs/MERGE.md): `merge_people` refuses at once what cannot be merged. Else a person approves it on a page that shows what will move. `get_person` takes an old id too and answers with the person's id now and `merged_user_ids`.
 - **Bounced addresses** (docs/UNSUBSCRIBE.md): `get_person` lists them in `bounced`. `resubscribe_person` leaves one stopped, and says so; with `bounced_address: true` it asks a person to allow the address again, and does not resubscribe.
-- Creating or deleting a product, managing agent keys, approving, the list of sensitive values and how long data is kept are on the screens only. `check_setup` shows the last two (`sensitive_keys`, `kept_days`).
+- Creating, deleting or moving a product, managing agent keys, approving, the list of sensitive values and how long data is kept are on the screens only. `check_setup` shows the last two (`sensitive_keys`, `kept_days`).
 - Secrets never go through MCP. `request_channel_connection` and `request_channel_change` put the other settings in the link (`?name=…&config.<key>=…&pace.per_minute=…`); a secret in them is refused, and the form ignores one. The form lists what the link filled in, and the person saves.
 - `request_write_key` gives a link to **Settings → Write keys → new**. The person creates the key there and sees it once (docs/ACCOUNTS.md).
 - A list has at most 50 rows. `next_before` is the `before` of the next page, `null` on the last one.

@@ -10,7 +10,9 @@ import { deliveryRoutes } from './api/deliveries'
 import { eventRoutes } from './api/events'
 import { flowPeopleRoutes } from './api/flow-people'
 import { flowRoutes } from './api/flows'
+import { onlyPerson } from './api/own-product'
 import { peopleRoutes } from './api/people'
+import { moveRoutes, productMoveRoutes } from './api/product-moves'
 import { productRoutes } from './api/products'
 import { ruleRoutes } from './api/rules'
 import { statusRoutes } from './api/status'
@@ -116,8 +118,13 @@ const sameOrigin = createMiddleware<AppEnv>(async (c, next) => {
   )
 })
 
+const movesByPerson = onlyPerson('move a product to another account')
+
 /** `/api`: the dashboard, with the session cookie. Only the login routes go without a session. */
 const api = new Hono<AppEnv>()
+  // Before the session: a key gets this answer with and without one.
+  .use('/products/:id/move', movesByPerson)
+  .use('/moves/*', movesByPerson)
   .use(sameOrigin)
   .use(async (c, next) => {
     const path = c.req.path
@@ -139,6 +146,8 @@ const api = new Hono<AppEnv>()
   .route('/products/:id', agentKeyRoutes)
   .route('/products/:id', changeRoutes)
   .route('/products/:id', approvalRoutes)
+  .route('/products/:id', productMoveRoutes)
+  .route('/moves', moveRoutes)
   .route('/channel-kinds', channelKindRoutes)
 
 api.all('*', notFound)

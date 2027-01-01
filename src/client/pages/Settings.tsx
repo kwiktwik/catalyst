@@ -32,6 +32,7 @@ const messageCapsKey = (id: string) => ['message-caps', id]
 const sensitiveKeysKey = (id: string) => ['sensitive-keys', id]
 const settingsKey = (id: string) => ['settings', id]
 const retentionKey = (id: string) => ['retention', id]
+const moveKey = (id: string) => ['move', id]
 const messageEventsKey = (id: string) => ['message-events', id]
 
 const card = `${cardLook} p-4 sm:p-6`
@@ -611,6 +612,133 @@ function MessageCaps({ id }: { id: string }) {
   )
 }
 
+type Move = NonNullable<
+  InferResponseType<(typeof api.products)[':id']['move']['$get'], 200>['move']
+>
+
+function WaitingMove({ id, move }: { id: string; move: Move }) {
+  const queryClient = useQueryClient()
+  const toast = useToast()
+  const cancel = useMutation({
+    mutationFn: () =>
+      unwrap(api.products[':id'].move.$delete({ param: { id } })),
+    onSuccess: () => toast('Move cancelled'),
+    // Also when it was answered meanwhile: the screen then shows what is so now.
+    onSettled: () => queryClient.invalidateQueries({ queryKey: moveKey(id) }),
+  })
+  return (
+    <>
+      <Callout tone="idle" role="status">
+        <span className="[overflow-wrap:anywhere]">
+          Waiting for {move.to} to accept it on their Products screen. This ends
+          by itself on {formatTime(move.expires_at)}.
+        </span>
+      </Callout>
+      <Button
+        variant="quiet"
+        disabled={cancel.isPending}
+        onClick={() => cancel.mutate()}
+      >
+        Cancel the move
+      </Button>
+      <ErrorLine message={cancel.error?.message} />
+    </>
+  )
+}
+
+function StartMoveForm({ id, name }: { id: string; name: string }) {
+  const queryClient = useQueryClient()
+  const start = useMutation({
+    mutationFn: (json: { email: string; name: string }) =>
+      unwrap(api.products[':id'].move.$post({ param: { id }, json })),
+    onSuccess: (data) => queryClient.setQueryData(moveKey(id), data),
+    onError: (error) => {
+      // Started in another tab: show that one.
+      if (error instanceof ApiError && error.code === 'move_waiting') {
+        queryClient.invalidateQueries({ queryKey: moveKey(id) })
+      }
+    },
+  })
+  return (
+    <form
+      noValidate
+      aria-label="Move to another account"
+      className="space-y-4"
+      onSubmit={(event) => {
+        event.preventDefault()
+        const form = event.currentTarget
+        start.mutate({
+          email: formValue(form, 'email'),
+          name: formValue(form, 'name'),
+        })
+      }}
+    >
+      <Field
+        label="Email of the other account"
+        name="email"
+        type="email"
+        autoComplete="off"
+        error={errorFor(start.error, 'email')}
+      />
+      <div>
+        <label htmlFor="move-name" className={labelLook}>
+          Type <span className="font-mono break-all">{name}</span> to move it
+        </label>
+        <input
+          id="move-name"
+          name="name"
+          autoComplete="off"
+          aria-invalid={errorFor(start.error, 'name') ? true : undefined}
+          aria-describedby="move-name-error"
+          className={inputLook}
+        />
+        <div id="move-name-error">
+          <ErrorLine message={errorFor(start.error, 'name')} />
+        </div>
+      </div>
+      <Button type="submit" variant="quiet" disabled={start.isPending}>
+        Move product
+      </Button>
+      <ErrorLine message={errorFor(start.error, null)} />
+    </form>
+  )
+}
+
+/** Gives the product to another account, once that person accepts (docs/ACCOUNTS.md, "Move a product"). */
+function MoveProduct({ id, name }: { id: string; name: string }) {
+  const stored = useQuery({
+    queryKey: moveKey(id),
+    queryFn: () => unwrap(api.products[':id'].move.$get({ param: { id } })),
+  })
+  return (
+    <section className={`${card} space-y-4`}>
+      <div>
+        <h2 className="text-base font-semibold">Move to another account</h2>
+        <p className="mt-1 text-muted">
+          Everything in this product goes with it, and nothing stops while it
+          moves. The other person must have logged in to Catalyst once, and has
+          7 days to accept. After that only they can open it. Write keys and
+          agents that work today go on working: first revoke any they should not
+          have.
+        </p>
+      </div>
+      {stored.isError ? (
+        <ErrorState
+          message={stored.error.message}
+          onRetry={() => stored.refetch()}
+        />
+      ) : null}
+      {stored.data ? (
+        stored.data.move ? (
+          <WaitingMove id={id} move={stored.data.move} />
+        ) : (
+          <StartMoveForm id={id} name={name} />
+        )
+      ) : null}
+    </section>
+  )
+}
+
 function DeleteProduct({ id, name }: { id: string; name: string }) {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
@@ -694,7 +822,7 @@ export function SettingsLayout() {
   )
 }
 
-/** Rename, the product's id, how long data is kept, and delete. */
+/** Rename, the product's id, how long data is kept, move, and delete. */
 export function SettingsPage() {
   const id = useProductId()
   const product = useQuery({
@@ -722,7 +850,12 @@ export function SettingsPage() {
       <MessageEvents key={`events-${id}`} id={id} />
       <SensitiveValues key={`sensitive-${id}`} id={id} />
       <DataKept key={`kept-${id}`} id={id} />
-      {name === undefined ? null : <DeleteProduct id={id} name={name} />}
+      {name === undefined ? null : (
+        <>
+          <MoveProduct key={`move-${id}`} id={id} name={name} />
+          <DeleteProduct id={id} name={name} />
+        </>
+      )}
     </div>
   )
 }

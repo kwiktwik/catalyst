@@ -6,6 +6,7 @@ import {
   listAgentKeys,
   newAgentKeyBody,
   revokeAgentKey,
+  signedInBy,
 } from '../services/agent-keys'
 import { actorOf, ownProduct } from './own-product'
 
@@ -36,7 +37,9 @@ export const agentKeyRoutes = new Hono<AppEnv>()
     // It signed in: its tokens go too.
     if (key.last4 === null) {
       c.executionCtx.waitUntil(
-        forgetGrant(c.env, c.req.url, c.var.account.id, id),
+        signedInBy(c.env, c.var.productId, id).then((accountId) =>
+          forgetGrant(c.env, c.req.url, accountId ?? c.var.account.id, id),
+        ),
       )
     }
     return c.json({ key })

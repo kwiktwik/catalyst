@@ -49,6 +49,9 @@ export type ChangeDetails = {
   message_days?: number
   /** Of a merge: the user id that became part of this person. Deleting them clears it. */
   merged_user_id?: string
+  /** Of a product that is offered or moved to another account: the emails of the two. */
+  from?: string
+  to?: string
   /** The agent that asked for what this person approved. */
   asked_by?: string
 }

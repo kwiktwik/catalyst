@@ -1,27 +1,14 @@
 import { Hono } from 'hono'
-import { createMiddleware } from 'hono/factory'
-import { type AppEnv, apiError } from '../http'
+import type { AppEnv } from '../http'
 import {
   approvalPage,
   approve,
   listWaiting,
   reject,
 } from '../services/approvals'
-import { ownProduct } from './own-product'
+import { onlyPerson, ownProduct } from './own-product'
 
-/**
- * Every `/api` route needs the person's session, and an agent key is none. A
- * request that carries a key as well is refused too: only a person decides.
- */
-const personOnly = createMiddleware<AppEnv>(async (c, next) => {
-  if (c.req.header('authorization') === undefined) return next()
-  return apiError(
-    c,
-    403,
-    'person_only',
-    'Only a person can approve or reject this, in the browser where they are logged in. No key can.',
-  )
-})
+const personOnly = onlyPerson('approve or reject this')
 
 /** `/api/products/:id/approvals…`: what agents asked for, and a person's yes or no (docs/MCP.md). */
 export const approvalRoutes = new Hono<AppEnv>()

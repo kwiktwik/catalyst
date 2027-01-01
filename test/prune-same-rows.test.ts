@@ -121,6 +121,16 @@ const looseRows: Record<string, (product: string, i: number) => Row | null> = {
     access: 'read',
     created_at: at,
   }),
+  product_moves: (product, i) =>
+    i > 0
+      ? null
+      : {
+          id: `mov_${product}`,
+          product_id: product,
+          to_account_id: 'acc',
+          created_at: at,
+          expires_at: now + 1,
+        },
   approvals: (product, i) => ({
     id: `app_${product}_${i}`,
     product_id: product,
