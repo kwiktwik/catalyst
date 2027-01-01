@@ -78,6 +78,30 @@ export const products = sqliteTable(
   (table) => [index('products_account_id').on(table.accountId)],
 )
 
+/**
+ * A product its owner wants to give to another account, until that one accepts
+ * (`services/product-moves.ts`). The row goes with the answer, so one that is
+ * here and not past `expires_at` waits. No foreign keys, as in `agent_keys`.
+ */
+export const productMoves = sqliteTable(
+  'product_moves',
+  {
+    /** `mov_` + UUID. */
+    id: text('id').primaryKey(),
+    productId: text('product_id').notNull(),
+    /** The `accounts.id` it is offered to. */
+    toAccountId: text('to_account_id').notNull(),
+    createdAt: integer('created_at', { mode: 'number' }).notNull(),
+    expiresAt: integer('expires_at', { mode: 'number' }).notNull(),
+  },
+  (table) => [
+    // One waiting move per product.
+    uniqueIndex('product_moves_product').on(table.productId),
+    // What waits for an account, on its Products screen.
+    index('product_moves_to').on(table.toAccountId),
+  ],
+)
+
 export const writeKeyScopes = ['full', 'ingest'] as const
 
 export type WriteKeyScope = (typeof writeKeyScopes)[number]
@@ -585,6 +609,11 @@ export const changeActions = [
   'merged',
   'paused',
   'resumed',
+  /** A product, to another account: offered, taken back, refused, and moved. */
+  'offered',
+  'offer_cancelled',
+  'offer_declined',
+  'moved',
 ] as const
 
 export const changeTargets = [

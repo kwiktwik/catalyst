@@ -267,6 +267,13 @@
       "when": 1798497520880,
       "tag": "0038_user_merges",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "6",
+      "when": 1798773182888,
+      "tag": "0039_product_moves",
+      "breakpoints": true
     }
   ]
 }

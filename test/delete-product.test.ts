@@ -234,6 +234,13 @@ async function fillProduct(setup: Setup): Promise<void> {
     merged_at: Date.now(),
     finished_at: Date.now(),
   })
+  await insertRow('product_moves', {
+    id: `mov_${setup.productId}`,
+    product_id: setup.productId,
+    to_account_id: 'acc_other',
+    created_at: Date.now(),
+    expires_at: Date.now() + 24 * hour,
+  })
   await askToDelete(setup)
   await seedRun(setup.productId, (await createFlowOk(setup)).id, 'u_1')
 }

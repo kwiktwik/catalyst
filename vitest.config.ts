@@ -87,6 +87,7 @@ export default defineConfig({
             'test/approvals.test.ts',
             'test/agent-keys.test.ts',
             'test/delete-product.test.ts',
+            'test/move-product.test.ts',
           ],
           setupFiles,
         },

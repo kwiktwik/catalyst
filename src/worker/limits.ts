@@ -7,6 +7,8 @@ export const limits = {
   eventBatch: { items: 100, bodyBytes: 1024 * 1024, queueBytes: 240 * 1024 },
   sessionTtlMs: 30 * 24 * 60 * 60 * 1000,
   productName: { min: 1, max: 100 },
+  /** How long a product waits for the account it was offered to (`services/product-moves.ts`). */
+  productMoveMs: 7 * 24 * 60 * 60 * 1000,
   writeKeyName: { min: 1, max: 100 },
   writeKeyCacheMs: 60_000,
   queueMessageBytes: 128 * 1024,

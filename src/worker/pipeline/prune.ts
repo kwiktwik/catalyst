@@ -34,6 +34,7 @@ const productTables = [
   'channels',
   'write_keys',
   'agent_keys',
+  'product_moves',
   'approvals',
   'changes',
   'flow_run_steps',
@@ -59,6 +60,7 @@ const looseTables = [
   'message_caps',
   'channel_tries',
   'agent_keys',
+  'product_moves',
   'approvals',
   'changes',
   'flow_run_steps',
@@ -223,6 +225,9 @@ export const stepsOf = (runs: string) =>
 const withoutSteps = (runs: string) =>
   `${runs} AND NOT EXISTS (SELECT 1 FROM flow_run_steps s WHERE s.run_id = r.id)`
 
+/** `?2` is now. Nobody can accept these any more. */
+const expiredMoves = 'SELECT rowid FROM product_moves WHERE expires_at <= ?2'
+
 /** `?2` is now. */
 const expiredSessions = 'SELECT rowid FROM sessions WHERE expires_at <= ?2'
 
@@ -309,6 +314,7 @@ export async function prune(
   await remove('flow_holdouts', oldHoldouts, now - deliveryDays * dayMs)
   await remove('flow_run_steps', stepsWithoutEvent)
   await remove('flow_runs', withoutSteps(runsWithoutEvent))
+  await remove('product_moves', expiredMoves, now)
   await remove('sessions', expiredSessions, now)
 
   await writeMeta(env, pruneMeta.lastCounts, now, JSON.stringify(removed))

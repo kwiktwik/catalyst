@@ -210,6 +210,10 @@ const actionWords: Record<Change['action'], string> = {
   paused: 'Paused',
   resumed: 'Resumed',
   merged: 'Merged',
+  offered: 'Offered',
+  offer_cancelled: 'Cancelled the move of',
+  offer_declined: 'Declined',
+  moved: 'Moved',
 }
 
 const fieldWords: Record<string, string> = {
@@ -256,6 +260,15 @@ function changeSentence({ action, target, user_id, details }: Change): string {
     }
     if (details.fields?.includes('retention')) {
       return `Changed how long data is kept: events ${details.event_days} days, messages ${details.message_days} days`
+    }
+    if (action === 'offered' || action === 'offer_cancelled') {
+      return `${actionWords[action]} the product${name} to ${details.to}`
+    }
+    if (action === 'offer_declined') {
+      return `Declined to take the product${name} from ${details.from}`
+    }
+    if (action === 'moved') {
+      return `Moved the product${name} from ${details.from} to ${details.to}`
     }
     return action === 'edited'
       ? `Renamed the product to${name}`

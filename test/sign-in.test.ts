@@ -537,3 +537,51 @@ it('Registering is limited by the caller’s network, apart from logging in', as
   expect(asked).toEqual([`register:${ip}`])
   expect(response.status).toBe(429)
 })
+
+it('KWIK-3023: after the product moved, its agent goes on, a code from before gives nothing, and a revoke forgets the old grant', async () => {
+  const from = await newOwner()
+  const to = await login()
+  const agent = await signIn(from, 'read')
+  // Allowed by the old owner, but not fetched before the move.
+  const request = await authorizeRequest(await register())
+  const late = sentTo(
+    await answer(await openPage(request.path, from.session), {
+      decision: 'allow',
+      product: from.productId,
+      access: 'build',
+    }),
+  )
+  await call('POST', `/api/products/${from.productId}/move`, {
+    session: from.session,
+    body: { email: to.email, name: 'Shop' },
+  })
+  const offers = await call('GET', '/api/moves', { session: to.session })
+  const { moves } = (await offers.json()) as { moves: { id: string }[] }
+  const accepted = await call('POST', `/api/moves/${moves[0]?.id}/accept`, {
+    session: to.session,
+  })
+  expect(accepted.status).toBe(200)
+
+  const refused = await exchange(request, late.searchParams.get('code') ?? '')
+  expect(refused.status).toBe(400)
+  expect(await refused.json()).toMatchObject({ error: 'invalid_grant' })
+  const mine = { session: to.session, productId: from.productId }
+  const agents = await agentsOf(mine)
+  expect(agents).toHaveLength(1)
+
+  expect((await checkSetup(agent.access_token)).status).toBe(200)
+  const again = await refresh(agent.clientId, agent.refresh_token)
+  expect(again.status).toBe(200)
+  const { access_token } = (await again.json()) as { access_token: string }
+  expect((await checkSetup(access_token)).status).toBe(200)
+
+  const before = await grants()
+  const revoked = await call(
+    'DELETE',
+    agentKeysPath(from.productId, agents[0]?.id),
+    { session: to.session },
+  )
+  expect(revoked.status).toBe(200)
+  expect((await checkSetup(access_token)).status).toBe(401)
+  expect(await grants()).toBe(before - 1)
+})

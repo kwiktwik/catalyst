@@ -170,6 +170,24 @@ export async function revokeAgentKey(
   return agentKeyJson({ ...row, revokedAt: now })
 }
 
+/**
+ * The account whose browser signed this agent in, which is not the owner once
+ * the product moved. `null` when the log no longer has it: then its tokens run
+ * out by themselves.
+ */
+export async function signedInBy(
+  env: Bindings,
+  productId: string,
+  agentKeyId: string,
+): Promise<string | null> {
+  return env.DB.prepare(
+    `SELECT actor_id FROM changes
+     WHERE product_id = ?1 AND target_id = ?2 AND action = 'created' AND actor_type = 'person'`,
+  )
+    .bind(productId, agentKeyId)
+    .first<string>('actor_id')
+}
+
 /** Whether another agent of this client still fits. A new sign-in takes the place of the client's last one. */
 export async function hasRoomFor(
   env: Bindings,

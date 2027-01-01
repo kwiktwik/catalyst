@@ -58,11 +58,29 @@ async function onExchange({
   const now = Date.now()
   if (grantType === GrantType.AUTHORIZATION_CODE) {
     const agentKeyId = `${idPrefix}${grantId}`
+    const choice = chosen.parse(props)
+    // The person allowed it minutes ago: the product may have moved since.
+    const [own] = await getDb(env)
+      .select({ id: products.id })
+      .from(products)
+      .where(
+        and(
+          eq(products.id, choice.productId),
+          eq(products.accountId, userId),
+          isNull(products.deletedAt),
+        ),
+      )
+    if (!own) {
+      throw new OAuthError('invalid_grant', {
+        description:
+          'This product is no longer in the account that allowed this. Sign in again.',
+      })
+    }
     try {
       await addSignedInAgent(
         env,
         { type: 'person', id: userId },
-        { id: agentKeyId, clientId, ...chosen.parse(props) },
+        { id: agentKeyId, clientId, ...choice },
         now,
       )
     } catch (error) {
@@ -144,7 +162,8 @@ export async function agentOfToken(
 
 /**
  * Removes the tokens of a revoked agent. It is refused already, because its row
- * says so, so a failure here is only logged.
+ * says so, so a failure here is only logged. `accountId` is the account that
+ * signed it in: the library files the grant under it, also after the product moved.
  */
 export async function forgetGrant(
   env: Bindings,
